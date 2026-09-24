@@ -1,0 +1,521 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation } from './types/daw';
+import { audioEngine } from './services/audioEngine';
+import { getDefaultDemoProject, saveProject, getStoredLocalProjects, deleteProject } from './services/projectService';
+import { supabase, isSupabaseConfigured } from './services/supabase';
+
+// Pages
+import { LandingPage } from './components/landing/LandingPage';
+import { DashboardPage } from './components/dashboard/DashboardPage';
+import { VSProjectsPage } from './components/vs/VSProjectsPage';
+import { RecordingProjectsPage } from './components/recording/RecordingProjectsPage';
+
+// DAW Studio Components
+import { Toolbar } from './components/daw/Toolbar';
+import { Timeline } from './components/daw/Timeline';
+import { Mixer } from './components/daw/Mixer';
+import { PluginRack } from './components/plugins/PluginRack';
+import { AIMasterModal } from './components/ai/AIMasterModal';
+import { ExportModal } from './components/export/ExportModal';
+import { AudioSettingsModal } from './components/settings/AudioSettingsModal';
+import { AuthModal } from './components/auth/AuthModal';
+import { ProfileView } from './components/profile/ProfileView';
+import { useMIDI } from './hooks/useMIDI';
+
+// Navigation view type
+type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
+
+export function App() {
+  // ─── Navigation ─────────────────────────────────────────────────────────────
+  const [currentView, setCurrentView] = useState<AppView>('landing');
+
+  // ─── Auth ────────────────────────────────────────────────────────────────────
+  const [user, setUser] = useState<any>(null);
+
+  // ─── Project State ───────────────────────────────────────────────────────────
+  const [project, setProject] = useState<ProjectData>(() => getDefaultDemoProject());
+  const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
+
+  // ─── DAW Playback ─────────────────────────────────────────────────────────────
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [isMetronomeActive, setIsMetronomeActive] = useState(false);
+
+  // ─── Selection ───────────────────────────────────────────────────────────────
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
+  const [activePluginTrack, setActivePluginTrack] = useState<AudioTrack | null>(null);
+  const [masterVolume, setMasterVolume] = useState(1.0);
+
+  // ─── Settings ────────────────────────────────────────────────────────────────
+  const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>({
+    sampleRate: 48000,
+    bufferSize: 512,
+    inputDeviceId: 'default',
+    outputDeviceId: 'default',
+    theme: 'dark',
+  });
+
+  // ─── Modals ───────────────────────────────────────────────────────────────────
+  const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>({
+    isOpen: false,
+    mode: 'login',
+  });
+
+  // ─── MIDI ─────────────────────────────────────────────────────────────────────
+  const handleMidiNoteOn = useCallback(
+    (note: number, velocity: number) => {
+      audioEngine.playMidiNoteOn(note, velocity, selectedTrackId || undefined);
+    },
+    [selectedTrackId]
+  );
+  const handleMidiNoteOff = useCallback((note: number) => {
+    audioEngine.playMidiNoteOff(note);
+  }, []);
+  const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff);
+
+  // ─── Auth side effects ────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (isSupabaseConfigured) {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session?.user) setUser(session.user);
+      });
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        setUser(session?.user || null);
+      });
+      return () => subscription.unsubscribe();
+    }
+  }, []);
+
+  // ─── Audio engine sync ────────────────────────────────────────────────────────
+  useEffect(() => {
+    audioEngine.setTimeUpdateListener((time) => setCurrentTime(time));
+  }, []);
+
+  useEffect(() => {
+    const list = getStoredLocalProjects();
+    setSavedProjectsList(list.length > 0 ? list : [project]);
+  }, [project]);
+
+  useEffect(() => {
+    audioEngine.setBpm(project.bpm);
+  }, [project.bpm]);
+
+  // ─── Keyboard shortcut (spacebar) ─────────────────────────────────────────────
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        isPlaying ? handlePause() : handlePlay();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPlaying, project.tracks]);
+
+  // ─── Transport ────────────────────────────────────────────────────────────────
+  const handlePlay = useCallback(() => {
+    audioEngine.play(project.tracks);
+    setIsPlaying(true);
+  }, [project.tracks]);
+
+  const handlePause = useCallback(() => {
+    audioEngine.pause();
+    setIsPlaying(false);
+  }, []);
+
+  const handleStop = useCallback(() => {
+    audioEngine.stop();
+    setIsPlaying(false);
+    setCurrentTime(0);
+  }, []);
+
+  const handleSeek = useCallback(
+    (time: number) => {
+      audioEngine.seek(time, project.tracks);
+      setCurrentTime(time);
+    },
+    [project.tracks]
+  );
+
+  const handleToggleMetronome = () => {
+    setIsMetronomeActive(audioEngine.toggleMetronome());
+  };
+
+  // ─── Recording ────────────────────────────────────────────────────────────────
+  const handleToggleRecord = async () => {
+    if (isRecording) {
+      try {
+        const { buffer } = await audioEngine.stopRecording();
+        setIsRecording(false);
+        const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
+        if (targetTrack) {
+          const peaks = audioEngine.extractPeaks(buffer);
+          const newClip = {
+            id: `clip-rec-${Date.now()}`,
+            trackId: targetTrack.id,
+            name: `Gravação Vocal ${new Date().toLocaleTimeString()}`,
+            startTime: currentTime,
+            duration: buffer.duration,
+            offset: 0,
+            audioBuffer: buffer,
+            peaks,
+          };
+          const updatedTracks = project.tracks.map((t) =>
+            t.id === targetTrack.id ? { ...t, clips: [...t.clips, newClip] } : t
+          );
+          setProject((prev) => ({ ...prev, tracks: updatedTracks }));
+        }
+      } catch (err: any) {
+        console.error(`Erro ao salvar gravação: ${err.message || err}`);
+        setIsRecording(false);
+      }
+    } else {
+      try {
+        await audioEngine.startRecording();
+        setIsRecording(true);
+        if (!isPlaying) handlePlay();
+      } catch (err: any) {
+        console.error(`Microfone indisponível: ${err.message || err}`);
+      }
+    }
+  };
+
+  // ─── Track Management ─────────────────────────────────────────────────────────
+  const handleUpdateTrack = (updated: AudioTrack) => {
+    const updatedTracks = project.tracks.map((t) => (t.id === updated.id ? updated : t));
+    setProject((prev) => ({ ...prev, tracks: updatedTracks }));
+    audioEngine.updateTrackParams(updated);
+    if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
+  };
+
+  const handleUpdateTrackPlugins = (trackId: string, plugins: TrackPlugins) => {
+    const track = project.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    handleUpdateTrack({ ...track, plugins });
+  };
+
+  const handleAddTrack = (config?: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => {
+    const trackNumber = project.tracks.length + 1;
+    const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
+    const newTrack: AudioTrack = {
+      id: `track-${Date.now()}`,
+      name: config?.name ?? `Pista de Áudio ${trackNumber}`,
+      color: config?.color ?? colors[trackNumber % colors.length],
+      volume: 1.0,
+      pan: 0,
+      isMuted: false,
+      isSoloed: false,
+      isArmed: false,
+      clips: [],
+      plugins: {
+        eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
+        compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+        delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+        delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+        distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
+        flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+        limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+      },
+    };
+    setProject((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
+    setSelectedTrackId(newTrack.id);
+  };
+
+  const handleDuplicateTrack = (track: AudioTrack) => {
+    const dupe: AudioTrack = {
+      ...track,
+      id: `track-${Date.now()}`,
+      name: `${track.name} (Cópia)`,
+      clips: track.clips.map((c) => ({ ...c, id: `clip-${Date.now()}-${Math.random().toString(36).slice(2)}` })),
+    };
+    setProject((prev) => ({ ...prev, tracks: [...prev.tracks, dupe] }));
+    setSelectedTrackId(dupe.id);
+  };
+
+  const handleDeleteTrack = (trackId: string) => {
+    if (project.tracks.length <= 1) return;
+    const updated = project.tracks.filter((t) => t.id !== trackId);
+    setProject((prev) => ({ ...prev, tracks: updated }));
+    if (selectedTrackId === trackId) setSelectedTrackId(updated[0]?.id || null);
+    if (activePluginTrack?.id === trackId) setActivePluginTrack(null);
+  };
+
+  // ─── Project Save/Load ────────────────────────────────────────────────────────
+  const handleSaveProject = async () => {
+    await saveProject(project);
+    setSavedProjectsList(getStoredLocalProjects());
+  };
+
+  const handleOpenProjectFromList = (p: ProjectData) => {
+    handleStop();
+    const demo = getDefaultDemoProject();
+    const tracksWithBuffers = p.tracks.map((t, idx) => {
+      const demoTrack = demo.tracks[idx];
+      return {
+        ...t,
+        clips: t.clips.map((c, cIdx) => ({
+          ...c,
+          audioBuffer: c.audioBuffer || demoTrack?.clips[cIdx]?.audioBuffer,
+          peaks: c.peaks || demoTrack?.clips[cIdx]?.peaks || [],
+        })),
+      };
+    });
+    setProject({ ...p, tracks: tracksWithBuffers });
+    setCurrentView('studio');
+  };
+
+  const handleDeleteProjectFromList = async (projectId: string) => {
+    await deleteProject(projectId);
+    setSavedProjectsList(getStoredLocalProjects());
+  };
+
+  const handleRenameProjectFromList = (projectId: string, newName: string) => {
+    const list = getStoredLocalProjects().map((p) => (p.id === projectId ? { ...p, name: newName } : p));
+    localStorage.setItem('sonority_web_projects', JSON.stringify(list));
+    setSavedProjectsList(list);
+    if (project.id === projectId) setProject((prev) => ({ ...prev, name: newName }));
+  };
+
+  // ─── AI Mix ───────────────────────────────────────────────────────────────────
+  const handleApplyAIMixRecommendations = (rec: AIMixRecommendation) => {
+    const updatedTracks = project.tracks.map((track) => {
+      const sug = rec.trackSuggestions.find((s) => s.trackId === track.id);
+      if (!sug) return track;
+      const gainMultiplier = Math.pow(10, sug.gainAdjustmentDb / 20);
+      return {
+        ...track,
+        volume: Number(Math.min(1.5, Math.max(0, track.volume * gainMultiplier)).toFixed(2)),
+        pan: sug.recommendedPan !== undefined ? sug.recommendedPan : track.pan,
+        plugins: {
+          ...track.plugins,
+          eq: { ...track.plugins.eq, enabled: true, lowGain: sug.eqSettings.lowGain, midGain: sug.eqSettings.midGain, highGain: sug.eqSettings.highGain },
+          compressor: { ...track.plugins.compressor, enabled: true, threshold: sug.compressorSettings.threshold, ratio: sug.compressorSettings.ratio, attack: sug.compressorSettings.attack, release: sug.compressorSettings.release },
+        },
+      };
+    });
+    setProject((prev) => ({ ...prev, tracks: updatedTracks }));
+    updatedTracks.forEach((t) => audioEngine.updateTrackParams(t));
+  };
+
+  // ─── Auth helpers ─────────────────────────────────────────────────────────────
+  const handleLogout = () => {
+    if (isSupabaseConfigured) supabase.auth.signOut();
+    setUser(null);
+    setCurrentView('landing');
+  };
+
+  const handleLoginSuccess = (u: any) => {
+    setUser(u);
+    setAuthModalConfig({ isOpen: false, mode: 'login' });
+    setCurrentView('dashboard');
+  };
+
+  // ─── Routing ──────────────────────────────────────────────────────────────────
+
+  // Landing Page
+  if (currentView === 'landing') {
+    return (
+      <>
+        <LandingPage
+          onOpenStudio={() => {
+            if (user) {
+              setCurrentView('dashboard');
+            } else {
+              setAuthModalConfig({ isOpen: true, mode: 'login' });
+            }
+          }}
+          onOpenAuth={(mode) => setAuthModalConfig({ isOpen: true, mode })}
+          user={user}
+        />
+        <AuthModal
+          isOpen={authModalConfig.isOpen}
+          initialMode={authModalConfig.mode}
+          onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+          onSuccess={handleLoginSuccess}
+        />
+      </>
+    );
+  }
+
+  // Dashboard - Mode selection
+  if (currentView === 'dashboard') {
+    return (
+      <DashboardPage
+        user={user}
+        onSelectMode={(mode) => setCurrentView(mode)}
+        onLogout={handleLogout}
+        onGoHome={() => setCurrentView('landing')}
+      />
+    );
+  }
+
+  // VS Projects
+  if (currentView === 'vs') {
+    return <VSProjectsPage onBack={() => setCurrentView('dashboard')} />;
+  }
+
+  // Recording Projects
+  if (currentView === 'recording') {
+    return (
+      <RecordingProjectsPage
+        onBack={() => setCurrentView('dashboard')}
+        onOpenProject={(p) => {
+          handleOpenProjectFromList(p);
+        }}
+      />
+    );
+  }
+
+  // User Profile
+  if (currentView === 'profile') {
+    return (
+      <ProfileView
+        user={user}
+        projects={savedProjectsList}
+        onOpenProject={handleOpenProjectFromList}
+        onCreateNewProject={() => {
+          handleStop();
+          const newProj: ProjectData = {
+            id: `proj-${Date.now()}`,
+            name: `Projeto Sem Título ${savedProjectsList.length + 1}`,
+            bpm: 120,
+            timeSignature: '4/4',
+            duration: 32,
+            projectMode: 'recording',
+            tracks: [
+              {
+                id: `track-${Date.now()}-1`,
+                name: 'Pista de Áudio 1',
+                color: '#6366f1',
+                volume: 1.0,
+                pan: 0,
+                isMuted: false,
+                isSoloed: false,
+                isArmed: true,
+                clips: [],
+                plugins: {
+                  eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },
+                  compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+                  delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+                  delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+                  distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
+                  flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+                  limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+                },
+              },
+            ],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          setProject(newProj);
+          setCurrentView('studio');
+        }}
+        onDeleteProject={handleDeleteProjectFromList}
+        onRenameProject={handleRenameProjectFromList}
+        onBackToStudio={() => setCurrentView('studio')}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // DAW Studio (default / recording mode)
+  const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId) || project.tracks[0];
+
+  return (
+    <div
+      className={`h-screen w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${
+        audioSettings.theme === 'cyberpunk' ? 'theme-cyberpunk' : ''
+      }`}
+    >
+      <Toolbar
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        bpm={project.bpm}
+        currentTime={currentTime}
+        projectName={project.name}
+        isMetronomeActive={isMetronomeActive}
+        midiDeviceCount={midiDevices.length}
+        onPlay={handlePlay}
+        onPause={handlePause}
+        onStop={handleStop}
+        onToggleRecord={handleToggleRecord}
+        onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
+        onToggleMetronome={handleToggleMetronome}
+        onOpenAIMaster={() => setIsAIMasterOpen(true)}
+        onOpenExport={() => setIsExportOpen(true)}
+        onSaveProject={handleSaveProject}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenProfile={() => setCurrentView('profile')}
+        onGoHome={() => setCurrentView('dashboard')}
+      />
+
+      <Timeline
+        tracks={project.tracks}
+        currentTime={currentTime}
+        bpm={project.bpm}
+        selectedTrackId={selectedTrackId}
+        onSelectTrack={(id) => setSelectedTrackId(id)}
+        onUpdateTrack={handleUpdateTrack}
+        onDeleteTrack={handleDeleteTrack}
+        onDuplicateTrack={handleDuplicateTrack}
+        onAddTrackWithPreset={handleAddTrack}
+        onSeek={handleSeek}
+        onOpenPlugins={(track) => setActivePluginTrack(track)}
+      />
+
+      <Mixer
+        tracks={project.tracks}
+        masterVolume={masterVolume}
+        onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+        selectedTrackId={selectedTrackId}
+        onSelectTrack={(id) => setSelectedTrackId(id)}
+        onUpdateTrack={handleUpdateTrack}
+        onOpenPlugins={(track) => setActivePluginTrack(track)}
+      />
+
+      {activePluginTrack && (
+        <PluginRack
+          track={activePluginTrack}
+          onUpdateTrackPlugins={handleUpdateTrackPlugins}
+          onClose={() => setActivePluginTrack(null)}
+        />
+      )}
+
+      <AIMasterModal
+        tracks={project.tracks}
+        bpm={project.bpm}
+        isOpen={isAIMasterOpen}
+        onClose={() => setIsAIMasterOpen(false)}
+        onApplyRecommendations={handleApplyAIMixRecommendations}
+      />
+
+      <ExportModal
+        tracks={project.tracks}
+        projectName={project.name}
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+      />
+
+      <AudioSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        settings={audioSettings}
+        onUpdateSettings={(s) => setAudioSettings(s)}
+      />
+
+      <AuthModal
+        isOpen={authModalConfig.isOpen}
+        initialMode={authModalConfig.mode}
+        onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+        onSuccess={handleLoginSuccess}
+      />
+    </div>
+  );
+}
+
+export default App;

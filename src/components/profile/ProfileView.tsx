@@ -1,0 +1,274 @@
+import React, { useState } from 'react';
+import { ProjectData } from '../../types/daw';
+import { 
+  User, 
+  FolderPlus, 
+  Play, 
+  Trash2, 
+  Edit2, 
+  Clock, 
+  Music, 
+  LogOut, 
+  Save, 
+  Check, 
+  ArrowLeft 
+} from 'lucide-react';
+import { supabase, isSupabaseConfigured } from '../../services/supabase';
+import { useDialog } from '../../context/DialogContext';
+
+interface ProfileViewProps {
+  user: any;
+  projects: ProjectData[];
+  onOpenProject: (project: ProjectData) => void;
+  onCreateNewProject: () => void;
+  onDeleteProject: (projectId: string) => void;
+  onRenameProject: (projectId: string, newName: string) => void;
+  onBackToStudio: () => void;
+  onLogout: () => void;
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  user,
+  projects,
+  onOpenProject,
+  onCreateNewProject,
+  onDeleteProject,
+  onRenameProject,
+  onBackToStudio,
+  onLogout,
+}) => {
+  const [userName, setUserName] = useState(
+    user?.user_metadata?.full_name || 'Produtor Independente'
+  );
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [savedAlert, setSavedAlert] = useState(false);
+
+  const handleSaveProfile = async () => {
+    setIsEditingProfile(false);
+    if (isSupabaseConfigured) {
+      await supabase.auth.updateUser({
+        data: { full_name: userName },
+      });
+    }
+    setSavedAlert(true);
+    setTimeout(() => setSavedAlert(false), 2000);
+  };
+
+  const handleStartRename = (project: ProjectData) => {
+    setEditingProjectId(project.id);
+    setNewProjectName(project.name);
+  };
+
+  const handleSaveRename = (projectId: string) => {
+    if (newProjectName.trim()) {
+      onRenameProject(projectId, newProjectName.trim());
+    }
+    setEditingProjectId(null);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0d0d12] text-neutral-100 flex flex-col">
+      {/* Top Navbar */}
+      <header className="h-16 border-b border-neutral-800 bg-neutral-950/80 px-6 flex items-center justify-between sticky top-0 z-20 backdrop-blur-md">
+        <button
+          onClick={onBackToStudio}
+          className="flex items-center gap-2 text-xs font-semibold text-neutral-400 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar ao Studio</span>
+        </button>
+
+        <h2 className="text-sm font-bold tracking-wider uppercase text-neutral-300">
+          Painel do Produtor
+        </h2>
+
+        <button
+          onClick={onLogout}
+          className="flex items-center gap-1.5 text-xs text-rose-400 hover:text-rose-300 transition-colors"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Sair</span>
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-5xl w-full mx-auto p-6 md:p-8 space-y-8 flex-1">
+        {/* Profile Card */}
+        <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-center gap-6">
+          <div className="relative">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-indigo-500 to-cyan-400 p-0.5 shadow-lg shadow-indigo-500/20">
+              <div className="w-full h-full bg-neutral-950 rounded-full flex items-center justify-center overflow-hidden">
+                {user?.user_metadata?.avatar_url ? (
+                  <img
+                    src={user.user_metadata.avatar_url}
+                    alt="Avatar"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <User className="w-8 h-8 text-indigo-400" />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 text-center md:text-left space-y-1">
+            {isEditingProfile ? (
+              <div className="flex items-center gap-2 max-w-sm">
+                <input
+                  type="text"
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  className="bg-neutral-950 border border-neutral-700 px-3 py-1.5 rounded-lg text-sm text-white font-bold outline-none focus:border-indigo-500"
+                />
+                <button
+                  onClick={handleSaveProfile}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1"
+                >
+                  <Save className="w-3.5 h-3.5" /> Salvar
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center md:justify-start gap-2">
+                <h3 className="text-xl font-bold text-white">{userName}</h3>
+                <button
+                  onClick={() => setIsEditingProfile(true)}
+                  className="text-neutral-500 hover:text-neutral-300 p-1"
+                  title="Editar Nome"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            <p className="text-xs text-neutral-400">
+              {user?.email || 'produtor.local@sonority.studio'}
+            </p>
+            <div className="flex items-center justify-center md:justify-start gap-2 pt-1">
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-800/50">
+                Plano Studio Cloud Ativo
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-400">
+                {projects.length} Projetos
+              </span>
+            </div>
+          </div>
+
+          {savedAlert && (
+            <div className="flex items-center gap-1.5 text-xs text-emerald-400 animate-in fade-in">
+              <Check className="w-4 h-4" />
+              <span>Perfil atualizado!</span>
+            </div>
+          )}
+        </div>
+
+        {/* Projects Section */}
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Music className="w-5 h-5 text-indigo-400" />
+                Meus Projetos Musicais
+              </h3>
+              <p className="text-xs text-neutral-400">
+                Gerencie suas sessões multitrack salvas
+              </p>
+            </div>
+
+            <button
+              onClick={onCreateNewProject}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
+            >
+              <FolderPlus className="w-4 h-4" />
+              Novo Projeto
+            </button>
+          </div>
+
+          {/* Project List Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {projects.map((project) => (
+              <div
+                key={project.id}
+                className="bg-neutral-900/80 border border-neutral-800 rounded-xl p-5 hover:border-neutral-700 transition-all flex flex-col justify-between group shadow-md"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    {editingProjectId === project.id ? (
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <input
+                          type="text"
+                          value={newProjectName}
+                          onChange={(e) => setNewProjectName(e.target.value)}
+                          onKeyDown={(e) =>
+                            e.key === 'Enter' && handleSaveRename(project.id)
+                          }
+                          autoFocus
+                          className="bg-neutral-950 border border-neutral-700 text-xs px-2 py-1 rounded text-white font-bold w-full outline-none"
+                        />
+                        <button
+                          onClick={() => handleSaveRename(project.id)}
+                          className="p-1 bg-indigo-600 rounded text-white"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <h4 className="font-bold text-sm text-white group-hover:text-indigo-400 transition-colors truncate">
+                        {project.name}
+                      </h4>
+                    )}
+
+                    <button
+                      onClick={() => handleStartRename(project)}
+                      className="text-neutral-500 hover:text-neutral-300 p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                      title="Renomear Projeto"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-[11px] font-mono text-neutral-400 mb-4">
+                    <span>{project.bpm} BPM</span>
+                    <span>•</span>
+                    <span>{project.tracks.length} Pistas</span>
+                    <span>•</span>
+                    <span>{project.timeSignature || '4/4'}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-neutral-800/80">
+                  <div className="flex items-center gap-1 text-[10px] text-neutral-500">
+                    <Clock className="w-3 h-3" />
+                    <span>Salvo recentemente</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if (confirm(`Excluir o projeto "${project.name}"?`)) {
+                          onDeleteProject(project.id);
+                        }
+                      }}
+                      className="p-2 text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 rounded-lg transition-colors"
+                      title="Excluir"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      onClick={() => onOpenProject(project)}
+                      className="px-3 py-1.5 bg-neutral-800 hover:bg-indigo-600 text-neutral-200 hover:text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      Abrir
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};

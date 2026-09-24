@@ -1,0 +1,152 @@
+export interface AudioTrack {
+  id: string;
+  name: string;
+  color: string;
+  volume: number; // 0 to 1.5 (default 1.0 = 0dB)
+  pan: number; // -1.0 (Left) to 1.0 (Right)
+  isMuted: boolean;
+  isSoloed: boolean;
+  isArmed: boolean; // For recording
+  clips: AudioClip[];
+  plugins: TrackPlugins;
+}
+
+export interface AudioClip {
+  id: string;
+  trackId: string;
+  name: string;
+  startTime: number; // in seconds on timeline
+  duration: number; // in seconds
+  offset: number; // start offset within audio buffer
+  audioBuffer?: AudioBuffer;
+  audioUrl?: string;
+  peaks?: number[]; // pre-calculated waveform peaks
+}
+
+export interface TrackPlugins {
+  eq: {
+    enabled: boolean;
+    lowGain: number; // -24 to +24 dB
+    lowFreq: number; // 20 to 500 Hz
+    midGain: number; // -24 to +24 dB
+    midFreq: number; // 200 to 5000 Hz
+    midQ: number; // 0.1 to 10
+    highGain: number; // -24 to +24 dB
+    highFreq: number; // 2000 to 20000 Hz
+  };
+  compressor: {
+    enabled: boolean;
+    threshold: number; // -60 to 0 dB
+    ratio: number; // 1 to 20
+    attack: number; // 0.001 to 1s
+    release: number; // 0.01 to 1s
+    knee: number; // 0 to 40 dB
+  };
+  delayReverb: {
+    enabled: boolean;
+    delayTime: number; // 0 to 1s
+    feedback: number; // 0 to 0.95
+    reverbDecay: number; // 0.1 to 5s
+    mix: number; // 0 to 1 (dry/wet)
+  };
+  delay: {
+    enabled: boolean;
+    delayMs: number;   // 0 to 1000ms
+    feedback: number;  // 0 to 0.95
+    cutoff: number;    // 200 to 8000 Hz
+    mix: number;       // 0 to 1
+    syncToBpm: boolean;
+  };
+  distortion: {
+    enabled: boolean;
+    drive: number;     // 0 to 400
+    tone: number;      // 200 to 8000 Hz
+    mode: 'soft' | 'hard' | 'fuzz';
+  };
+  flanger: {
+    enabled: boolean;
+    rate: number;      // 0.1 to 10 Hz
+    depth: number;     // 0 to 1
+    feedback: number;  // 0 to 0.9
+    mix: number;       // 0 to 1
+  };
+  limiter: {
+    enabled: boolean;
+    ceiling: number;   // -12 to 0 dB
+    release: number;   // 0.01 to 1s
+  };
+}
+
+export interface ProjectData {
+  id: string;
+  userId?: string;
+  name: string;
+  bpm: number;
+  timeSignature: string; // "4/4"
+  duration: number; // timeline total duration in seconds
+  tracks: AudioTrack[];
+  createdAt: string;
+  updatedAt: string;
+  projectMode?: 'vs' | 'recording'; // NEW: mode tag
+}
+
+// VS Mode: individual playback file item in a set
+export interface VSTrackItem {
+  id: string;
+  name: string;
+  originalFileName: string;
+  audioUrl?: string;
+  audioBuffer?: AudioBuffer;
+  duration?: number; // seconds
+  bpm?: number;
+  key?: string;
+  order: number;
+}
+
+// VS Mode: a full VS project (Medley / Playback set)
+export interface VSProject {
+  id: string;
+  userId?: string;
+  name: string;
+  description?: string;
+  tracks: VSTrackItem[];
+  crossfadeDuration: number; // seconds
+  masterBpm?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AudioDeviceSettings {
+  sampleRate: number;
+  bufferSize: number;
+  inputDeviceId: string;
+  outputDeviceId: string;
+  theme: 'dark' | 'midnight' | 'cyberpunk';
+}
+
+export interface AIMixRecommendation {
+  overallAssessment: string;
+  trackSuggestions: {
+    trackId: string;
+    trackName: string;
+    gainAdjustmentDb: number;
+    recommendedPan: number;
+    eqSettings: {
+      lowGain: number;
+      midGain: number;
+      highGain: number;
+    };
+    compressorSettings: {
+      threshold: number;
+      ratio: number;
+      attack: number;
+      release: number;
+    };
+    notes: string;
+  }[];
+  masterSuggestions: {
+    targetLufs: number;
+    headroomDb: number;
+    eqCurve: string;
+  };
+}
