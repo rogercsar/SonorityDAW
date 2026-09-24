@@ -60,7 +60,18 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 export function useDialog(): DialogContextValue {
   const context = useContext(DialogContext);
   if (!context) {
-    throw new Error('useDialog must be used within a DialogProvider');
+    return {
+      showDialog: () => {},
+      showAlert: (title: string, message: string) => {
+        if (typeof window !== 'undefined') window.alert(`${title}\n\n${message}`);
+      },
+      showConfirm: (title: string, message: string, onConfirm: () => void) => {
+        if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
+          onConfirm();
+        }
+      },
+      closeDialog: () => {},
+    };
   }
   return context;
 }

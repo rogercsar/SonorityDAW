@@ -125,7 +125,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setTimeout(() => { onSuccess(data.user); onClose(); }, 500);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Erro ao realizar autenticação.');
+      let friendlyMsg = err.message || 'Erro ao realizar autenticação.';
+      if (friendlyMsg.includes('Invalid login credentials')) {
+        friendlyMsg = 'E-mail ou senha incorretos. Caso seja seu primeiro acesso, clique em "Criar conta gratuitamente" abaixo.';
+      } else if (friendlyMsg.includes('Email not confirmed')) {
+        friendlyMsg = 'E-mail ainda não confirmado. Verifique sua caixa de entrada ou confirme no painel do Supabase.';
+      } else if (friendlyMsg.includes('User already registered')) {
+        friendlyMsg = 'Este e-mail já está cadastrado. Alterne para a aba de Login.';
+      } else if (friendlyMsg.includes('Password should be at least')) {
+        friendlyMsg = 'A senha deve conter no mínimo 6 caracteres.';
+      }
+      setErrorMsg(friendlyMsg);
     } finally {
       setLoading(false);
     }
