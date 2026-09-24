@@ -90,11 +90,31 @@ export interface ProjectData {
   projectMode?: 'vs' | 'recording'; // NEW: mode tag
 }
 
-// VS Mode: individual playback file item in a set
+export type VSSubTrackType = 'click' | 'guide' | 'drums' | 'bass' | 'keys' | 'guitar' | 'vocals' | 'other';
+
+export interface VSSubTrack {
+  id: string;
+  name: string;
+  originalFileName: string;
+  audioUrl?: string;
+  audioBuffer?: AudioBuffer;
+  duration?: number;
+  peaks?: number[];
+  type?: VSSubTrackType;
+  color?: string;
+  volume?: number;
+  pan?: number;
+  isMuted?: boolean;
+  isSoloed?: boolean;
+}
+
+// VS Mode: individual playback file item in a set (Stereo or Multitrack with multiple stems)
 export interface VSTrackItem {
   id: string;
   name: string;
   originalFileName: string;
+  isMultitrack?: boolean;
+  stems?: VSSubTrack[];
   audioUrl?: string;
   audioBuffer?: AudioBuffer;
   duration?: number; // seconds

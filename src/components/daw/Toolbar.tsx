@@ -32,6 +32,8 @@ interface ToolbarProps {
   onOpenAIMaster: () => void;
   onOpenExport: () => void;
   onSaveProject: () => void;
+  projectMode?: 'vs' | 'recording';
+  onBackToVS?: () => void;
   onOpenSettings: () => void;
   onOpenProfile: () => void;
   onGoHome: () => void;
@@ -54,10 +56,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenAIMaster,
   onOpenExport,
   onSaveProject,
+  projectMode,
+  onBackToVS,
   onOpenSettings,
   onOpenProfile,
   onGoHome,
-}) => {
+}: ToolbarProps) => {
   // Format seconds to mm:ss:ms
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -69,7 +73,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   return (
     <header className="h-14 bg-neutral-950 border-b border-neutral-800 px-4 flex items-center justify-between z-30 select-none shadow-md">
       {/* Brand & Project Name */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3">
         <button
           onClick={onGoHome}
           className="flex items-center gap-2 group cursor-pointer"
@@ -85,14 +89,29 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         <div className="h-5 w-px bg-neutral-800 hidden md:block" />
 
-        <div className="flex items-center gap-2 max-w-xs truncate">
-          <span className="text-xs font-semibold text-neutral-300 truncate">
+        <div className="flex items-center gap-2 max-w-sm truncate">
+          <span className="text-xs font-semibold text-neutral-200 truncate">
             {projectName}
           </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800/80 text-neutral-400 border border-neutral-700/50">
-            v1.0
-          </span>
+          {projectMode === 'vs' ? (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/40 shrink-0">
+              MODO VS
+            </span>
+          ) : (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800/80 text-neutral-400 border border-neutral-700/50 shrink-0">
+              ESTÚDIO
+            </span>
+          )}
         </div>
+
+        {projectMode === 'vs' && onBackToVS && (
+          <button
+            onClick={onBackToVS}
+            className="text-[11px] font-medium text-neutral-400 hover:text-white bg-white/5 hover:bg-white/10 px-2 py-1 rounded-lg border border-white/10 transition-colors hidden lg:flex items-center gap-1"
+          >
+            Voltar ao Setlist VS
+          </button>
+        )}
       </div>
 
       {/* Center: Transport Controls & Metronome */}

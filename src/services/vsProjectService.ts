@@ -1,25 +1,97 @@
-import { VSProject, VSTrackItem } from '../types/daw';
+import { 
+  VSProject, 
+  VSTrackItem, 
+  VSSubTrack, 
+  VSSubTrackType, 
+  ProjectData, 
+  AudioTrack, 
+  AudioClip 
+} from '../types/daw';
+import { audioEngine } from './audioEngine';
 
 const VS_STORAGE_KEY = 'sonority_vs_projects';
+
+// Cache em memória RAM para manter AudioBuffers acessíveis durante a sessão
+const vsBufferMemoryCache = new Map<string, AudioBuffer>();
+
+export function setVSBufferCache(id: string, buffer: AudioBuffer): void {
+  vsBufferMemoryCache.set(id, buffer);
+}
+
+export function getVSBufferCache(id: string): AudioBuffer | undefined {
+  return vsBufferMemoryCache.get(id);
+}
+
+export const STEM_TYPE_CONFIG: Record<
+  VSSubTrackType, 
+  { label: string; color: string; defaultPan: number }
+> = {
+  click: { label: 'Click / Metrônomo', color: '#ef4444', defaultPan: -1.0 }, // Hard Left para retorno in-ear
+  guide: { label: 'Guia / Voice Cues', color: '#f59e0b', defaultPan: -1.0 }, // Hard Left para retorno in-ear
+  drums: { label: 'Bateria / Percussão', color: '#3b82f6', defaultPan: 0.0 },
+  bass: { label: 'Baixo / Synth Bass', color: '#8b5cf6', defaultPan: 0.0 },
+  keys: { label: 'Teclados / Pads / Synths', color: '#10b981', defaultPan: 0.0 },
+  guitar: { label: 'Guitarras / Violões', color: '#ec4899', defaultPan: 0.0 },
+  vocals: { label: 'Vozes / Backing Vocals', color: '#06b6d4', defaultPan: 0.0 },
+  other: { label: 'Pista / Efeitos / Outros', color: '#a855f7', defaultPan: 0.0 },
+};
+
+export function detectStemType(fileName: string): VSSubTrackType {
+  const lower = fileName.toLowerCase();
+  if (lower.includes('click') || lower.includes('metro') || lower.includes('metronomo')) return 'click';
+  if (lower.includes('guia') || lower.includes('guide') || lower.includes('cue') || lower.includes('voz') || lower.includes('contagem')) return 'guide';
+  if (lower.includes('drum') || lower.includes('bat') || lower.includes('perc') || lower.includes('snare') || lower.includes('kick') || lower.includes('hihat')) return 'drums';
+  if (lower.includes('bass') || lower.includes('bx') || lower.includes('baixo')) return 'bass';
+  if (lower.includes('key') || lower.includes('pad') || lower.includes('piano') || lower.includes('synth') || lower.includes('organ') || lower.includes('tec') || lower.includes('acordeon')) return 'keys';
+  if (lower.includes('gtr') || lower.includes('guit') || lower.includes('viol') || lower.includes('acoust') || lower.includes('solo')) return 'guitar';
+  if (lower.includes('voc') || lower.includes('vox') || lower.includes('back') || lower.includes('coral') || lower.includes('lead voc') || lower.includes('vocal')) return 'vocals';
+  return 'other';
+}
 
 export function getStoredVSProjects(): VSProject[] {
   try {
     const raw = localStorage.getItem(VS_STORAGE_KEY);
     if (!raw) return [];
-    return JSON.parse(raw);
+    const projects: VSProject[] = JSON.parse(raw);
+    
+    // Restaurar AudioBuffers do cache em memória se disponíveis
+    return projects.map((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => ({
+        ...t,
+        audioBuffer: t.audioBuffer || getVSBufferCache(t.id),
+        stems: t.stems?.map((s) => ({
+          ...s,
+          audioBuffer: s.audioBuffer || getVSBufferCache(s.id),
+        })),
+      })),
+    }));
   } catch {
     return [];
   }
 }
 
 export function saveVSProject(project: VSProject): void {
+  // Salva AudioBuffers no cache de memória
+  project.tracks.forEach((t) => {
+    if (t.audioBuffer) setVSBufferCache(t.id, t.audioBuffer);
+    t.stems?.forEach((s) => {
+      if (s.audioBuffer) setVSBufferCache(s.id, s.audioBuffer);
+    });
+  });
+
   const list = getStoredVSProjects();
   const idx = list.findIndex((p) => p.id === project.id);
   const serialized: VSProject = {
     ...project,
     updatedAt: new Date().toISOString(),
-    tracks: project.tracks.map((t) => ({ ...t, audioBuffer: undefined })),
+    tracks: project.tracks.map((t) => ({
+      ...t,
+      audioBuffer: undefined,
+      stems: t.stems?.map((s) => ({ ...s, audioBuffer: undefined })),
+    })),
   };
+
   if (idx >= 0) {
     list[idx] = serialized;
   } else {
@@ -55,8 +127,160 @@ export function createBlankVSProject(name: string): VSProject {
     description: '',
     tracks: [],
     crossfadeDuration: 2,
-    masterBpm: undefined,
+    masterBpm: 120,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Converte um VSProject para o formato nativo da DAW (ProjectData),
+ * com todas as faixas (stems multitrack ou playbacks) carregadas nas pistas,
+ * calculando ondas sonoras (peaks), roteamento de canais e posicionamento na timeline.
+ */
+export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
+  const defaultPlugins = {
+    eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },
+    compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+    delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+    delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+    distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
+    flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+    limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+  };
+
+  const dawTracks: AudioTrack[] = [];
+  let songStartTime = 0;
+  let maxTimelineDuration = 60;
+
+  // Processa cada música do setlist do projeto VS
+  vsProject.tracks.forEach((song, songIdx) => {
+    const isMultitrack = Boolean(song.isMultitrack && song.stems && song.stems.length > 0);
+    const songDuration = song.duration || 60;
+
+    if (isMultitrack && song.stems) {
+      // Cria uma pista na DAW para cada stem (Click, Guia, Bateria, Baixo, Teclados, etc.)
+      song.stems.forEach((stem, stemIdx) => {
+        const buffer = stem.audioBuffer || getVSBufferCache(stem.id);
+        const stemDuration = stem.duration || buffer?.duration || songDuration;
+        const stemType = stem.type || detectStemType(stem.name || stem.originalFileName);
+        const config = STEM_TYPE_CONFIG[stemType] || STEM_TYPE_CONFIG.other;
+
+        const peaks = stem.peaks && stem.peaks.length > 0
+          ? stem.peaks
+          : buffer
+          ? audioEngine.extractPeaks(buffer, 400)
+          : [];
+
+        const clip: AudioClip = {
+          id: `clip-${stem.id}`,
+          trackId: stem.id,
+          name: `${song.name} - ${stem.name}`,
+          startTime: songStartTime,
+          duration: stemDuration,
+          offset: 0,
+          audioBuffer: buffer,
+          audioUrl: stem.audioUrl,
+          peaks,
+        };
+
+        dawTracks.push({
+          id: stem.id,
+          name: vsProject.tracks.length > 1 ? `[${songIdx + 1}] ${stem.name}` : stem.name,
+          color: stem.color || config.color,
+          volume: stem.volume ?? 1.0,
+          pan: stem.pan ?? config.defaultPan,
+          isMuted: stem.isMuted ?? false,
+          isSoloed: stem.isSoloed ?? false,
+          isArmed: false,
+          clips: [clip],
+          plugins: { ...defaultPlugins },
+        });
+      });
+    } else {
+      // Arquivo estéreo / playback único
+      const buffer = song.audioBuffer || getVSBufferCache(song.id);
+      const peaks = buffer ? audioEngine.extractPeaks(buffer, 400) : [];
+
+      const clip: AudioClip = {
+        id: `clip-${song.id}`,
+        trackId: song.id,
+        name: song.name,
+        startTime: songStartTime,
+        duration: songDuration,
+        offset: 0,
+        audioBuffer: buffer,
+        audioUrl: song.audioUrl,
+        peaks,
+      };
+
+      dawTracks.push({
+        id: song.id,
+        name: vsProject.tracks.length > 1 ? `[${songIdx + 1}] ${song.name}` : song.name,
+        color: '#8b5cf6',
+        volume: 1.0,
+        pan: 0,
+        isMuted: false,
+        isSoloed: false,
+        isArmed: false,
+        clips: [clip],
+        plugins: { ...defaultPlugins },
+      });
+    }
+
+    // Avança o cursor para a próxima música com um intervalo leve ou crossfade
+    songStartTime += songDuration + (vsProject.crossfadeDuration > 0 ? 2 : 4);
+    if (songStartTime > maxTimelineDuration) {
+      maxTimelineDuration = songStartTime;
+    }
+  });
+
+  return {
+    id: vsProject.id,
+    name: vsProject.name || 'Projeto VS Multitrack',
+    bpm: vsProject.masterBpm || vsProject.tracks[0]?.bpm || 120,
+    timeSignature: '4/4',
+    duration: Math.max(64, Math.ceil(maxTimelineDuration)),
+    projectMode: 'vs',
+    tracks: dawTracks.length > 0 ? dawTracks : [
+      {
+        id: `track-${Date.now()}-1`,
+        name: 'Click / Metrônomo',
+        color: '#ef4444',
+        volume: 1.0,
+        pan: -1.0,
+        isMuted: false,
+        isSoloed: false,
+        isArmed: false,
+        clips: [],
+        plugins: { ...defaultPlugins },
+      },
+      {
+        id: `track-${Date.now()}-2`,
+        name: 'Guia / Cues',
+        color: '#f59e0b',
+        volume: 1.0,
+        pan: -1.0,
+        isMuted: false,
+        isSoloed: false,
+        isArmed: false,
+        clips: [],
+        plugins: { ...defaultPlugins },
+      },
+      {
+        id: `track-${Date.now()}-3`,
+        name: 'Playback Estéreo',
+        color: '#8b5cf6',
+        volume: 1.0,
+        pan: 0.0,
+        isMuted: false,
+        isSoloed: false,
+        isArmed: false,
+        clips: [],
+        plugins: { ...defaultPlugins },
+      },
+    ],
+    createdAt: vsProject.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 }

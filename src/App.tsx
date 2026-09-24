@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation } from './types/daw';
+import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, deleteProject } from './services/projectService';
+import { convertVSProjectToDAW } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
 // Pages
@@ -269,6 +270,14 @@ export function App() {
     setCurrentView('studio');
   };
 
+  const handleOpenVSProjectInDAW = (vsProj: VSProject) => {
+    handleStop();
+    const dawProject = convertVSProjectToDAW(vsProj);
+    setProject(dawProject);
+    setSelectedTrackId(dawProject.tracks[0]?.id || null);
+    setCurrentView('studio');
+  };
+
   const handleDeleteProjectFromList = async (projectId: string) => {
     await deleteProject(projectId);
     setSavedProjectsList(getStoredLocalProjects());
@@ -356,7 +365,12 @@ export function App() {
 
   // VS Projects
   if (currentView === 'vs') {
-    return <VSProjectsPage onBack={() => setCurrentView('dashboard')} />;
+    return (
+      <VSProjectsPage 
+        onBack={() => setCurrentView('dashboard')} 
+        onOpenProjectInDAW={handleOpenVSProjectInDAW}
+      />
+    );
   }
 
   // Recording Projects
@@ -440,6 +454,8 @@ export function App() {
         projectName={project.name}
         isMetronomeActive={isMetronomeActive}
         midiDeviceCount={midiDevices.length}
+        projectMode={project.projectMode}
+        onBackToVS={() => setCurrentView('vs')}
         onPlay={handlePlay}
         onPause={handlePause}
         onStop={handleStop}

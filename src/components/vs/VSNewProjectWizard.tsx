@@ -1,19 +1,26 @@
-import React, { useState, useCallback } from 'react';
-import { VSProject, VSTrackItem } from '../../types/daw';
-import { createBlankVSProject, saveVSProject } from '../../services/vsProjectService';
-import { uploadAudioToStorage } from '../../services/projectService';
+import React, { useState, useCallback, useRef } from 'react';
+import { VSProject, VSTrackItem, VSSubTrack, VSSubTrackType } from '../../types/daw';
+import { 
+  createBlankVSProject, 
+  saveVSProject, 
+  detectStemType, 
+  STEM_TYPE_CONFIG, 
+  setVSBufferCache 
+} from '../../services/vsProjectService';
 import { audioEngine } from '../../services/audioEngine';
 import {
   Upload, GripVertical, Trash2, Music, ChevronRight,
-  ChevronLeft, Zap, Clock, Sliders, Check, X, Plus
+  ChevronLeft, Zap, Clock, Sliders, Check, X, Plus,
+  Layers, ChevronDown, ChevronUp, FileAudio, Disc,
+  Volume2, Sparkles
 } from 'lucide-react';
 
 interface VSNewProjectWizardProps {
-  onSave: (project: VSProject) => void;
+  onSave: (project: VSProject, openInDAW?: boolean) => void;
   onCancel: () => void;
 }
 
-type WizardStep = 'name' | 'upload' | 'arrange' | 'settings' | 'done';
+type WizardStep = 'name' | 'upload' | 'arrange' | 'settings';
 
 export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps) {
   const [step, setStep] = useState<WizardStep>('name');
@@ -22,48 +29,78 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [openInDAWOnFinish, setOpenInDAWOnFinish] = useState(true);
+
+  // Controle de expansão de músicas multitrack para visualização dos stems
+  const [expandedSongIds, setExpandedSongIds] = useState<Record<string, boolean>>({});
+
+  // Modal ou estado para adicionar nova música multitrack
+  const [isAddingMultitrackSong, setIsAddingMultitrackSong] = useState(false);
+  const [newSongTitle, setNewSongTitle] = useState('');
+  const [targetSongIdForStems, setTargetSongIdForStems] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const stemFileInputRef = useRef<HTMLInputElement>(null);
+  const multiSongStemFileInputRef = useRef<HTMLInputElement>(null);
 
   const steps: { id: WizardStep; label: string }[] = [
     { id: 'name', label: 'Nome' },
-    { id: 'upload', label: 'Arquivos' },
+    { id: 'upload', label: 'Arquivos & Multitrack' },
     { id: 'arrange', label: 'Ordem' },
     { id: 'settings', label: 'Config.' },
   ];
   const stepIndex = steps.findIndex((s) => s.id === step);
 
-  // --- File upload handler ---
-  const handleFilesDrop = useCallback(
+  const toggleExpandSong = (id: string) => {
+    setExpandedSongIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  // Helper para decodificar arquivo em AudioBuffer e peaks
+  const processAudioFile = async (file: File) => {
+    const url = URL.createObjectURL(file);
+    const ctx = audioEngine.getContext();
+    const arrayBuf = await file.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(arrayBuf);
+    const peaks = audioEngine.extractPeaks(audioBuf, 400);
+    return { url, audioBuf, peaks, duration: audioBuf.duration };
+  };
+
+  // 1. Upload de Músicas em modo Playback Simples (1 arquivo por música)
+  const handleSingleFilesDrop = useCallback(
     async (files: File[]) => {
       setIsUploading(true);
       setUploadError(null);
-      const audioFiles = files.filter((f) => f.type.startsWith('audio/'));
+      const audioFiles = files.filter((f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff)$/i.test(f.name));
       if (audioFiles.length === 0) {
         setUploadError('Nenhum arquivo de áudio válido encontrado.');
         setIsUploading(false);
         return;
       }
+
       const newItems: VSTrackItem[] = [];
       for (const file of audioFiles) {
         try {
-          const url = URL.createObjectURL(file);
-          const ctx = audioEngine.getContext();
-          const arrayBuf = await file.arrayBuffer();
-          const audioBuf = await ctx.decodeAudioData(arrayBuf);
+          const { url, audioBuf, duration } = await processAudioFile(file);
+          const trackId = `vst-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          setVSBufferCache(trackId, audioBuf);
+
           newItems.push({
-            id: `vst-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            id: trackId,
             name: file.name.replace(/\.[^/.]+$/, ''),
             originalFileName: file.name,
+            isMultitrack: false,
             audioUrl: url,
             audioBuffer: audioBuf,
-            duration: audioBuf.duration,
+            duration,
             bpm: undefined,
             key: undefined,
             order: project.tracks.length + newItems.length,
           });
-        } catch {
-          console.warn('Could not decode:', file.name);
+        } catch (err: any) {
+          console.warn('Erro ao decodificar áudio:', file.name, err);
         }
       }
+
       setProject((prev) => ({
         ...prev,
         tracks: [...prev.tracks, ...newItems],
@@ -73,16 +110,220 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
     [project.tracks.length]
   );
 
+  // 2. Upload de Múltiplos Stems para uma NOVA Música Multitrack
+  const handleCreateMultitrackSong = async (files: File[]) => {
+    setIsUploading(true);
+    setUploadError(null);
+    const audioFiles = files.filter((f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff)$/i.test(f.name));
+    if (audioFiles.length === 0) {
+      setUploadError('Selecione pelo menos um arquivo de áudio para os stems.');
+      setIsUploading(false);
+      return;
+    }
+
+    const songId = `vst-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const songName = newSongTitle.trim() || `Música ${project.tracks.length + 1} (Multitrack)`;
+
+    const stems: VSSubTrack[] = [];
+    let maxDuration = 0;
+
+    for (const file of audioFiles) {
+      try {
+        const { url, audioBuf, peaks, duration } = await processAudioFile(file);
+        const stemId = `stem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        setVSBufferCache(stemId, audioBuf);
+
+        const stemName = file.name.replace(/\.[^/.]+$/, '');
+        const stemType = detectStemType(stemName);
+        const config = STEM_TYPE_CONFIG[stemType];
+
+        if (duration > maxDuration) maxDuration = duration;
+
+        stems.push({
+          id: stemId,
+          name: stemName,
+          originalFileName: file.name,
+          audioUrl: url,
+          audioBuffer: audioBuf,
+          duration,
+          peaks,
+          type: stemType,
+          color: config.color,
+          volume: 1.0,
+          pan: config.defaultPan,
+          isMuted: false,
+          isSoloed: false,
+        });
+      } catch (err: any) {
+        console.warn('Erro ao processar stem:', file.name, err);
+      }
+    }
+
+    if (stems.length > 0) {
+      const newSongItem: VSTrackItem = {
+        id: songId,
+        name: songName,
+        originalFileName: files[0].name,
+        isMultitrack: true,
+        stems,
+        duration: maxDuration,
+        order: project.tracks.length,
+      };
+
+      setProject((prev) => ({
+        ...prev,
+        tracks: [...prev.tracks, newSongItem],
+      }));
+      setExpandedSongIds((prev) => ({ ...prev, [songId]: true }));
+      setIsAddingMultitrackSong(false);
+      setNewSongTitle('');
+    }
+
+    setIsUploading(false);
+  };
+
+  // 3. Adicionar Stems a uma música existente
+  const handleAddStemsToExistingSong = async (songId: string, files: File[]) => {
+    setIsUploading(true);
+    const audioFiles = files.filter((f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff)$/i.test(f.name));
+    if (audioFiles.length === 0) {
+      setIsUploading(false);
+      return;
+    }
+
+    const newStems: VSSubTrack[] = [];
+    let longestDuration = 0;
+
+    for (const file of audioFiles) {
+      try {
+        const { url, audioBuf, peaks, duration } = await processAudioFile(file);
+        const stemId = `stem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        setVSBufferCache(stemId, audioBuf);
+
+        const stemName = file.name.replace(/\.[^/.]+$/, '');
+        const stemType = detectStemType(stemName);
+        const config = STEM_TYPE_CONFIG[stemType];
+
+        if (duration > longestDuration) longestDuration = duration;
+
+        newStems.push({
+          id: stemId,
+          name: stemName,
+          originalFileName: file.name,
+          audioUrl: url,
+          audioBuffer: audioBuf,
+          duration,
+          peaks,
+          type: stemType,
+          color: config.color,
+          volume: 1.0,
+          pan: config.defaultPan,
+          isMuted: false,
+          isSoloed: false,
+        });
+      } catch (err) {
+        console.warn('Erro no stem:', file.name, err);
+      }
+    }
+
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((song) => {
+        if (song.id !== songId) return song;
+        const currentStems = song.stems || [];
+        const combined = [...currentStems, ...newStems];
+        const maxDur = Math.max(song.duration || 0, longestDuration);
+        return {
+          ...song,
+          isMultitrack: true,
+          stems: combined,
+          duration: maxDur,
+        };
+      }),
+    }));
+
+    setExpandedSongIds((prev) => ({ ...prev, [songId]: true }));
+    setIsUploading(false);
+    setTargetSongIdForStems(null);
+  };
+
+  // Converter uma faixa estéreo existente em multitrack
+  const handleConvertToMultitrack = (songId: string) => {
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((song) => {
+        if (song.id !== songId) return song;
+        const existingStem: VSSubTrack = {
+          id: `stem-${Date.now()}`,
+          name: song.name,
+          originalFileName: song.originalFileName,
+          audioUrl: song.audioUrl,
+          audioBuffer: song.audioBuffer,
+          duration: song.duration,
+          type: 'other',
+          color: '#8b5cf6',
+          volume: 1.0,
+          pan: 0,
+        };
+        return {
+          ...song,
+          isMultitrack: true,
+          stems: song.stems && song.stems.length > 0 ? song.stems : [existingStem],
+        };
+      }),
+    }));
+    setExpandedSongIds((prev) => ({ ...prev, [songId]: true }));
+  };
+
+  // Remover um stem individual de uma música multitrack
+  const handleRemoveStem = (songId: string, stemId: string) => {
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((song) => {
+        if (song.id !== songId) return song;
+        const filtered = (song.stems || []).filter((s) => s.id !== stemId);
+        return {
+          ...song,
+          stems: filtered,
+          isMultitrack: filtered.length > 0,
+        };
+      }),
+    }));
+  };
+
+  // Alterar categoria/tipo do stem
+  const handleChangeStemType = (songId: string, stemId: string, newType: VSSubTrackType) => {
+    const config = STEM_TYPE_CONFIG[newType];
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((song) => {
+        if (song.id !== songId) return song;
+        return {
+          ...song,
+          stems: (song.stems || []).map((s) => {
+            if (s.id !== stemId) return s;
+            return {
+              ...s,
+              type: newType,
+              color: config.color,
+              pan: config.defaultPan,
+            };
+          }),
+        };
+      }),
+    }));
+  };
+
   const handleInputFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) handleFilesDrop(Array.from(e.target.files));
+    if (e.target.files) handleSingleFilesDrop(Array.from(e.target.files));
   };
 
   const handleDropZone = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files) handleFilesDrop(Array.from(e.dataTransfer.files));
+    if (e.dataTransfer.files) handleSingleFilesDrop(Array.from(e.dataTransfer.files));
   };
 
-  // --- Drag-to-reorder ---
+  // Drag to reorder songs
   const handleDragStart = (idx: number) => setDraggingIdx(idx);
   const handleDragEnter = (idx: number) => setDragOverIdx(idx);
   const handleDragEnd = () => {
@@ -112,7 +353,7 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
 
   const handleFinish = () => {
     saveVSProject(project);
-    onSave(project);
+    onSave(project, openInDAWOnFinish);
   };
 
   const formatDuration = (secs?: number) => {
@@ -123,15 +364,21 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
   };
 
   const totalDuration = project.tracks.reduce((acc, t) => acc + (t.duration || 0), 0);
+  const totalStemsCount = project.tracks.reduce((acc, t) => acc + (t.stems?.length || 1), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-neutral-900 border border-white/10 rounded-2xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
+      <div className="bg-neutral-900 border border-white/10 rounded-2xl w-full max-w-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-          <div>
-            <h2 className="text-white font-bold text-lg">Novo Projeto de VS</h2>
-            <p className="text-neutral-400 text-xs">{project.name || 'Sem nome'}</p>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-neutral-950">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-violet-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-violet-600/30">
+              <Layers className="w-4 h-4 text-white" />
+            </div>
+            <div>
+              <h2 className="text-white font-bold text-base">Novo Projeto de VS (Virtual Set)</h2>
+              <p className="text-neutral-400 text-xs">{project.name || 'Sem nome'}</p>
+            </div>
           </div>
           <button onClick={onCancel} className="p-1.5 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white transition-colors">
             <X size={18} />
@@ -139,19 +386,19 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
         </div>
 
         {/* Step indicator */}
-        <div className="flex items-center gap-1 px-6 py-3 border-b border-white/10">
+        <div className="flex items-center gap-1 px-6 py-3 border-b border-white/10 bg-neutral-950/50">
           {steps.map((s, i) => (
             <React.Fragment key={s.id}>
               <div
-                className={`flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded-full transition-all ${
+                className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full transition-all ${
                   i < stepIndex
                     ? 'bg-violet-500/20 text-violet-400'
                     : i === stepIndex
-                    ? 'bg-violet-500 text-white'
+                    ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
                     : 'text-neutral-500'
                 }`}
               >
-                {i < stepIndex ? <Check size={10} /> : <span>{i + 1}</span>}
+                {i < stepIndex ? <Check size={11} /> : <span>{i + 1}</span>}
                 {s.label}
               </div>
               {i < steps.length - 1 && <div className="flex-1 h-px bg-white/10" />}
@@ -160,93 +407,377 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
         </div>
 
         {/* Step content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {/* STEP 1: Name */}
           {step === 'name' && (
-            <div className="space-y-4">
-              <label className="block text-sm text-neutral-300 font-medium">Nome do Projeto</label>
-              <input
-                id="vs-project-name"
-                className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 text-white text-base focus:outline-none focus:border-violet-500 transition-colors"
-                placeholder="Ex: Show Gospel 2025"
-                value={project.name}
-                onChange={(e) => setProject((p) => ({ ...p, name: e.target.value }))}
-                autoFocus
-              />
-              <label className="block text-sm text-neutral-300 font-medium mt-2">Descrição (opcional)</label>
-              <textarea
-                className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-violet-500 transition-colors resize-none"
-                placeholder="Ex: Setlist para culto de louvor..."
-                rows={3}
-                value={project.description || ''}
-                onChange={(e) => setProject((p) => ({ ...p, description: e.target.value }))}
-              />
-            </div>
-          )}
-
-          {/* STEP 2: Upload */}
-          {step === 'upload' && (
-            <div className="space-y-4">
-              <div
-                onDrop={handleDropZone}
-                onDragOver={(e) => e.preventDefault()}
-                className="border-2 border-dashed border-white/20 rounded-2xl p-10 text-center hover:border-violet-500/60 hover:bg-violet-500/5 transition-all cursor-pointer group"
-                onClick={() => document.getElementById('vs-file-input')?.click()}
-              >
-                <Upload size={32} className="mx-auto mb-3 text-neutral-500 group-hover:text-violet-400 transition-colors" />
-                <p className="text-sm text-neutral-300 font-medium">Arraste arquivos de áudio aqui</p>
-                <p className="text-xs text-neutral-500 mt-1">MP3, WAV, OGG, FLAC, M4A, AIFF</p>
+            <div className="space-y-4 py-2">
+              <div>
+                <label className="block text-sm text-neutral-300 font-semibold mb-1.5">
+                  Nome do Projeto VS
+                </label>
                 <input
-                  id="vs-file-input"
-                  type="file"
-                  multiple
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={handleInputFiles}
+                  id="vs-project-name"
+                  className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 text-white text-base focus:outline-none focus:border-violet-500 transition-colors"
+                  placeholder="Ex: Show Ao Vivo 2025 / Medley de Louvor"
+                  value={project.name}
+                  onChange={(e) => setProject((p) => ({ ...p, name: e.target.value }))}
+                  autoFocus
                 />
               </div>
 
-              {isUploading && (
-                <div className="flex items-center gap-2 text-sm text-violet-400">
-                  <div className="animate-spin w-4 h-4 border-2 border-violet-400 border-t-transparent rounded-full" />
-                  Processando áudios...
-                </div>
-              )}
-              {uploadError && <p className="text-sm text-rose-400">{uploadError}</p>}
+              <div>
+                <label className="block text-sm text-neutral-300 font-semibold mb-1.5">
+                  Descrição ou Anotações (Opcional)
+                </label>
+                <textarea
+                  className="w-full bg-white/5 border border-white/15 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-violet-500 transition-colors resize-none"
+                  placeholder="Ex: Pistas com Click no fone esquerdo, Guia vocal e Stems separados de bateria, baixo e synths..."
+                  rows={3}
+                  value={project.description || ''}
+                  onChange={(e) => setProject((p) => ({ ...p, description: e.target.value }))}
+                />
+              </div>
 
-              {project.tracks.length > 0 && (
-                <div className="mt-2">
-                  <p className="text-xs text-neutral-400 mb-2">{project.tracks.length} arquivo(s) adicionado(s)</p>
-                  <div className="space-y-1.5">
-                    {project.tracks.map((t) => (
-                      <div key={t.id} className="flex items-center gap-2 bg-white/5 rounded-lg px-3 py-2 text-sm">
-                        <Music size={14} className="text-violet-400 shrink-0" />
-                        <span className="text-white flex-1 truncate">{t.name}</span>
-                        <span className="text-neutral-500 text-xs">{formatDuration(t.duration)}</span>
-                        <button onClick={() => handleRemoveTrack(t.id)} className="text-neutral-500 hover:text-rose-400 transition-colors">
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ))}
+              <div className="bg-violet-500/10 border border-violet-500/20 rounded-xl p-4 flex items-start gap-3 text-xs text-neutral-300">
+                <Sparkles className="w-5 h-5 text-violet-400 shrink-0 mt-0.5" />
+                <p>
+                  No <strong>Modo VS</strong> você pode combinar playbacks estéreo ou carregar conjuntos completos de <strong>multitrack stems</strong> (Click, Guia, Bateria, Baixo, Teclados). Todas as faixas poderão ser tocadas e mixadas diretamente no formato de DAW.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: Upload & Multitrack Selection */}
+          {step === 'upload' && (
+            <div className="space-y-5">
+              {/* Opções de Adição */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-4 rounded-xl border border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50 transition-all text-left flex items-start gap-3 group"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-neutral-800 group-hover:bg-violet-600 flex items-center justify-center shrink-0 transition-colors">
+                    <FileAudio className="w-4 h-4 text-violet-400 group-hover:text-white" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">
+                      Adicionar Playbacks Estéreo
+                    </h4>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      1 arquivo único por música (MP3 ou WAV)
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsAddingMultitrackSong(true)}
+                  className="p-4 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 transition-all text-left flex items-start gap-3 group shadow-lg shadow-violet-500/10"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
+                    <Layers className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <h4 className="text-sm font-bold text-white">
+                        + Nova Música Multitrack
+                      </h4>
+                      <span className="text-[10px] bg-violet-500 text-white px-1.5 py-0.2 rounded font-mono uppercase">
+                        Stems
+                      </span>
+                    </div>
+                    <p className="text-xs text-violet-300/80 mt-0.5">
+                      Selecione Click, Guia, Bateria, Baixo e Teclas
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Modal Inline: Adicionar Música Multitrack com múltiplos arquivos */}
+              {isAddingMultitrackSong && (
+                <div className="bg-neutral-950 border border-violet-500/50 rounded-2xl p-5 space-y-4 animate-in fade-in">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-violet-400" />
+                      <h4 className="text-sm font-bold text-white">Criar Música com Multitrack</h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingMultitrackSong(false)}
+                      className="text-neutral-400 hover:text-white"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-300 mb-1">
+                      Título da Música
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Música 01 - Grandioso És Tu"
+                      value={newSongTitle}
+                      onChange={(e) => setNewSongTitle(e.target.value)}
+                      className="w-full bg-white/5 border border-white/20 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-violet-500"
+                    />
+                  </div>
+
+                  <div
+                    onClick={() => multiSongStemFileInputRef.current?.click()}
+                    className="border-2 border-dashed border-violet-500/40 rounded-xl p-6 text-center hover:bg-violet-500/5 transition-all cursor-pointer group"
+                  >
+                    <Upload className="w-7 h-7 mx-auto mb-2 text-violet-400 group-hover:scale-110 transition-transform" />
+                    <p className="text-sm font-semibold text-white">
+                      Clique para selecionar todos os stems desta música
+                    </p>
+                    <p className="text-xs text-neutral-400 mt-1">
+                      Selecione vários arquivos juntos (Click.wav, Guia.wav, Bateria.wav, Baixo.wav...)
+                    </p>
+                    <input
+                      ref={multiSongStemFileInputRef}
+                      type="file"
+                      multiple
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files.length > 0) {
+                          handleCreateMultitrackSong(Array.from(e.target.files));
+                        }
+                      }}
+                    />
                   </div>
                 </div>
               )}
 
-              <button
-                onClick={() => document.getElementById('vs-file-input')?.click()}
-                className="flex items-center gap-2 text-xs text-violet-400 hover:text-violet-300 transition-colors"
-              >
-                <Plus size={14} /> Adicionar mais arquivos
-              </button>
+              {/* Zona de Drop Principal para Arquivos Gerais */}
+              {!isAddingMultitrackSong && (
+                <div
+                  onDrop={handleDropZone}
+                  onDragOver={(e) => e.preventDefault()}
+                  className="border-2 border-dashed border-white/20 rounded-2xl p-8 text-center hover:border-violet-500/60 hover:bg-violet-500/5 transition-all cursor-pointer group"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={28} className="mx-auto mb-2 text-neutral-500 group-hover:text-violet-400 transition-colors" />
+                  <p className="text-sm text-neutral-300 font-medium">
+                    Arraste arquivos de áudio para cá
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">MP3, WAV, OGG, FLAC, M4A, AIFF</p>
+                  <input
+                    ref={fileInputRef}
+                    id="vs-file-input"
+                    type="file"
+                    multiple
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={handleInputFiles}
+                  />
+                </div>
+              )}
+
+              {/* Loading & Erros */}
+              {isUploading && (
+                <div className="flex items-center justify-center gap-2 p-3 bg-violet-500/10 border border-violet-500/30 rounded-xl text-sm text-violet-300">
+                  <div className="animate-spin w-4 h-4 border-2 border-violet-400 border-t-transparent rounded-full" />
+                  Decodificando pistas de áudio e calculando waveforms...
+                </div>
+              )}
+              {uploadError && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-sm text-rose-400">
+                  {uploadError}
+                </div>
+              )}
+
+              {/* Lista de Músicas no Projeto */}
+              {project.tracks.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                      Músicas do Setlist ({project.tracks.length}) • Total de Pistas: {totalStemsCount}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    {project.tracks.map((song, songIdx) => {
+                      const isExpanded = Boolean(expandedSongIds[song.id]);
+                      const stemsCount = song.stems?.length || 1;
+
+                      return (
+                        <div
+                          key={song.id}
+                          className="bg-neutral-950 border border-white/10 rounded-xl overflow-hidden transition-all shadow-md"
+                        >
+                          {/* Song Header Card */}
+                          <div className="p-3.5 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <span className="text-xs font-mono font-bold text-neutral-500 w-5 text-center">
+                                #{songIdx + 1}
+                              </span>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    value={song.name}
+                                    onChange={(e) => handleUpdateTrackMeta(song.id, 'name', e.target.value)}
+                                    className="bg-transparent text-sm font-semibold text-white focus:outline-none focus:bg-white/10 rounded px-1.5 py-0.5 truncate"
+                                  />
+                                  {song.isMultitrack ? (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/40 shrink-0">
+                                      Multitrack ({stemsCount} stems)
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-400 border border-neutral-700 shrink-0">
+                                      Estéreo
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-3 text-xs text-neutral-500 mt-0.5 px-1.5">
+                                  <span>Duração: {formatDuration(song.duration)}</span>
+                                  {song.bpm && <span>BPM: {song.bpm}</span>}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Actions on song */}
+                            <div className="flex items-center gap-2 shrink-0">
+                              {!song.isMultitrack && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConvertToMultitrack(song.id)}
+                                  className="text-xs text-violet-400 hover:text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 px-2.5 py-1.5 rounded-lg border border-violet-500/30 transition-colors flex items-center gap-1.5"
+                                  title="Permitir adicionar múltiplos stems para esta música"
+                                >
+                                  <Layers size={13} />
+                                  <span>Tornar Multitrack</span>
+                                </button>
+                              )}
+
+                              {song.isMultitrack && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandSong(song.id)}
+                                  className="text-xs text-neutral-300 hover:text-white bg-white/5 hover:bg-white/10 px-2.5 py-1.5 rounded-lg border border-white/10 transition-colors flex items-center gap-1.5"
+                                >
+                                  <span>{isExpanded ? 'Recolher Pistas' : 'Ver Pistas'}</span>
+                                  {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveTrack(song.id)}
+                                className="p-1.5 text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
+                                title="Excluir música"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Accordion: Pistas / Stems Individuais */}
+                          {song.isMultitrack && isExpanded && (
+                            <div className="bg-neutral-900/90 border-t border-white/10 p-3 space-y-2">
+                              <div className="flex items-center justify-between text-xs text-neutral-400 pb-1 px-1">
+                                <span>Pistas de Áudio Carregadas ({song.stems?.length || 0})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTargetSongIdForStems(song.id);
+                                    stemFileInputRef.current?.click();
+                                  }}
+                                  className="text-violet-400 hover:text-violet-300 flex items-center gap-1 font-semibold"
+                                >
+                                  <Plus size={13} /> Adicionar mais stems
+                                </button>
+                              </div>
+
+                              <div className="space-y-1.5">
+                                {song.stems?.map((stem) => {
+                                  const stemType = stem.type || 'other';
+                                  const config = STEM_TYPE_CONFIG[stemType] || STEM_TYPE_CONFIG.other;
+
+                                  return (
+                                    <div
+                                      key={stem.id}
+                                      className="flex items-center justify-between gap-3 bg-neutral-950/80 border border-white/5 rounded-lg px-3 py-2 text-xs"
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                        <div
+                                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: config.color }}
+                                        />
+                                        <span className="text-white font-medium truncate">
+                                          {stem.name}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        {/* Seletor de Tipo de Stem */}
+                                        <select
+                                          value={stemType}
+                                          onChange={(e) => handleChangeStemType(song.id, stem.id, e.target.value as VSSubTrackType)}
+                                          className="bg-white/10 text-neutral-300 text-[11px] rounded px-2 py-1 border border-white/10 focus:outline-none"
+                                        >
+                                          {Object.entries(STEM_TYPE_CONFIG).map(([key, val]) => (
+                                            <option key={key} value={key} className="bg-neutral-900 text-white">
+                                              {val.label}
+                                            </option>
+                                          ))}
+                                        </select>
+
+                                        <span className="text-neutral-500 font-mono text-[11px]">
+                                          {formatDuration(stem.duration)}
+                                        </span>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveStem(song.id, stem.id)}
+                                          className="text-neutral-500 hover:text-rose-400 transition-colors p-1"
+                                          title="Remover stem"
+                                        >
+                                          <X size={13} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Input escondido para adicionar stems a música existente */}
+              <input
+                ref={stemFileInputRef}
+                type="file"
+                multiple
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  if (targetSongIdForStems && e.target.files && e.target.files.length > 0) {
+                    handleAddStemsToExistingSong(targetSongIdForStems, Array.from(e.target.files));
+                  }
+                }}
+              />
             </div>
           )}
 
           {/* STEP 3: Arrange */}
           {step === 'arrange' && (
             <div className="space-y-3">
-              <p className="text-xs text-neutral-400">Arraste para reordenar as músicas do set.</p>
+              <p className="text-xs text-neutral-400">
+                Arraste as músicas para definir a ordem do seu repertório no setlist.
+              </p>
               {project.tracks.length === 0 ? (
-                <p className="text-sm text-neutral-500 text-center py-8">Nenhum arquivo adicionado ainda.</p>
+                <p className="text-sm text-neutral-500 text-center py-8">
+                  Nenhum arquivo adicionado ainda.
+                </p>
               ) : (
                 <div className="space-y-2">
                   {project.tracks.map((t, i) => (
@@ -257,41 +788,58 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                       onDragEnter={() => handleDragEnter(i)}
                       onDragEnd={handleDragEnd}
                       onDragOver={(e) => e.preventDefault()}
-                      className={`flex items-center gap-3 bg-white/5 border rounded-xl px-3 py-2.5 transition-all ${
+                      className={`flex items-center gap-3 bg-white/5 border rounded-xl px-3.5 py-3 transition-all ${
                         dragOverIdx === i ? 'border-violet-500 bg-violet-500/10' : 'border-white/10'
                       } ${draggingIdx === i ? 'opacity-40' : ''}`}
                     >
                       <GripVertical size={16} className="text-neutral-500 cursor-grab shrink-0" />
-                      <span className="text-xs text-neutral-500 w-5 text-center font-mono">{i + 1}</span>
+                      <span className="text-xs text-neutral-500 w-5 text-center font-mono">
+                        {i + 1}
+                      </span>
                       <div className="flex-1 min-w-0">
                         <input
                           className="w-full bg-transparent text-sm text-white font-medium focus:outline-none"
                           value={t.name}
                           onChange={(e) => handleUpdateTrackMeta(t.id, 'name', e.target.value)}
                         />
+                        <div className="flex items-center gap-3 text-[11px] text-neutral-500 mt-0.5">
+                          <span>{t.isMultitrack ? `${t.stems?.length || 0} stems multitrack` : 'Áudio Estéreo'}</span>
+                          <span>•</span>
+                          <span>{formatDuration(t.duration)}</span>
+                        </div>
                       </div>
-                      <span className="text-xs text-neutral-500 shrink-0">{formatDuration(t.duration)}</span>
-                      <button onClick={() => handleRemoveTrack(t.id)} className="text-neutral-500 hover:text-rose-400 transition-colors shrink-0">
-                        <Trash2 size={14} />
+
+                      <button
+                        onClick={() => handleRemoveTrack(t.id)}
+                        className="text-neutral-500 hover:text-rose-400 transition-colors shrink-0 p-1"
+                      >
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              <div className="flex items-center gap-2 pt-2 text-xs text-neutral-500 border-t border-white/10">
-                <Clock size={12} />
-                Duração total: <span className="text-white font-mono">{formatDuration(totalDuration)}</span>
+
+              <div className="flex items-center justify-between pt-3 text-xs text-neutral-400 border-t border-white/10">
+                <div className="flex items-center gap-2">
+                  <Clock size={13} />
+                  <span>Duração total do show:</span>
+                  <span className="text-white font-mono font-semibold">{formatDuration(totalDuration)}</span>
+                </div>
+                <div>
+                  Total de pistas na DAW: <span className="text-violet-400 font-bold">{totalStemsCount}</span>
+                </div>
               </div>
             </div>
           )}
 
-          {/* STEP 4: Settings */}
+          {/* STEP 4: Settings & Output Target */}
           {step === 'settings' && (
             <div className="space-y-5">
               <div>
                 <label className="block text-sm text-neutral-300 font-medium mb-2">
                   <Sliders size={14} className="inline mr-1.5 text-violet-400" />
-                  Crossfade entre músicas
+                  Crossfade entre músicas (segundos)
                 </label>
                 <div className="flex items-center gap-3">
                   <input
@@ -303,21 +851,23 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                     onChange={(e) => setProject((p) => ({ ...p, crossfadeDuration: Number(e.target.value) }))}
                     className="flex-1 accent-violet-500"
                   />
-                  <span className="text-white font-mono text-sm w-12 text-right">{project.crossfadeDuration}s</span>
+                  <span className="text-white font-mono text-sm w-12 text-right">
+                    {project.crossfadeDuration}s
+                  </span>
                 </div>
-                <p className="text-xs text-neutral-500 mt-1">Tempo de fundido entre as músicas do set.</p>
+                <p className="text-xs text-neutral-500 mt-1">Tempo de transição suave entre o término de uma música e o início da próxima.</p>
               </div>
 
               <div>
                 <label className="block text-sm text-neutral-300 font-medium mb-2">
                   <Zap size={14} className="inline mr-1.5 text-cyan-400" />
-                  BPM Master (opcional)
+                  BPM Master (Metrônomo padrão)
                 </label>
                 <input
                   type="number"
-                  min={60}
-                  max={240}
-                  placeholder="Detectar automaticamente"
+                  min={40}
+                  max={260}
+                  placeholder="Ex: 120"
                   value={project.masterBpm || ''}
                   onChange={(e) =>
                     setProject((p) => ({ ...p, masterBpm: e.target.value ? Number(e.target.value) : undefined }))
@@ -326,19 +876,39 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 />
               </div>
 
-              <div className="bg-violet-500/10 border border-violet-500/20 rounded-xl p-4 text-sm">
-                <p className="text-violet-300 font-medium mb-1">Resumo do VS</p>
-                <p className="text-neutral-400">📁 {project.tracks.length} músicas</p>
-                <p className="text-neutral-400">⏱ Duração total: {formatDuration(totalDuration)}</p>
-                <p className="text-neutral-400">🎚 Crossfade: {project.crossfadeDuration}s</p>
-                {project.masterBpm && <p className="text-neutral-400">🥁 BPM: {project.masterBpm}</p>}
+              {/* Opção para abrir direto na DAW */}
+              <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-500/10 flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <span className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-violet-400" />
+                    Abrir no Formato de DAW com as tracks carregadas na pista
+                  </span>
+                  <p className="text-xs text-neutral-400">
+                    Abre a workstation com timeline multitrack, waveforms, mixers e plugins prontos para tocar.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={openInDAWOnFinish}
+                  onChange={(e) => setOpenInDAWOnFinish(e.target.checked)}
+                  className="w-5 h-5 accent-violet-600 rounded cursor-pointer"
+                />
+              </div>
+
+              {/* Resumo */}
+              <div className="bg-neutral-950 border border-white/10 rounded-xl p-4 text-xs space-y-1.5">
+                <p className="text-violet-300 font-bold mb-1 text-sm">Resumo da Configuração</p>
+                <p className="text-neutral-400">🎵 Músicas no setlist: <span className="text-white font-semibold">{project.tracks.length}</span></p>
+                <p className="text-neutral-400">🎛 Total de Pistas/Stems: <span className="text-white font-semibold">{totalStemsCount}</span></p>
+                <p className="text-neutral-400">⏱ Tempo total: <span className="text-white font-mono font-semibold">{formatDuration(totalDuration)}</span></p>
+                <p className="text-neutral-400">🥁 BPM Master: <span className="text-white font-semibold">{project.masterBpm || 120}</span></p>
               </div>
             </div>
           )}
         </div>
 
         {/* Footer nav */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-white/10">
+        <div className="flex items-center justify-between px-6 py-4 border-t border-white/10 bg-neutral-950">
           <button
             onClick={() => {
               if (stepIndex === 0) onCancel();
@@ -354,7 +924,7 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
             <button
               onClick={() => setStep(steps[stepIndex + 1].id)}
               disabled={step === 'name' && !project.name.trim()}
-              className="flex items-center gap-1.5 text-sm bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2 rounded-xl font-medium transition-colors"
+              className="flex items-center gap-1.5 text-sm bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2 rounded-xl font-medium transition-colors shadow-lg shadow-violet-600/20"
             >
               Próximo <ChevronRight size={16} />
             </button>
@@ -362,9 +932,9 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
             <button
               onClick={handleFinish}
               disabled={project.tracks.length === 0}
-              className="flex items-center gap-1.5 text-sm bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2 rounded-xl font-medium transition-colors"
+              className="flex items-center gap-1.5 text-sm bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2 rounded-xl font-medium transition-colors shadow-lg shadow-emerald-600/20"
             >
-              <Check size={16} /> Gerar VS
+              <Check size={16} /> Criar Projeto VS
             </button>
           )}
         </div>
