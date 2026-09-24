@@ -1,4 +1,4 @@
-import { AudioTrack, TrackPlugins } from '../types/daw';
+import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 
 interface TrackAudioNodes {
   inputNode: GainNode;
@@ -420,8 +420,13 @@ export class AudioEngine {
   }
 
   // --- Audio Recording via Microphone ---
-  public async startRecording(): Promise<void> {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  public async startRecording(inputDeviceId?: string): Promise<void> {
+    const constraints: MediaStreamConstraints = {
+      audio: inputDeviceId
+        ? { deviceId: { exact: inputDeviceId } }
+        : true,
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
     this.recordedChunks = [];
     this.mediaRecorder = new MediaRecorder(stream);
 
@@ -651,7 +656,7 @@ export class AudioEngine {
   }
 
   // --- Real-time MIDI Polyphonic Synthesizer ---
-  public playMidiNoteOn(note: number, velocity: number = 100, targetTrackId?: string) {
+  public playMidiNoteOn(note: number, velocity: number = 100, targetTrackId?: string, instrument?: InstrumentType) {
     this.init();
     const ctx = this.getContext();
     if (!ctx) return;
@@ -671,35 +676,210 @@ export class AudioEngine {
       destination = this.trackNodesMap.get(targetTrackId)!.inputNode;
     }
 
-    // Voice architecture: Sawtooth + Sub-oscillator + Lowpass Filter + ADSR Gain Envelope
+    const now = ctx.currentTime;
+
+    // ===== INSTRUMENT-SPECIFIC SYNTHESIS =====
     const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-
     const oscSub = ctx.createOscillator();
-    oscSub.type = 'sine';
-    oscSub.frequency.setValueAtTime(freq / 2, ctx.currentTime); // 1 octave below
-
     const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(18000, freq * 4 + velFactor * 4000), ctx.currentTime);
-    filter.Q.setValueAtTime(3.0, ctx.currentTime);
-
     const voiceGain = ctx.createGain();
-    const peakVol = 0.25 * velFactor;
-    voiceGain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    // Fast attack (15ms)
-    voiceGain.gain.exponentialRampToValueAtTime(peakVol, ctx.currentTime + 0.015);
+
+    // Defaults (sawtooth synth)
+    let oscType: OscillatorType = 'sawtooth';
+    let oscSubType: OscillatorType = 'sine';
+    let oscSubFreqMult = 0.5; // sub 1 octave below
+    let filterType: BiquadFilterType = 'lowpass';
+    let filterFreq = Math.min(18000, freq * 4 + velFactor * 4000);
+    let filterQ = 3.0;
+    let attackTime = 0.015;
+    let decayTime = 0.3;
+    let sustainLevel = 0.6;
+    let releaseTime = 0.15;
+    let peakVol = 0.25 * velFactor;
+    let useSubOsc = true;
+    let subGainFactor = 0.3;
+
+    switch (instrument) {
+      case 'piano': {
+        // Triangle wave for a softer piano-like tone, fast attack, quick decay
+        oscType = 'triangle';
+        oscSubType = 'sine';
+        oscSubFreqMult = 2.0; // 1 octave UP for brightness (harmonic)
+        subGainFactor = 0.15;
+        filterFreq = Math.min(16000, freq * 6);
+        filterQ = 1.0;
+        attackTime = 0.003;
+        decayTime = 0.8 + (1 - velFactor) * 0.5;
+        sustainLevel = 0.2;
+        releaseTime = 0.4;
+        peakVol = 0.3 * velFactor;
+        break;
+      }
+      case 'bass': {
+        // Deep sawtooth, aggressive lowpass
+        oscType = 'sawtooth';
+        oscSubType = 'sine';
+        oscSubFreqMult = 0.5;
+        subGainFactor = 0.5;
+        filterFreq = Math.min(1200, freq * 2.5 + velFactor * 800);
+        filterQ = 6.0;
+        attackTime = 0.005;
+        decayTime = 0.15;
+        sustainLevel = 0.7;
+        releaseTime = 0.12;
+        peakVol = 0.35 * velFactor;
+        break;
+      }
+      case 'pad': {
+        // Slow attack, warm square wave, long release
+        oscType = 'square';
+        oscSubType = 'sine';
+        oscSubFreqMult = 1.5; // fifth above
+        subGainFactor = 0.2;
+        filterFreq = Math.min(4000, freq * 3);
+        filterQ = 2.0;
+        attackTime = 0.6;
+        decayTime = 0.5;
+        sustainLevel = 0.8;
+        releaseTime = 1.2;
+        peakVol = 0.2 * velFactor;
+        break;
+      }
+      case 'organ': {
+        // Hammond-style: multiple sine harmonics
+        oscType = 'sine';
+        oscSubType = 'sine';
+        oscSubFreqMult = 2.0; // 2nd harmonic
+        subGainFactor = 0.6;
+        filterFreq = 16000;
+        filterQ = 0.5;
+        attackTime = 0.008;
+        decayTime = 0.05;
+        sustainLevel = 1.0; // organ is sustained
+        releaseTime = 0.05;
+        peakVol = 0.22 * velFactor;
+        break;
+      }
+      case 'strings': {
+        // Slow attack, bright sawtooth, slight vibrato feel via filter
+        oscType = 'sawtooth';
+        oscSubType = 'sine';
+        oscSubFreqMult = 0.998; // slight detune for ensemble feel
+        subGainFactor = 0.45;
+        filterFreq = Math.min(8000, freq * 5);
+        filterQ = 2.5;
+        attackTime = 0.35;
+        decayTime = 0.3;
+        sustainLevel = 0.85;
+        releaseTime = 0.6;
+        peakVol = 0.22 * velFactor;
+        break;
+      }
+      case 'guitar': {
+        // Triangle pluck: fast attack, exponential decay, no sustain
+        oscType = 'triangle';
+        oscSubType = 'sawtooth';
+        oscSubFreqMult = 0.5;
+        subGainFactor = 0.1;
+        filterFreq = Math.min(6000, freq * 4);
+        filterQ = 4.0;
+        attackTime = 0.003;
+        decayTime = 0.6 + (1 - velFactor) * 0.3;
+        sustainLevel = 0.0; // plucked – no sustain
+        releaseTime = 0.3;
+        peakVol = 0.28 * velFactor;
+        break;
+      }
+      case 'drums': {
+        // 808-style: sine pitch sweep for kick, noise for snare/hat depending on note
+        // C1=36 kick, D1=38 snare, F#1=42 hat
+        useSubOsc = false;
+        filterType = 'lowpass';
+        attackTime = 0.001;
+        decayTime = 0.3;
+        sustainLevel = 0.0;
+        releaseTime = 0.05;
+        if (note <= 38) {
+          // Kick: sine sweep
+          oscType = 'sine';
+          osc.frequency.setValueAtTime(freq * 3, now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq * 0.5), now + 0.3);
+          filterFreq = 200;
+          peakVol = 0.5 * velFactor;
+          decayTime = 0.5;
+        } else if (note <= 42) {
+          // Snare: mix of sine + slight detune
+          oscType = 'triangle';
+          filterFreq = 2500;
+          peakVol = 0.3 * velFactor;
+          decayTime = 0.2;
+        } else {
+          // Hi-hat: square wave, very short decay
+          oscType = 'square';
+          filterType = 'highpass';
+          filterFreq = 8000;
+          peakVol = 0.15 * velFactor;
+          decayTime = 0.05;
+          releaseTime = 0.02;
+        }
+        break;
+      }
+      case 'synth':
+      default: {
+        // Default dual-saw synth
+        oscType = 'sawtooth';
+        oscSubType = 'sine';
+        oscSubFreqMult = 0.5;
+        subGainFactor = 0.3;
+        filterFreq = Math.min(18000, freq * 4 + velFactor * 4000);
+        filterQ = 3.0;
+        attackTime = 0.015;
+        decayTime = 0.3;
+        sustainLevel = 0.6;
+        releaseTime = 0.15;
+        peakVol = 0.25 * velFactor;
+        break;
+      }
+    }
+
+    // Apply oscillator config
+    osc.type = oscType;
+    if (instrument !== 'drums' || note > 36) {
+      osc.frequency.setValueAtTime(freq, now);
+    }
+
+    // Sub oscillator
+    oscSub.type = oscSubType;
+    oscSub.frequency.setValueAtTime(freq * oscSubFreqMult, now);
+
+    // Sub gain shaper
+    const subGain = ctx.createGain();
+    subGain.gain.value = useSubOsc ? subGainFactor : 0;
+
+    // Filter
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.Q.setValueAtTime(filterQ, now);
+
+    // ADSR envelope on voice gain
+    voiceGain.gain.setValueAtTime(0.0001, now);
+    voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + attackTime);
+    voiceGain.gain.setTargetAtTime(peakVol * sustainLevel, now + attackTime + decayTime * 0.1, decayTime);
 
     // Audio node connections
     osc.connect(filter);
-    oscSub.connect(filter);
+    if (useSubOsc) {
+      oscSub.connect(subGain);
+      subGain.connect(filter);
+    }
     filter.connect(voiceGain);
     voiceGain.connect(destination);
 
-    osc.start(ctx.currentTime);
-    oscSub.start(ctx.currentTime);
+    osc.start(now);
+    if (useSubOsc) oscSub.start(now);
 
+    // Store voice with releaseTime override for noteOff
+    (voiceGain as any)._releaseTime = releaseTime;
     this.activeMidiVoices.set(note, { osc, oscSub, filter, gain: voiceGain });
   }
 
@@ -708,13 +888,13 @@ export class AudioEngine {
     if (!voice || !this.ctx) return;
 
     const ctx = this.ctx;
-    const releaseTime = 0.15; // 150ms release
+    const releaseTime = (voice.gain as any)._releaseTime ?? 0.15;
     voice.gain.gain.cancelScheduledValues(ctx.currentTime);
     voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), ctx.currentTime);
     voice.gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + releaseTime);
 
     voice.osc.stop(ctx.currentTime + releaseTime + 0.02);
-    voice.oscSub.stop(ctx.currentTime + releaseTime + 0.02);
+    try { voice.oscSub.stop(ctx.currentTime + releaseTime + 0.02); } catch {}
 
     setTimeout(() => {
       try {

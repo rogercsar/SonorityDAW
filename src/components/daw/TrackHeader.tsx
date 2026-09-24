@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { AudioTrack } from '../../types/daw';
-import { Volume2, VolumeX, Sliders, Mic, Trash2, Disc, MoreVertical } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
+import { Sliders, Mic, Trash2, Disc, MoreVertical, ChevronDown, GripVertical } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 
 interface TrackHeaderProps {
@@ -11,6 +11,7 @@ interface TrackHeaderProps {
   onContextMenu?: (e: React.MouseEvent, track: AudioTrack) => void;
   isSelected: boolean;
   onSelect: () => void;
+  isDragging?: boolean;
 }
 
 export const TrackHeader: React.FC<TrackHeaderProps> = ({
@@ -21,186 +22,238 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   onContextMenu,
   isSelected,
   onSelect,
+  isDragging,
 }) => {
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameVal, setNameVal] = useState(track.name);
+  const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const { showConfirm } = useDialog();
+
+  useEffect(() => {
+    if (track.isArmed) {
+      navigator.mediaDevices.enumerateDevices()
+        .then(devices => setAudioInputDevices(devices.filter(d => d.kind === 'audioinput')))
+        .catch(() => setAudioInputDevices([]));
+    }
+  }, [track.isArmed]);
+
+  useEffect(() => {
+    if (!showInstrumentPicker) return;
+    const handler = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node))
+        setShowInstrumentPicker(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showInstrumentPicker]);
 
   const handleNameBlur = () => {
     setIsEditingName(false);
-    if (nameVal.trim() && nameVal !== track.name) {
+    if (nameVal.trim() && nameVal !== track.name)
       onUpdateTrack({ ...track, name: nameVal.trim() });
-    }
   };
 
   const handleDeleteClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    showConfirm(
-      'Excluir Faixa',
-      `Deseja realmente remover a faixa "${track.name}" da sessão? Todos os blocos e efeitos desta faixa serão apagados.`,
-      () => onDeleteTrack(track.id)
-    );
+    showConfirm('Excluir Faixa',
+      `Remover a faixa "${track.name}"? Blocos e efeitos serão apagados.`,
+      () => onDeleteTrack(track.id));
   };
+
+  const preset = track.instrument ? INSTRUMENT_PRESETS[track.instrument] : null;
+  const panLabel = track.pan === 0 ? 'C'
+    : track.pan < 0 ? `L${Math.abs(Math.round(track.pan * 100))}`
+    : `R${Math.round(track.pan * 100)}`;
+  const volPct = Math.round(track.volume * 100);
 
   return (
     <div
       onClick={onSelect}
-      onContextMenu={(e) => {
-        if (onContextMenu) {
-          e.preventDefault();
-          onContextMenu(e, track);
-        }
-      }}
-      className={`w-64 h-24 flex-shrink-0 border-b border-r border-neutral-800 p-2.5 flex flex-col justify-between transition-colors select-none ${
-        isSelected ? 'bg-neutral-900 border-l-4' : 'bg-neutral-950/70 hover:bg-neutral-900/50'
+      onContextMenu={(e) => { if (onContextMenu) { e.preventDefault(); onContextMenu(e, track); } }}
+      className={`w-64 h-24 flex-shrink-0 border-b border-r border-neutral-800 flex transition-colors select-none overflow-hidden ${
+        isDragging ? 'opacity-40' :
+        isSelected ? 'bg-neutral-900 border-l-4' : 'bg-neutral-950/80 hover:bg-neutral-900/60'
       }`}
       style={{ borderLeftColor: track.color }}
     >
-      {/* Top row: Track Title & Action buttons */}
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-2 overflow-hidden flex-1">
-          <Disc className="w-3.5 h-3.5 flex-shrink-0" style={{ color: track.color }} />
-          {isEditingName ? (
-            <input
-              type="text"
-              value={nameVal}
-              onChange={(e) => setNameVal(e.target.value)}
-              onBlur={handleNameBlur}
-              onKeyDown={(e) => e.key === 'Enter' && handleNameBlur()}
-              autoFocus
-              className="bg-neutral-900 text-xs font-semibold text-white px-1.5 py-0.5 rounded border border-neutral-700 outline-none w-full"
-            />
-          ) : (
-            <span
-              onDoubleClick={() => setIsEditingName(true)}
-              className="text-xs font-bold text-neutral-200 truncate cursor-pointer hover:text-white"
-              title="Clique duas vezes para renomear ou clique com botão direito"
+      {/* ══ LEFT COLUMN: drag handle + M/S/REC stacked ══ */}
+      <div className="flex flex-col items-center justify-between py-1.5 px-1 gap-0.5 border-r border-neutral-800/60 bg-neutral-950/40 flex-shrink-0">
+        {/* Drag handle */}
+        <GripVertical className="w-3 h-3 text-neutral-700 cursor-grab active:cursor-grabbing" />
+
+        {/* M / S / REC stacked */}
+        <div className="flex flex-col items-center gap-0.5 flex-1 justify-center">
+          <button
+            onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
+            className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${
+              track.isMuted ? 'bg-rose-600 text-white border-rose-500' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+            }`}
+            title="Mute"
+          >M</button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
+            className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${
+              track.isSoloed ? 'bg-amber-400 text-neutral-900 border-amber-300' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+            }`}
+            title="Solo"
+          >S</button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
+            className={`w-7 flex items-center justify-center gap-px py-px rounded text-[8px] font-black border transition-all ${
+              track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+            }`}
+            title="Armar para Gravação"
+          >
+            <Mic className="w-2 h-2" />R
+          </button>
+        </div>
+
+        {/* FX button */}
+        <button
+          onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+          className="w-7 text-center py-px rounded text-[8px] font-bold bg-neutral-800/60 text-indigo-400 hover:bg-indigo-600 hover:text-white border border-neutral-700/40 transition-all"
+          title="Plugins FX"
+        >FX</button>
+      </div>
+
+      {/* ══ RIGHT SECTION: name + enlarged vol/pan + docked instrument ══ */}
+      <div className="flex-1 flex flex-col justify-between min-w-0 px-2 py-1.5 h-full overflow-hidden">
+
+        {/* Track name row + menu/delete */}
+        <div className="flex items-center gap-1 min-w-0">
+          <Disc className="w-3 h-3 flex-shrink-0" style={{ color: track.color }} />
+          <div className="flex-1 min-w-0">
+            {isEditingName ? (
+              <input
+                type="text" value={nameVal}
+                onChange={(e) => setNameVal(e.target.value)}
+                onBlur={handleNameBlur}
+                onKeyDown={(e) => e.key === 'Enter' && handleNameBlur()}
+                autoFocus
+                className="bg-neutral-950 text-[11px] font-bold text-white px-1 py-px rounded border border-indigo-500 outline-none w-full"
+              />
+            ) : (
+              <span
+                onDoubleClick={() => setIsEditingName(true)}
+                className="block text-[11px] font-bold text-neutral-200 truncate cursor-pointer hover:text-white leading-tight"
+                title="Duplo clique para renomear"
+              >{track.name}</span>
+            )}
+          </div>
+          <button onClick={(e) => { e.stopPropagation(); if (onContextMenu) onContextMenu(e, track); }}
+            className="p-0.5 rounded text-neutral-500 hover:text-white hover:bg-neutral-800 transition-colors" title="Ferramentas">
+            <MoreVertical className="w-3 h-3" />
+          </button>
+          <button onClick={handleDeleteClick}
+            className="p-0.5 rounded text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 transition-colors" title="Excluir">
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
+
+        {/* Sliders Area (Volume & Pan enlarged) */}
+        <div className="flex flex-col gap-1 py-0.5">
+          {/* VOL slider */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide">VOL</span>
+            <div className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner">
+              <div
+                className="absolute left-0 top-0 h-full rounded-sm pointer-events-none transition-all"
+                style={{
+                  width: `${Math.min(100, (track.volume / 1.5) * 100)}%`,
+                  background: track.isMuted
+                    ? '#4b5563'
+                    : track.volume > 1.1
+                    ? 'linear-gradient(to right,#4f46e5,#f59e0b)'
+                    : 'linear-gradient(to right,#4338ca,#6366f1)',
+                }}
+              />
+              {/* 0dB marker at 66.6% */}
+              <div className="absolute top-0 bottom-0 w-0.5 bg-white/50 pointer-events-none shadow-sm" style={{ left: '66.6%' }} />
+              <input type="range" min="0" max="1.5" step="0.01" value={track.volume}
+                onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                title={`Volume: ${volPct}% (Clique duplo para 100%)`}
+                onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+              />
+            </div>
+            <span className="text-[9px] font-mono text-neutral-300 w-8 text-right flex-shrink-0 tabular-nums font-semibold">{volPct}%</span>
+          </div>
+
+          {/* PAN slider */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide">PAN</span>
+            <div className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner">
+              <div className="absolute top-0 bottom-0 w-0.5 bg-white/50 pointer-events-none" style={{ left: '50%' }} />
+              <div
+                className="absolute top-0 h-full pointer-events-none rounded-sm transition-all"
+                style={{
+                  left: track.pan < 0 ? `${(0.5 + track.pan / 2) * 100}%` : '50%',
+                  width: `${Math.abs(track.pan) / 2 * 100}%`,
+                  background: 'rgba(6,182,212,0.85)',
+                }}
+              />
+              <input type="range" min="-1" max="1" step="0.05" value={track.pan}
+                onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                title={`Pan: ${panLabel} (Clique duplo para Centro)`}
+                onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+              />
+            </div>
+            <span className="text-[9px] font-mono text-cyan-400 w-8 text-right flex-shrink-0 font-semibold">{panLabel}</span>
+          </div>
+        </div>
+
+        {/* Instrument selector OR audio device (docked at the bottom) */}
+        <div className="mt-auto" onClick={(e) => e.stopPropagation()}>
+          {track.isArmed && audioInputDevices.length > 0 ? (
+            <select
+              value={track.inputDeviceId || ''}
+              onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
+              className="w-full bg-neutral-800 border border-red-500/50 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
+              title="Entrada de Áudio para Gravação"
             >
-              {track.name}
-            </span>
+              <option value="">🎙 Entrada padrão</option>
+              {audioInputDevices.map(d => (
+                <option key={d.deviceId} value={d.deviceId}>🎙 {d.label || `Mic ${d.deviceId.slice(0, 8)}`}</option>
+              ))}
+            </select>
+          ) : (
+            <div className="relative" ref={pickerRef}>
+              <button
+                onClick={() => setShowInstrumentPicker(p => !p)}
+                className="w-full flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700/60 text-[9.5px] text-neutral-300 hover:text-white transition-colors shadow-sm"
+                title="Selecionar Instrumento Virtual"
+              >
+                <span className="truncate">{preset ? `${preset.icon} ${preset.name}` : '🎵 Instrumento…'}</span>
+                <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-neutral-400" />
+              </button>
+              {showInstrumentPicker && (
+                <div className="absolute bottom-full left-0 mb-1 w-56 bg-neutral-900 border border-neutral-700 rounded-lg shadow-2xl z-[100] py-1 max-h-44 overflow-y-auto">
+                  <button onClick={() => { onUpdateTrack({ ...track, instrument: undefined }); setShowInstrumentPicker(false); }}
+                    className="w-full text-left px-2.5 py-1 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-white transition-colors">
+                    🎵 Sem Instrumento
+                  </button>
+                  <div className="border-t border-neutral-800 my-0.5" />
+                  {(Object.keys(INSTRUMENT_PRESETS) as InstrumentType[]).map(key => (
+                    <button key={key}
+                      onClick={() => { onUpdateTrack({ ...track, instrument: key }); setShowInstrumentPicker(false); }}
+                      className={`w-full text-left px-2.5 py-1 text-[10px] flex items-center gap-1.5 transition-colors ${
+                        track.instrument === key ? 'bg-indigo-500/15 text-indigo-300 font-bold' : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
+                      }`}
+                    >
+                      <span>{INSTRUMENT_PRESETS[key].icon}</span>
+                      <span className="truncate">{INSTRUMENT_PRESETS[key].name}</span>
+                      <span className="ml-auto text-[8px] text-neutral-500">{INSTRUMENT_PRESETS[key].category}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          {/* FX Plugin Rack button */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenPlugins(track);
-            }}
-            className="p-1 rounded text-neutral-400 hover:text-indigo-400 hover:bg-neutral-800 transition-colors"
-            title="Abrir Efeitos / Plugins"
-          >
-            <Sliders className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Context Menu Trigger Icon */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              if (onContextMenu) onContextMenu(e, track);
-            }}
-            className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
-            title="Menu de Ferramentas da Faixa"
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Delete Track with Custom Dialog */}
-          <button
-            onClick={handleDeleteClick}
-            className="p-1 rounded text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 transition-colors"
-            title="Excluir Faixa"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Middle row: Mute, Solo, Arm buttons */}
-      <div className="flex items-center gap-1.5">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onUpdateTrack({ ...track, isMuted: !track.isMuted });
-          }}
-          className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${
-            track.isMuted
-              ? 'btn-led-red text-white border-red-500 shadow-sm'
-              : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-          }`}
-          title="Mute (Silenciar)"
-        >
-          M
-        </button>
-
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
-          }}
-          className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all border ${
-            track.isSoloed
-              ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-sm'
-              : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-          }`}
-          title="Solo"
-        >
-          S
-        </button>
-
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onUpdateTrack({ ...track, isArmed: !track.isArmed });
-          }}
-          className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 transition-all border ${
-            track.isArmed
-              ? 'bg-red-600 text-white animate-pulse border-red-400 shadow-md'
-              : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-          }`}
-          title="Armar para Gravação"
-        >
-          <Mic className="w-2.5 h-2.5" />
-          REC
-        </button>
-
-        <span className="text-[9px] font-mono text-neutral-400 ml-auto font-bold">
-          {Math.round(track.volume * 100)}%
-        </span>
-      </div>
-
-      {/* Bottom row: Quick volume & pan controls */}
-      <div className="flex items-center gap-2">
-        {track.isMuted ? (
-          <VolumeX className="w-3 h-3 text-rose-500 flex-shrink-0" />
-        ) : (
-          <Volume2 className="w-3 h-3 text-neutral-400 flex-shrink-0" />
-        )}
-        <input
-          type="range"
-          min="0"
-          max="1.5"
-          step="0.01"
-          value={track.volume}
-          onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
-          onClick={(e) => e.stopPropagation()}
-          className="w-full h-1.5 bg-neutral-800 rounded-lg appearance-none cursor-pointer accent-indigo-500"
-          title={`Volume: ${Math.round(track.volume * 100)}%`}
-        />
-        <div className="flex items-center gap-1 flex-shrink-0">
-          <span className="text-[8px] font-mono text-neutral-500 font-bold">P</span>
-          <input
-            type="range"
-            min="-1"
-            max="1"
-            step="0.05"
-            value={track.pan}
-            onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
-            onClick={(e) => e.stopPropagation()}
-            className="w-12 h-1.5 bg-neutral-800 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-            title={`Pan: ${track.pan === 0 ? 'C' : track.pan < 0 ? `L${Math.abs(Math.round(track.pan * 100))}` : `R${Math.round(track.pan * 100)}`}`}
-          />
         </div>
       </div>
     </div>

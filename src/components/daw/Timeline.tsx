@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { AudioTrack, AudioClip } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
-import { Plus, Scissors, Trash, Upload, MousePointer, Palette } from 'lucide-react';
+import { Plus, Scissors, Trash, Upload, MousePointer, ZoomIn, ZoomOut } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
@@ -19,6 +19,7 @@ interface TimelineProps {
   onDeleteTrack: (trackId: string) => void;
   onDuplicateTrack: (track: AudioTrack) => void;
   onAddTrackWithPreset: (config: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => void;
+  onReorderTracks: (reorderedIds: string[]) => void;
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
 }
@@ -33,12 +34,16 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDeleteTrack,
   onDuplicateTrack,
   onAddTrackWithPreset,
+  onReorderTracks,
   onSeek,
   onOpenPlugins,
 }) => {
-  const pixelsPerSecond = 40; // Zoom factor
-  const totalDuration = 64; // seconds visible
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (10–200)
+  const totalDuration = 128; // seconds visible on timeline
   const timelineWidth = totalDuration * pixelsPerSecond;
+
+  const handleZoomIn = () => setPixelsPerSecond(prev => Math.min(200, Math.round(prev * 1.4)));
+  const handleZoomOut = () => setPixelsPerSecond(prev => Math.max(10, Math.round(prev / 1.4)));
 
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
@@ -68,6 +73,47 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   // Add Track Modal State
   const [isAddTrackOpen, setIsAddTrackOpen] = useState(false);
+
+  // --- Drag-and-drop track reordering ---
+  const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
+  const dragSrcIdRef = useRef<string | null>(null);
+
+  const handleTrackDragStart = (e: React.DragEvent, trackId: string) => {
+    dragSrcIdRef.current = trackId;
+    e.dataTransfer.effectAllowed = 'move';
+    // minimal ghost: just the track id text
+    e.dataTransfer.setData('text/plain', trackId);
+  };
+
+  const handleTrackDragOver = (e: React.DragEvent, trackId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverTrackId(trackId);
+  };
+
+  const handleTrackDrop = (e: React.DragEvent, dropTargetId: string) => {
+    e.preventDefault();
+    const srcId = dragSrcIdRef.current;
+    if (!srcId || srcId === dropTargetId) {
+      setDragOverTrackId(null);
+      return;
+    }
+    const ids = tracks.map(t => t.id);
+    const srcIdx = ids.indexOf(srcId);
+    const dstIdx = ids.indexOf(dropTargetId);
+    if (srcIdx === -1 || dstIdx === -1) return;
+    const reordered = [...ids];
+    reordered.splice(srcIdx, 1);
+    reordered.splice(dstIdx, 0, srcId);
+    onReorderTracks(reordered);
+    setDragOverTrackId(null);
+    dragSrcIdRef.current = null;
+  };
+
+  const handleTrackDragEnd = () => {
+    setDragOverTrackId(null);
+    dragSrcIdRef.current = null;
+  };
 
   // --- Smooth Scrubbing / Playhead Dragging ---
   const calculateTimeFromX = (clientX: number): number => {
@@ -334,6 +380,31 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Zoom Controls */}
+          <div className="flex items-center gap-1 bg-neutral-800/70 rounded-lg px-1 py-0.5 border border-neutral-700/50">
+            <button
+              onClick={handleZoomOut}
+              disabled={pixelsPerSecond <= 10}
+              className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+              title="Reduzir Zoom (Zoom Out)"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-[10px] font-mono text-neutral-400 w-10 text-center select-none">
+              {Math.round((pixelsPerSecond / 40) * 100)}%
+            </span>
+            <button
+              onClick={handleZoomIn}
+              disabled={pixelsPerSecond >= 200}
+              className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+              title="Aumentar Zoom (Zoom In)"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="h-4 w-px bg-neutral-700/50" />
+
           <span className="text-[11px] text-neutral-400 font-mono hidden sm:inline">
             {tracks.length} Faixas
           </span>
@@ -365,20 +436,53 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           </div>
 
-          {/* Track Headers List */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden">
+          {/* Track Headers List — right-click = add track */}
+          <div
+            className="flex-1 overflow-y-auto overflow-x-hidden"
+            onContextMenu={(e) => {
+              // Only open if clicked on empty space (not on a track header)
+              if ((e.target as HTMLElement).closest('.track-header-item')) return;
+              e.preventDefault();
+              setIsAddTrackOpen(true);
+            }}
+          >
             {tracks.map((track) => (
-              <TrackHeader
+              <div
                 key={track.id}
-                track={track}
-                isSelected={track.id === selectedTrackId}
-                onSelect={() => onSelectTrack(track.id)}
-                onUpdateTrack={onUpdateTrack}
-                onDeleteTrack={onDeleteTrack}
-                onOpenPlugins={onOpenPlugins}
-                onContextMenu={handleOpenContextMenu}
-              />
+                className={`track-header-item relative transition-all ${
+                  dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
+                }`}
+                draggable
+                onDragStart={(e) => handleTrackDragStart(e, track.id)}
+                onDragOver={(e) => handleTrackDragOver(e, track.id)}
+                onDrop={(e) => handleTrackDrop(e, track.id)}
+                onDragEnd={handleTrackDragEnd}
+              >
+                {/* Drag-over indicator bar */}
+                {dragOverTrackId === track.id && (
+                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
+                )}
+                <TrackHeader
+                  track={track}
+                  isSelected={track.id === selectedTrackId}
+                  isDragging={dragSrcIdRef.current === track.id}
+                  onSelect={() => onSelectTrack(track.id)}
+                  onUpdateTrack={onUpdateTrack}
+                  onDeleteTrack={onDeleteTrack}
+                  onOpenPlugins={onOpenPlugins}
+                  onContextMenu={handleOpenContextMenu}
+                />
+              </div>
             ))}
+            {/* Empty zone: right-click hint */}
+            {tracks.length > 0 && (
+              <div
+                className="h-8 flex items-center justify-center text-[10px] text-neutral-700 cursor-default"
+                onContextMenu={(e) => { e.preventDefault(); setIsAddTrackOpen(true); }}
+              >
+                Clique direito para adicionar faixa
+              </div>
+            )}
           </div>
         </div>
 

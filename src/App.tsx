@@ -49,13 +49,26 @@ export function App() {
   const [masterVolume, setMasterVolume] = useState(1.0);
 
   // ─── Settings ────────────────────────────────────────────────────────────────
-  const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>({
-    sampleRate: 48000,
-    bufferSize: 512,
-    inputDeviceId: 'default',
-    outputDeviceId: 'default',
-    theme: 'dark',
+  const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>(() => {
+    const savedTheme = localStorage.getItem('sonority_theme') as any;
+    return {
+      sampleRate: 48000,
+      bufferSize: 512,
+      inputDeviceId: 'default',
+      outputDeviceId: 'default',
+      theme: ['dark', 'midnight', 'cyberpunk', 'light'].includes(savedTheme) ? savedTheme : 'dark',
+    };
   });
+
+  useEffect(() => {
+    if (audioSettings.theme) {
+      localStorage.setItem('sonority_theme', audioSettings.theme);
+      document.documentElement.classList.remove('theme-light', 'theme-midnight', 'theme-cyberpunk');
+      if (audioSettings.theme !== 'dark') {
+        document.documentElement.classList.add(`theme-${audioSettings.theme}`);
+      }
+    }
+  }, [audioSettings.theme]);
 
   // ─── Modals ───────────────────────────────────────────────────────────────────
   const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
@@ -69,9 +82,11 @@ export function App() {
   // ─── MIDI ─────────────────────────────────────────────────────────────────────
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
-      audioEngine.playMidiNoteOn(note, velocity, selectedTrackId || undefined);
+      // Find the selected track to use its instrument type
+      const selTrack = project.tracks.find(t => t.id === selectedTrackId);
+      audioEngine.playMidiNoteOn(note, velocity, selectedTrackId || undefined, selTrack?.instrument);
     },
-    [selectedTrackId]
+    [selectedTrackId, project.tracks]
   );
   const handleMidiNoteOff = useCallback((note: number) => {
     audioEngine.playMidiNoteOff(note);
@@ -177,7 +192,9 @@ export function App() {
       }
     } else {
       try {
-        await audioEngine.startRecording();
+        // Find the armed track to use its selected audio input device
+        const armedTrack = project.tracks.find(t => t.isArmed);
+        await audioEngine.startRecording(armedTrack?.inputDeviceId);
         setIsRecording(true);
         if (!isPlaying) handlePlay();
       } catch (err: any) {
@@ -244,6 +261,12 @@ export function App() {
     setProject((prev) => ({ ...prev, tracks: updated }));
     if (selectedTrackId === trackId) setSelectedTrackId(updated[0]?.id || null);
     if (activePluginTrack?.id === trackId) setActivePluginTrack(null);
+  };
+
+  const handleReorderTracks = (reorderedIds: string[]) => {
+    const trackMap = new Map(project.tracks.map(t => [t.id, t]));
+    const reordered = reorderedIds.map(id => trackMap.get(id)).filter(Boolean) as typeof project.tracks;
+    setProject(prev => ({ ...prev, tracks: reordered }));
   };
 
   // ─── Project Save/Load ────────────────────────────────────────────────────────
@@ -443,7 +466,13 @@ export function App() {
   return (
     <div
       className={`h-screen w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${
-        audioSettings.theme === 'cyberpunk' ? 'theme-cyberpunk' : ''
+        audioSettings.theme === 'light'
+          ? 'theme-light'
+          : audioSettings.theme === 'cyberpunk'
+          ? 'theme-cyberpunk'
+          : audioSettings.theme === 'midnight'
+          ? 'theme-midnight'
+          : ''
       }`}
     >
       <Toolbar
@@ -480,6 +509,7 @@ export function App() {
         onDeleteTrack={handleDeleteTrack}
         onDuplicateTrack={handleDuplicateTrack}
         onAddTrackWithPreset={handleAddTrack}
+        onReorderTracks={handleReorderTracks}
         onSeek={handleSeek}
         onOpenPlugins={(track) => setActivePluginTrack(track)}
       />

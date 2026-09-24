@@ -180,19 +180,24 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               <Palette className="w-3.5 h-3.5 text-rose-400" />
               Tema do Workspace DAW
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { id: 'dark', label: 'Dark Pro' },
                 { id: 'midnight', label: 'Midnight Blue' },
                 { id: 'cyberpunk', label: 'Cyberpunk Neon' },
+                { id: 'light', label: 'Light Studio' },
               ].map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setLocalSettings({ ...localSettings, theme: t.id as any })}
+                  onClick={() => {
+                    const updated = { ...localSettings, theme: t.id as any };
+                    setLocalSettings(updated);
+                    onUpdateSettings(updated);
+                  }}
                   className={`py-2 rounded-xl text-xs font-semibold border transition-all ${
                     localSettings.theme === t.id
-                      ? 'bg-indigo-600/30 border-indigo-500 text-white'
+                      ? 'bg-indigo-600/30 border-indigo-500 text-white shadow-sm'
                       : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
                   }`}
                 >

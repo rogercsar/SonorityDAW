@@ -62,7 +62,7 @@ export const Mixer: React.FC<MixerProps> = ({
   }
 
   return (
-    <div className="h-72 bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none">
+    <div className="h-80 bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none">
       {/* Mixer Header */}
       <div className="h-7 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -94,14 +94,14 @@ export const Mixer: React.FC<MixerProps> = ({
             <div
               key={track.id}
               onClick={() => onSelectTrack(track.id)}
-              className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2.5 transition-all shadow-md ${
+              className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${
                 track.id === selectedTrackId
                   ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900'
                   : 'border-neutral-800 hover:border-neutral-700'
               }`}
             >
               {/* Channel Strip Header with Color Bar */}
-              <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
                 <div className="flex items-center gap-1.5 overflow-hidden flex-1">
                   <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                   <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>
@@ -121,7 +121,7 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
 
               {/* Pan Slider with Center Detent */}
-              <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-2 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80">
+              <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
                 <span className="text-[8px] font-bold text-neutral-500">PAN</span>
                 <input
                   type="range"
@@ -138,9 +138,9 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
 
               {/* Fader & Metering Area with dB Scale */}
-              <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/40 rounded-lg border border-neutral-800/60 relative">
+              <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/40 rounded-lg border border-neutral-800/60 relative my-0.5">
                 {/* dB Scale Labels */}
-                <div className="flex flex-col justify-between h-28 text-[7px] font-mono text-neutral-500 select-none py-1">
+                <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
                   <span>+6</span>
                   <span>0</span>
                   <span>-6</span>
@@ -150,9 +150,9 @@ export const Mixer: React.FC<MixerProps> = ({
                 </div>
 
                 {/* Vertical Studio Fader with Realistic Track */}
-                <div className="relative h-28 flex items-center justify-center">
+                <div className="relative h-24 flex items-center justify-center">
                   {/* Visual Track Slot */}
-                  <div className="absolute w-1.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+                  <div className="absolute w-1.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
                   <input
                     type="range"
                     min="0"
@@ -165,7 +165,7 @@ export const Mixer: React.FC<MixerProps> = ({
                 </div>
 
                 {/* Real-time LED VU Meter */}
-                <div className="w-2.5 h-28 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
+                <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
                   <div
                     className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
                     style={{ height: `${peakPercent}%` }}
@@ -174,12 +174,12 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
 
               {/* Volume dB Display */}
-              <div className="text-center font-mono text-[10px] text-neutral-300 font-bold my-1">
+              <div className="text-center font-mono text-[10px] text-neutral-300 font-bold my-1 flex-shrink-0">
                 {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
               </div>
 
               {/* Studio Mute and Solo Buttons (SSL style backlit LEDs) */}
-              <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-neutral-800">
+              <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-neutral-800 flex-shrink-0">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -214,17 +214,17 @@ export const Mixer: React.FC<MixerProps> = ({
         })}
 
         {/* Master Bus Channel Strip (Pinned to the right) */}
-        <div className="w-36 flex-shrink-0 bg-neutral-900 border-2 border-indigo-500/50 rounded-xl flex flex-col p-2.5 ml-auto shadow-2xl relative">
-          <div className="border-b border-neutral-800 pb-1.5 mb-1.5 text-center">
+        <div className="w-36 flex-shrink-0 bg-neutral-900 border-2 border-indigo-500/50 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative">
+          <div className="border-b border-neutral-800 pb-1.5 mb-1.5 text-center flex-shrink-0">
             <span className="text-[11px] font-black text-indigo-400 tracking-wider">
               MASTER OUT
             </span>
           </div>
 
           {/* Master dB Scale & Dual Faders/Meters */}
-          <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/60 rounded-lg border border-neutral-800/80 relative">
+          <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/60 rounded-lg border border-neutral-800/80 relative my-0.5">
             {/* dB Scale */}
-            <div className="flex flex-col justify-between h-28 text-[7px] font-mono text-neutral-500 select-none py-1">
+            <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
               <span>+6</span>
               <span>0</span>
               <span>-6</span>
@@ -234,8 +234,8 @@ export const Mixer: React.FC<MixerProps> = ({
             </div>
 
             {/* Master Fader with Active Two-Way State */}
-            <div className="relative h-28 flex items-center justify-center">
-              <div className="absolute w-2 h-24 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+            <div className="relative h-24 flex items-center justify-center">
+              <div className="absolute w-2 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
               <input
                 type="range"
                 min="0"
@@ -250,13 +250,13 @@ export const Mixer: React.FC<MixerProps> = ({
 
             {/* Master Stereo Dual VU Meters (L & R Channels) */}
             <div className="flex gap-1">
-              <div className="w-2.5 h-28 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Left Channel Peak">
+              <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Left Channel Peak">
                 <div
                   className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
                   style={{ height: `${Math.min(100, Math.round(masterPeak * 125))}%` }}
                 />
               </div>
-              <div className="w-2.5 h-28 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Right Channel Peak">
+              <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Right Channel Peak">
                 <div
                   className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
                   style={{ height: `${Math.min(100, Math.round(masterPeak * 115))}%` }}
@@ -266,12 +266,12 @@ export const Mixer: React.FC<MixerProps> = ({
           </div>
 
           {/* Master dB Display */}
-          <div className="text-center font-mono text-[10px] text-indigo-300 font-bold my-1">
+          <div className="text-center font-mono text-[10px] text-indigo-300 font-bold my-1 flex-shrink-0">
             {masterVolume === 0 ? '-inf' : `${(20 * Math.log10(masterVolume)).toFixed(1)} dB`}
           </div>
 
           {/* Stereo Status */}
-          <div className="text-center text-[9px] font-mono text-emerald-400 pt-1 border-t border-neutral-800 flex items-center justify-center gap-1 font-bold">
+          <div className="text-center text-[9px] font-mono text-emerald-400 pt-1 border-t border-neutral-800 flex items-center justify-center gap-1 font-bold flex-shrink-0">
             <Volume2 className="w-3 h-3" />
             <span>STEREO BUS</span>
           </div>

@@ -110,19 +110,15 @@ input[type=range]:focus {
   box-shadow: 0 0 12px rgba(16, 185, 129, 0.6), inset 0 1px 2px rgba(255, 255, 255, 0.4);
 }
 
-/* Light Theme Variables and Overrides */
+/* ============================================
+   LIGHT STUDIO THEME (Soft Studio Platinum)
+   ============================================ */
 .theme-light {
   color-scheme: light;
-  --bg-main: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-panel: #f1f5f9;
-  --border-color: #cbd5e1;
-  --text-main: #0f172a;
-  --text-muted: #64748b;
 }
 
 .theme-light .bg-neutral-950 {
-  background-color: #f1f5f9 !important;
+  background-color: #edf1f7 !important;
 }
 
 .theme-light .bg-neutral-900 {
@@ -132,7 +128,15 @@ input[type=range]:focus {
 .theme-light .bg-neutral-900\/90,
 .theme-light .bg-neutral-900\/80,
 .theme-light .bg-neutral-900\/60 {
-  background-color: rgba(255, 255, 255, 0.95) !important;
+  background-color: rgba(255, 255, 255, 0.96) !important;
+}
+
+.theme-light .bg-neutral-800,
+.theme-light .bg-neutral-800\/90,
+.theme-light .bg-neutral-800\/80,
+.theme-light .bg-neutral-800\/70,
+.theme-light .bg-neutral-800\/60 {
+  background-color: #e2e8f0 !important;
 }
 
 .theme-light .bg-neutral-950\/80,
@@ -140,7 +144,7 @@ input[type=range]:focus {
 .theme-light .bg-neutral-950\/60,
 .theme-light .bg-neutral-950\/40,
 .theme-light .bg-neutral-950\/20 {
-  background-color: rgba(241, 245, 249, 0.9) !important;
+  background-color: rgba(237, 241, 247, 0.85) !important;
 }
 
 .theme-light .border-neutral-800,
@@ -151,22 +155,25 @@ input[type=range]:focus {
 }
 
 .theme-light .border-neutral-700,
-.theme-light .border-neutral-700\/80 {
+.theme-light .border-neutral-700\/80,
+.theme-light .border-neutral-700\/60 {
   border-color: #94a3b8 !important;
 }
 
-.theme-light .text-white,
-.theme-light .text-neutral-100,
-.theme-light .text-neutral-200 {
-  color: #0f172a !important;
+/* Light text overrides: preserves crisp white text on colored buttons */
+.theme-light .text-neutral-100:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]),
+.theme-light .text-neutral-200:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]),
+.theme-light .text-white:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="badge"]) {
+  color: #1e293b !important;
 }
 
-.theme-light .text-neutral-300,
-.theme-light .text-neutral-400 {
-  color: #334155 !important;
+.theme-light .text-neutral-300:not(button):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]),
+.theme-light .text-neutral-400:not(button):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]) {
+  color: #475569 !important;
 }
 
-.theme-light .text-neutral-500 {
+.theme-light .text-neutral-500,
+.theme-light .text-neutral-600 {
   color: #64748b !important;
 }
 
@@ -174,6 +181,162 @@ input[type=range]:focus {
 .theme-light .bg-\[\#0a0a0f\],
 .theme-light .bg-\[\#0d0d12\] {
   background-color: #e2e8f0 !important;
+}
+
+.theme-light .dashboard-bg {
+  background: radial-gradient(ellipse 80% 80% at 50% -20%, rgba(99, 102, 241, 0.08), transparent),
+              radial-gradient(ellipse 60% 60% at 80% 100%, rgba(6, 182, 212, 0.05), transparent),
+              #edf1f7 !important;
+}
+
+.theme-light input[type="text"],
+.theme-light input[type="number"],
+.theme-light select {
+  background-color: #ffffff !important;
+  color: #1e293b !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* ============================================
+   MIDNIGHT BLUE THEME (Deep Oceanic Studio)
+   ============================================ */
+.theme-midnight {
+  color-scheme: dark;
+}
+
+.theme-midnight .bg-neutral-950 {
+  background-color: #060b16 !important;
+}
+
+.theme-midnight .bg-neutral-900 {
+  background-color: #0c1527 !important;
+}
+
+.theme-midnight .bg-neutral-900\/90,
+.theme-midnight .bg-neutral-900\/80,
+.theme-midnight .bg-neutral-900\/60 {
+  background-color: rgba(12, 21, 39, 0.95) !important;
+}
+
+.theme-midnight .bg-neutral-800,
+.theme-midnight .bg-neutral-800\/90,
+.theme-midnight .bg-neutral-800\/80,
+.theme-midnight .bg-neutral-800\/60 {
+  background-color: #132038 !important;
+}
+
+.theme-midnight .bg-neutral-950\/40,
+.theme-midnight .bg-neutral-950\/60,
+.theme-midnight .bg-neutral-950\/80 {
+  background-color: rgba(6, 11, 22, 0.85) !important;
+}
+
+.theme-midnight .border-neutral-800,
+.theme-midnight .border-neutral-800\/80,
+.theme-midnight .border-neutral-800\/60 {
+  border-color: #1e355b !important;
+}
+
+.theme-midnight .border-neutral-700,
+.theme-midnight .border-neutral-700\/80 {
+  border-color: #254474 !important;
+}
+
+.theme-midnight .text-neutral-100,
+.theme-midnight .text-neutral-200 {
+  color: #e0f2fe !important;
+}
+
+.theme-midnight .text-neutral-300,
+.theme-midnight .text-neutral-400 {
+  color: #93c5fd !important;
+}
+
+.theme-midnight .text-neutral-500 {
+  color: #60a5fa !important;
+}
+
+.theme-midnight .bg-\[\#0e0e13\],
+.theme-midnight .bg-\[\#0a0a0f\],
+.theme-midnight .bg-\[\#0d0d12\] {
+  background-color: #070e1c !important;
+}
+
+.theme-midnight .dashboard-bg {
+  background: radial-gradient(ellipse 80% 80% at 50% -20%, rgba(30, 64, 175, 0.25), transparent),
+              radial-gradient(ellipse 60% 60% at 80% 100%, rgba(14, 165, 233, 0.12), transparent),
+              #050914 !important;
+}
+
+/* ============================================
+   CYBERPUNK NEON THEME (Synthwave Obsidian)
+   ============================================ */
+.theme-cyberpunk {
+  color-scheme: dark;
+}
+
+.theme-cyberpunk .bg-neutral-950 {
+  background-color: #090314 !important;
+}
+
+.theme-cyberpunk .bg-neutral-900 {
+  background-color: #140727 !important;
+}
+
+.theme-cyberpunk .bg-neutral-900\/90,
+.theme-cyberpunk .bg-neutral-900\/80,
+.theme-cyberpunk .bg-neutral-900\/60 {
+  background-color: rgba(20, 7, 39, 0.95) !important;
+}
+
+.theme-cyberpunk .bg-neutral-800,
+.theme-cyberpunk .bg-neutral-800\/90,
+.theme-cyberpunk .bg-neutral-800\/80,
+.theme-cyberpunk .bg-neutral-800\/60 {
+  background-color: #210c3f !important;
+}
+
+.theme-cyberpunk .bg-neutral-950\/40,
+.theme-cyberpunk .bg-neutral-950\/60,
+.theme-cyberpunk .bg-neutral-950\/80 {
+  background-color: rgba(9, 3, 20, 0.85) !important;
+}
+
+.theme-cyberpunk .border-neutral-800,
+.theme-cyberpunk .border-neutral-800\/80,
+.theme-cyberpunk .border-neutral-800\/60 {
+  border-color: rgba(217, 70, 239, 0.45) !important;
+}
+
+.theme-cyberpunk .border-neutral-700,
+.theme-cyberpunk .border-neutral-700\/80 {
+  border-color: rgba(6, 182, 212, 0.5) !important;
+}
+
+.theme-cyberpunk .text-neutral-100,
+.theme-cyberpunk .text-neutral-200 {
+  color: #fdf4ff !important;
+}
+
+.theme-cyberpunk .text-neutral-300,
+.theme-cyberpunk .text-neutral-400 {
+  color: #f0abfc !important;
+}
+
+.theme-cyberpunk .text-neutral-500 {
+  color: #c084fc !important;
+}
+
+.theme-cyberpunk .bg-\[\#0e0e13\],
+.theme-cyberpunk .bg-\[\#0a0a0f\],
+.theme-cyberpunk .bg-\[\#0d0d12\] {
+  background-color: #0d041a !important;
+}
+
+.theme-cyberpunk .dashboard-bg {
+  background: radial-gradient(ellipse 80% 80% at 50% -20%, rgba(217, 70, 239, 0.22), transparent),
+              radial-gradient(ellipse 60% 60% at 80% 100%, rgba(6, 182, 212, 0.15), transparent),
+              #07020e !important;
 }
 
 /* ============================================

@@ -1,3 +1,19 @@
+export type InstrumentType = 'piano' | 'bass' | 'synth' | 'pad' | 'drums' | 'organ' | 'strings' | 'guitar';
+
+export const INSTRUMENT_PRESETS: Record<
+  InstrumentType, 
+  { name: string; icon: string; category: string; description: string }
+> = {
+  piano: { name: 'Piano Acústico', icon: '🎹', category: 'Teclas', description: 'Grand Piano com harmônicos dinâmicos e ressonância natural' },
+  bass: { name: 'Baixo Elétrico', icon: '🎸', category: 'Grave', description: 'Sub bass encorpado com punch e filtro analógico' },
+  synth: { name: 'Lead Synth Analógico', icon: '⚡', category: 'Sintetizador', description: 'Dual Sawtooth com filtro passa-baixas ressonante 24dB' },
+  pad: { name: 'Lush Warm Pad', icon: '🌊', category: 'Atmosfera', description: 'Multi-osciladores estéreo com chorus e ataque suave' },
+  drums: { name: 'Bateria Eletrônica 808', icon: '🥁', category: 'Ritmo', description: 'Kit 808 mapeado em teclas MIDI (Kick C1, Snare D1, Hat F#1...)' },
+  organ: { name: 'Órgão Hammond B3', icon: '📻', category: 'Vintage', description: 'Drawbars aditivos clássicos com efeito Leslie vibrato' },
+  strings: { name: 'Cordas Orquestrais', icon: '🎻', category: 'Orquestra', description: 'Ensemble de cordas com ataque orquestral encorpado' },
+  guitar: { name: 'Guitarra / Violão Pluck', icon: '🪕', category: 'Cordas', description: 'Timbre acústico dedilhado com decaimento orgânico' },
+};
+
 export interface AudioTrack {
   id: string;
   name: string;
@@ -7,6 +23,8 @@ export interface AudioTrack {
   isMuted: boolean;
   isSoloed: boolean;
   isArmed: boolean; // For recording
+  instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
+  inputDeviceId?: string; // ID da interface de áudio ou microfone
   clips: AudioClip[];
   plugins: TrackPlugins;
 }
@@ -141,7 +159,7 @@ export interface AudioDeviceSettings {
   bufferSize: number;
   inputDeviceId: string;
   outputDeviceId: string;
-  theme: 'dark' | 'midnight' | 'cyberpunk';
+  theme: 'dark' | 'midnight' | 'cyberpunk' | 'light';
 }
 
 export interface AIMixRecommendation {
