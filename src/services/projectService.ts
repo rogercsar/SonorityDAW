@@ -332,6 +332,7 @@ export async function uploadAudioToStorage(file: Blob, fileName: string): Promis
         .from('project-audio')
         .upload(`uploads/${Date.now()}_${fileName}`, file, {
           contentType: file.type || 'audio/wav',
+          cacheControl: '31536000', // 1 ano de cache HTTP/CDN para evitar consumo de egress
           upsert: true
         });
 
