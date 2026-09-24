@@ -12,7 +12,7 @@ import {
   Upload, GripVertical, Trash2, Music, ChevronRight,
   ChevronLeft, Zap, Clock, Sliders, Check, X, Plus,
   Layers, ChevronDown, ChevronUp, FileAudio, Disc,
-  Volume2, Sparkles
+  Volume2, Sparkles, FolderUp, ArrowUp, ArrowDown, Folder
 } from 'lucide-react';
 
 interface VSNewProjectWizardProps {
@@ -21,6 +21,91 @@ interface VSNewProjectWizardProps {
 }
 
 type WizardStep = 'name' | 'upload' | 'arrange' | 'settings';
+
+// Helper to recursively extract files from drop events with folder structure
+async function getFilesFromDataTransfer(items: DataTransferItemList): Promise<{ folderName: string; file: File }[]> {
+  const result: { folderName: string; file: File }[] = [];
+
+  async function traverseEntry(entry: any, currentFolder: string) {
+    if (entry.isFile) {
+      const file: File = await new Promise((resolve, reject) => {
+        entry.file(resolve, reject);
+      });
+      result.push({ folderName: currentFolder, file });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const readEntries = (): Promise<any[]> =>
+        new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      let allChildren: any[] = [];
+      let batch: any[] = [];
+      do {
+        batch = await readEntries();
+        allChildren = allChildren.concat(batch);
+      } while (batch.length > 0);
+
+      const folderName = currentFolder ? `${currentFolder} - ${entry.name}` : entry.name;
+      for (const child of allChildren) {
+        await traverseEntry(child, folderName);
+      }
+    }
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const entry = (item as any).webkitGetAsEntry ? (item as any).webkitGetAsEntry() : null;
+    if (entry) {
+      await traverseEntry(entry, '');
+    } else {
+      const file = item.getAsFile();
+      if (file) result.push({ folderName: '', file });
+    }
+  }
+  return result;
+}
+
+function groupFilesByFolder(files: File[]): { songName: string; files: File[] }[] {
+  const groupsMap = new Map<string, File[]>();
+  for (const file of files) {
+    const relPath = (file as any).webkitRelativePath || '';
+    if (relPath) {
+      const parts = relPath.split('/').filter(Boolean);
+      const folderName = parts.length >= 2 ? parts[parts.length - 2] : 'Música Multitrack';
+      if (!groupsMap.has(folderName)) groupsMap.set(folderName, []);
+      groupsMap.get(folderName)!.push(file);
+    } else {
+      const folderName = 'Música Multitrack';
+      if (!groupsMap.has(folderName)) groupsMap.set(folderName, []);
+      groupsMap.get(folderName)!.push(file);
+    }
+  }
+  return Array.from(groupsMap.entries()).map(([songName, fList]) => ({ songName, files: fList }));
+}
+
+function groupFilesByPrefixPattern(files: File[]): { songName: string; files: File[] }[] {
+  const groupsMap = new Map<string, File[]>();
+  for (const file of files) {
+    const baseName = file.name.replace(/\.[^/.]+$/, '');
+    const match1 = baseName.match(/^(\d+[\s._-]+[a-zA-Z0-9\sáéíóúâêîôûãõçÁÉÍÓÚÂÊÎÔÛÃÕÇ]+?)[\s._-]+(click|guia|guide|drums|bateria|baixo|bass|pad|keys|teclado|violao|guitar|voz|vocal|lead|synth|loop|perc|fx|stems?)/i);
+    const match2 = baseName.match(/^([a-zA-Z0-9\sáéíóúâêîôûãõçÁÉÍÓÚÂÊÎÔÛÃÕÇ]+?)[\s._-]+(click|guia|guide|drums|bateria|baixo|bass|pad|keys|teclado|violao|guitar|voz|vocal|lead|synth|loop|perc|fx)/i);
+
+    let prefix = '';
+    if (match1) {
+      prefix = match1[1].trim();
+    } else if (match2) {
+      prefix = match2[1].trim();
+    }
+
+    if (prefix) {
+      if (!groupsMap.has(prefix)) groupsMap.set(prefix, []);
+      groupsMap.get(prefix)!.push(file);
+    }
+  }
+
+  if (groupsMap.size >= 2) {
+    return Array.from(groupsMap.entries()).map(([songName, fList]) => ({ songName, files: fList }));
+  }
+  return [];
+}
 
 export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps) {
   const [step, setStep] = useState<WizardStep>('name');
@@ -40,8 +125,10 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
   const [targetSongIdForStems, setTargetSongIdForStems] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const stemFileInputRef = useRef<HTMLInputElement>(null);
   const multiSongStemFileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
 
   const steps: { id: WizardStep; label: string }[] = [
     { id: 'name', label: 'Nome' },
@@ -110,8 +197,8 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
     [project.tracks.length]
   );
 
-  // 2. Upload de Múltiplos Stems para uma NOVA Música Multitrack
-  const handleCreateMultitrackSong = async (files: File[]) => {
+  // 2. Upload de Múltiplos Stems para uma NOVA Música Multitrack (com suporte a sequência contínua)
+  const handleCreateMultitrackSong = async (files: File[], keepOpen = false) => {
     setIsUploading(true);
     setUploadError(null);
     const audioFiles = files.filter((f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff)$/i.test(f.name));
@@ -121,16 +208,21 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
       return;
     }
 
+    const currentCount = project.tracks.length;
     const songId = `vst-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const songName = newSongTitle.trim() || `Música ${project.tracks.length + 1} (Multitrack)`;
+    const songName = newSongTitle.trim() || `Música ${currentCount + 1} (Multitrack)`;
+
+    setUploadProgressText(`Processando "${songName}" (${audioFiles.length} stems)...`);
 
     const stems: VSSubTrack[] = [];
     let maxDuration = 0;
 
-    for (const file of audioFiles) {
+    for (let i = 0; i < audioFiles.length; i++) {
+      const file = audioFiles[i];
       try {
+        setUploadProgressText(`Decodificando ${i + 1}/${audioFiles.length}: ${file.name}...`);
         const { url, audioBuf, peaks, duration } = await processAudioFile(file);
-        const stemId = `stem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const stemId = `stem-${Date.now()}-${i}-${Math.random().toString(36).slice(2)}`;
         setVSBufferCache(stemId, audioBuf);
 
         const stemName = file.name.replace(/\.[^/.]+$/, '');
@@ -167,7 +259,7 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
         isMultitrack: true,
         stems,
         duration: maxDuration,
-        order: project.tracks.length,
+        order: currentCount,
       };
 
       setProject((prev) => ({
@@ -175,11 +267,130 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
         tracks: [...prev.tracks, newSongItem],
       }));
       setExpandedSongIds((prev) => ({ ...prev, [songId]: true }));
-      setIsAddingMultitrackSong(false);
-      setNewSongTitle('');
+
+      if (keepOpen) {
+        // Prepara título para a próxima música em sequência
+        setNewSongTitle(`Música ${currentCount + 2}`);
+        if (multiSongStemFileInputRef.current) {
+          multiSongStemFileInputRef.current.value = '';
+        }
+      } else {
+        setIsAddingMultitrackSong(false);
+        setNewSongTitle('');
+      }
     }
 
+    setUploadProgressText(null);
     setIsUploading(false);
+  };
+
+  // 3. Importar Múltiplas Músicas Multitrack em Lote (por Pastas ou Prefixos)
+  const handleImportMultipleMultitrackSongs = async (groupedSongs: { songName: string; files: File[] }[]) => {
+    if (!groupedSongs || groupedSongs.length === 0) return;
+    setIsUploading(true);
+    setUploadError(null);
+
+    const newTracks: VSTrackItem[] = [];
+    let orderCounter = project.tracks.length;
+
+    for (let sIdx = 0; sIdx < groupedSongs.length; sIdx++) {
+      const { songName, files } = groupedSongs[sIdx];
+      const audioFiles = files.filter(
+        (f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a|aiff)$/i.test(f.name)
+      );
+      if (audioFiles.length === 0) continue;
+
+      setUploadProgressText(
+        `Importando Música ${sIdx + 1} de ${groupedSongs.length}: "${songName}" (${audioFiles.length} stems)...`
+      );
+
+      const songId = `vst-${Date.now()}-${sIdx}-${Math.random().toString(36).slice(2)}`;
+      const stems: VSSubTrack[] = [];
+      let maxDuration = 0;
+
+      for (let fIdx = 0; fIdx < audioFiles.length; fIdx++) {
+        const file = audioFiles[fIdx];
+        try {
+          const { url, audioBuf, peaks, duration } = await processAudioFile(file);
+          const stemId = `stem-${Date.now()}-${sIdx}-${fIdx}-${Math.random().toString(36).slice(2)}`;
+          setVSBufferCache(stemId, audioBuf);
+
+          const stemName = file.name.replace(/\.[^/.]+$/, '');
+          const stemType = detectStemType(stemName);
+          const config = STEM_TYPE_CONFIG[stemType];
+
+          if (duration > maxDuration) maxDuration = duration;
+
+          stems.push({
+            id: stemId,
+            name: stemName,
+            originalFileName: file.name,
+            audioUrl: url,
+            audioBuffer: audioBuf,
+            duration,
+            peaks,
+            type: stemType,
+            color: config.color,
+            volume: 1.0,
+            pan: config.defaultPan,
+            isMuted: false,
+            isSoloed: false,
+          });
+        } catch (err) {
+          console.warn('Erro ao decodificar:', file.name, err);
+        }
+      }
+
+      if (stems.length > 0) {
+        newTracks.push({
+          id: songId,
+          name: songName,
+          originalFileName: audioFiles[0].name,
+          isMultitrack: true,
+          stems,
+          duration: maxDuration,
+          order: orderCounter++,
+        });
+      }
+    }
+
+    if (newTracks.length > 0) {
+      setProject((prev) => ({
+        ...prev,
+        tracks: [...prev.tracks, ...newTracks],
+      }));
+      const newExpanded: Record<string, boolean> = {};
+      newTracks.forEach((t) => {
+        newExpanded[t.id] = true;
+      });
+      setExpandedSongIds((prev) => ({ ...prev, ...newExpanded }));
+    }
+
+    setUploadProgressText(null);
+    setIsUploading(false);
+  };
+
+  const handleFolderSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const files = Array.from(e.target.files);
+      const groups = groupFilesByFolder(files);
+      if (groups.length > 0) {
+        await handleImportMultipleMultitrackSongs(groups);
+      }
+    }
+    e.target.value = '';
+  };
+
+  const handleMoveSong = (idx: number, direction: -1 | 1) => {
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= project.tracks.length) return;
+    const reordered = [...project.tracks];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+    setProject((prev) => ({
+      ...prev,
+      tracks: reordered.map((t, i) => ({ ...t, order: i })),
+    }));
   };
 
   // 3. Adicionar Stems a uma música existente
@@ -318,9 +529,51 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
     if (e.target.files) handleSingleFilesDrop(Array.from(e.target.files));
   };
 
-  const handleDropZone = (e: React.DragEvent) => {
+  const handleDropZone = async (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files) handleSingleFilesDrop(Array.from(e.dataTransfer.files));
+    if (!e.dataTransfer) return;
+
+    if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+      try {
+        const fileEntries = await getFilesFromDataTransfer(e.dataTransfer.items);
+        if (fileEntries.length > 0) {
+          const hasFolders = fileEntries.some((fe) => fe.folderName);
+          if (hasFolders) {
+            const groupsMap = new Map<string, File[]>();
+            for (const { folderName, file } of fileEntries) {
+              const key = folderName || 'Música Multitrack';
+              if (!groupsMap.has(key)) groupsMap.set(key, []);
+              groupsMap.get(key)!.push(file);
+            }
+            const groups = Array.from(groupsMap.entries()).map(([songName, files]) => ({ songName, files }));
+            await handleImportMultipleMultitrackSongs(groups);
+            return;
+          }
+
+          const plainFiles = fileEntries.map((fe) => fe.file);
+          const detectedGroups = groupFilesByPrefixPattern(plainFiles);
+          if (detectedGroups.length > 1) {
+            await handleImportMultipleMultitrackSongs(detectedGroups);
+            return;
+          }
+
+          const isStemKit = plainFiles.some((f) => detectStemType(f.name) !== 'other');
+          if (isStemKit && plainFiles.length > 1) {
+            await handleCreateMultitrackSong(plainFiles, false);
+            return;
+          }
+
+          handleSingleFilesDrop(plainFiles);
+          return;
+        }
+      } catch (err) {
+        console.warn('Erro ao processar drag & drop:', err);
+      }
+    }
+
+    if (e.dataTransfer.files) {
+      handleSingleFilesDrop(Array.from(e.dataTransfer.files));
+    }
   };
 
   // Drag to reorder songs
@@ -451,7 +704,51 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
           {step === 'upload' && (
             <div className="space-y-5">
               {/* Opções de Adição */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* 1. Importar Pastas Multitrack */}
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  className="p-4 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 transition-all text-left flex items-start gap-3 group shadow-lg shadow-violet-500/10"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center shrink-0 shadow-md">
+                    <FolderUp className="w-4 h-4 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h4 className="text-sm font-bold text-white">Importar Pastas de Músicas</h4>
+                      <span className="text-[9px] bg-violet-500 text-white px-1.5 py-0.2 rounded font-mono uppercase font-bold">Lote</span>
+                    </div>
+                    <p className="text-xs text-violet-300/80 mt-1 leading-snug">
+                      Selecione a pasta do show (cada subpasta vira uma música com seus stems em sequência)
+                    </p>
+                  </div>
+                </button>
+
+                {/* 2. Adicionar Músicas Multitrack em Sequência */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewSongTitle(`Música ${project.tracks.length + 1}`);
+                    setIsAddingMultitrackSong(true);
+                  }}
+                  className="p-4 rounded-xl border border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50 transition-all text-left flex items-start gap-3 group"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-neutral-800 group-hover:bg-violet-600 flex items-center justify-center shrink-0 transition-colors">
+                    <Layers className="w-4 h-4 text-violet-400 group-hover:text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">+ Multitracks na Sequência</h4>
+                      <span className="text-[9px] bg-neutral-700 text-neutral-300 group-hover:bg-violet-500 group-hover:text-white px-1.5 py-0.2 rounded font-mono uppercase">Stems</span>
+                    </div>
+                    <p className="text-xs text-neutral-400 mt-1 leading-snug">
+                      Adicione música #1, #2, #3... em fluxo contínuo com múltiplos stems por faixa
+                    </p>
+                  </div>
+                </button>
+
+                {/* 3. Playbacks Estéreo */}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -460,52 +757,36 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                   <div className="w-8 h-8 rounded-lg bg-neutral-800 group-hover:bg-violet-600 flex items-center justify-center shrink-0 transition-colors">
                     <FileAudio className="w-4 h-4 text-violet-400 group-hover:text-white" />
                   </div>
-                  <div>
-                    <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">
-                      Adicionar Playbacks Estéreo
-                    </h4>
-                    <p className="text-xs text-neutral-400 mt-0.5">
-                      1 arquivo único por música (MP3 ou WAV)
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsAddingMultitrackSong(true)}
-                  className="p-4 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 transition-all text-left flex items-start gap-3 group shadow-lg shadow-violet-500/10"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
-                    <Layers className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="text-sm font-bold text-white">
-                        + Nova Música Multitrack
-                      </h4>
-                      <span className="text-[10px] bg-violet-500 text-white px-1.5 py-0.2 rounded font-mono uppercase">
-                        Stems
-                      </span>
-                    </div>
-                    <p className="text-xs text-violet-300/80 mt-0.5">
-                      Selecione Click, Guia, Bateria, Baixo e Teclas
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">Playbacks Estéreo</h4>
+                    <p className="text-xs text-neutral-400 mt-1 leading-snug">
+                      1 arquivo único por música (MP3, WAV ou áudio único)
                     </p>
                   </div>
                 </button>
               </div>
 
-              {/* Modal Inline: Adicionar Música Multitrack com múltiplos arquivos */}
+              {/* Modal Inline: Adicionar Música Multitrack com múltiplos arquivos e suporte a sequência */}
               {isAddingMultitrackSong && (
-                <div className="bg-neutral-950 border border-violet-500/50 rounded-2xl p-5 space-y-4 animate-in fade-in">
-                  <div className="flex items-center justify-between">
+                <div className="bg-neutral-950 border border-violet-500/60 rounded-2xl p-5 space-y-4 animate-in fade-in shadow-xl">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-3">
                     <div className="flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-violet-400" />
-                      <h4 className="text-sm font-bold text-white">Criar Música com Multitrack</h4>
+                      <div className="w-6 h-6 rounded-md bg-violet-600 flex items-center justify-center">
+                        <Layers className="w-3.5 h-3.5 text-white" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-white">
+                          Adicionar Música Multitrack #{project.tracks.length + 1}
+                        </h4>
+                        <p className="text-[11px] text-violet-300">
+                          Configure o título e selecione todos os stems desta música na sequência
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setIsAddingMultitrackSong(false)}
-                      className="text-neutral-400 hover:text-white"
+                      className="p-1 rounded-lg hover:bg-white/10 text-neutral-400 hover:text-white transition-colors"
                     >
                       <X size={16} />
                     </button>
@@ -513,27 +794,27 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
 
                   <div>
                     <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                      Título da Música
+                      Título da Música #{project.tracks.length + 1}
                     </label>
                     <input
                       type="text"
-                      placeholder="Ex: Música 01 - Grandioso És Tu"
+                      placeholder={`Ex: Música ${project.tracks.length + 1} - Grandioso És Tu`}
                       value={newSongTitle}
                       onChange={(e) => setNewSongTitle(e.target.value)}
-                      className="w-full bg-white/5 border border-white/20 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-violet-500"
+                      className="w-full bg-white/5 border border-white/20 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-violet-500 transition-colors"
                     />
                   </div>
 
                   <div
                     onClick={() => multiSongStemFileInputRef.current?.click()}
-                    className="border-2 border-dashed border-violet-500/40 rounded-xl p-6 text-center hover:bg-violet-500/5 transition-all cursor-pointer group"
+                    className="border-2 border-dashed border-violet-500/50 rounded-xl p-6 text-center hover:bg-violet-500/10 transition-all cursor-pointer group bg-violet-500/5"
                   >
                     <Upload className="w-7 h-7 mx-auto mb-2 text-violet-400 group-hover:scale-110 transition-transform" />
                     <p className="text-sm font-semibold text-white">
                       Clique para selecionar todos os stems desta música
                     </p>
                     <p className="text-xs text-neutral-400 mt-1">
-                      Selecione vários arquivos juntos (Click.wav, Guia.wav, Bateria.wav, Baixo.wav...)
+                      Selecione arquivos simultâneos: Click.wav, Guia.wav, Bateria.wav, Baixo.wav, Teclas.wav...
                     </p>
                     <input
                       ref={multiSongStemFileInputRef}
@@ -543,15 +824,30 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                       className="hidden"
                       onChange={(e) => {
                         if (e.target.files && e.target.files.length > 0) {
-                          handleCreateMultitrackSong(Array.from(e.target.files));
+                          handleCreateMultitrackSong(Array.from(e.target.files), true);
                         }
                       }}
                     />
                   </div>
+
+                  {/* Dica e Atalho de Pastas */}
+                  <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs">
+                    <span className="text-neutral-400 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                      Ao selecionar os stems, a música é adicionada e o assistente avança automaticamente para a próxima!
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingMultitrackSong(false)}
+                      className="text-violet-400 hover:text-white font-medium transition-colors ml-2"
+                    >
+                      Concluir Sequência
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Zona de Drop Principal para Arquivos Gerais */}
+              {/* Zona de Drop Principal para Arquivos Gerais e Pastas */}
               {!isAddingMultitrackSong && (
                 <div
                   onDrop={handleDropZone}
@@ -561,9 +857,11 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 >
                   <Upload size={28} className="mx-auto mb-2 text-neutral-500 group-hover:text-violet-400 transition-colors" />
                   <p className="text-sm text-neutral-300 font-medium">
-                    Arraste arquivos de áudio para cá
+                    Arraste pastas de músicas ou arquivos de áudio para cá
                   </p>
-                  <p className="text-xs text-neutral-500 mt-0.5">MP3, WAV, OGG, FLAC, M4A, AIFF</p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Solte pastas inteiras de multitracks ou arquivos MP3, WAV, OGG, FLAC
+                  </p>
                   <input
                     ref={fileInputRef}
                     id="vs-file-input"
@@ -580,7 +878,7 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
               {isUploading && (
                 <div className="flex items-center justify-center gap-2 p-3 bg-violet-500/10 border border-violet-500/30 rounded-xl text-sm text-violet-300">
                   <div className="animate-spin w-4 h-4 border-2 border-violet-400 border-t-transparent rounded-full" />
-                  Decodificando pistas de áudio e calculando waveforms...
+                  <span>{uploadProgressText || 'Decodificando pistas de áudio e calculando waveforms...'}</span>
                 </div>
               )}
               {uploadError && (
@@ -594,8 +892,15 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
-                      Músicas do Setlist ({project.tracks.length}) • Total de Pistas: {totalStemsCount}
+                      Músicas do Setlist em Sequência ({project.tracks.length}) • Total de Pistas: {totalStemsCount}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => folderInputRef.current?.click()}
+                      className="text-xs text-violet-400 hover:text-violet-300 flex items-center gap-1 font-semibold transition-colors"
+                    >
+                      <FolderUp size={13} /> + Importar Mais Pastas
+                    </button>
                   </div>
 
                   <div className="space-y-3">
@@ -611,7 +916,7 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                           {/* Song Header Card */}
                           <div className="p-3.5 flex items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0 flex-1">
-                              <span className="text-xs font-mono font-bold text-neutral-500 w-5 text-center">
+                              <span className="text-xs font-mono font-bold text-violet-400 bg-violet-500/10 border border-violet-500/30 px-2 py-0.5 rounded text-center">
                                 #{songIdx + 1}
                               </span>
 
@@ -640,7 +945,29 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                             </div>
 
                             {/* Actions on song */}
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {/* Reorder Buttons */}
+                              <div className="flex items-center bg-white/5 rounded-lg border border-white/10 p-0.5 mr-1">
+                                <button
+                                  type="button"
+                                  disabled={songIdx === 0}
+                                  onClick={() => handleMoveSong(songIdx, -1)}
+                                  className="p-1 text-neutral-400 hover:text-white disabled:opacity-20 disabled:hover:text-neutral-400 transition-colors"
+                                  title="Mover para cima na sequência"
+                                >
+                                  <ArrowUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={songIdx === project.tracks.length - 1}
+                                  onClick={() => handleMoveSong(songIdx, 1)}
+                                  className="p-1 text-neutral-400 hover:text-white disabled:opacity-20 disabled:hover:text-neutral-400 transition-colors"
+                                  title="Mover para baixo na sequência"
+                                >
+                                  <ArrowDown size={13} />
+                                </button>
+                              </div>
+
                               {!song.isMultitrack && (
                                 <button
                                   type="button"
@@ -751,6 +1078,16 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                   </div>
                 </div>
               )}
+
+              {/* Input escondido para selecionar pastas completas de músicas multitrack */}
+              <input
+                ref={folderInputRef}
+                type="file"
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                multiple
+                className="hidden"
+                onChange={handleFolderSelect}
+              />
 
               {/* Input escondido para adicionar stems a música existente */}
               <input
