@@ -123,6 +123,9 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
   const [isAddingMultitrackSong, setIsAddingMultitrackSong] = useState(false);
   const [newSongTitle, setNewSongTitle] = useState('');
   const [targetSongIdForStems, setTargetSongIdForStems] = useState<string | null>(null);
+  // Modo ativo de upload para dar feedback visual nos botões
+  type UploadMode = 'folder' | 'multitrack' | 'stereo' | null;
+  const [uploadMode, setUploadMode] = useState<UploadMode>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -708,8 +711,16 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 {/* 1. Importar Pastas Multitrack */}
                 <button
                   type="button"
-                  onClick={() => folderInputRef.current?.click()}
-                  className="p-4 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 transition-all text-left flex items-start gap-3 group shadow-lg shadow-violet-500/10"
+                  onClick={() => {
+                    setUploadMode('folder');
+                    setIsAddingMultitrackSong(false);
+                    folderInputRef.current?.click();
+                  }}
+                  className={`p-4 rounded-xl border transition-all text-left flex items-start gap-3 group shadow-lg ${
+                    uploadMode === 'folder'
+                      ? 'border-violet-500 bg-violet-500/20 shadow-violet-500/20 ring-1 ring-violet-500/30'
+                      : 'border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 shadow-violet-500/10'
+                  }`}
                 >
                   <div className="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center shrink-0 shadow-md">
                     <FolderUp className="w-4 h-4 text-white" />
@@ -729,18 +740,33 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 <button
                   type="button"
                   onClick={() => {
+                    setUploadMode('multitrack');
                     setNewSongTitle(`Música ${project.tracks.length + 1}`);
                     setIsAddingMultitrackSong(true);
                   }}
-                  className="p-4 rounded-xl border border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50 transition-all text-left flex items-start gap-3 group"
+                  className={`p-4 rounded-xl border transition-all text-left flex items-start gap-3 group ${
+                    uploadMode === 'multitrack' || isAddingMultitrackSong
+                      ? 'border-violet-500 bg-violet-500/15 ring-1 ring-violet-500/30'
+                      : 'border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50'
+                  }`}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-neutral-800 group-hover:bg-violet-600 flex items-center justify-center shrink-0 transition-colors">
-                    <Layers className="w-4 h-4 text-violet-400 group-hover:text-white" />
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                    uploadMode === 'multitrack' || isAddingMultitrackSong ? 'bg-violet-600' : 'bg-neutral-800 group-hover:bg-violet-600'
+                  }`}>
+                    <Layers className={`w-4 h-4 transition-colors ${
+                      uploadMode === 'multitrack' || isAddingMultitrackSong ? 'text-white' : 'text-violet-400 group-hover:text-white'
+                    }`} />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">+ Multitracks na Sequência</h4>
-                      <span className="text-[9px] bg-neutral-700 text-neutral-300 group-hover:bg-violet-500 group-hover:text-white px-1.5 py-0.2 rounded font-mono uppercase">Stems</span>
+                      <h4 className={`text-sm font-semibold transition-colors ${
+                        uploadMode === 'multitrack' || isAddingMultitrackSong ? 'text-violet-300' : 'text-white group-hover:text-violet-300'
+                      }`}>+ Multitracks na Sequência</h4>
+                      <span className={`text-[9px] px-1.5 py-0.2 rounded font-mono uppercase transition-colors ${
+                        uploadMode === 'multitrack' || isAddingMultitrackSong
+                          ? 'bg-violet-500 text-white'
+                          : 'bg-neutral-700 text-neutral-300 group-hover:bg-violet-500 group-hover:text-white'
+                      }`}>Stems</span>
                     </div>
                     <p className="text-xs text-neutral-400 mt-1 leading-snug">
                       Adicione música #1, #2, #3... em fluxo contínuo com múltiplos stems por faixa
@@ -751,14 +777,29 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                 {/* 3. Playbacks Estéreo */}
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-4 rounded-xl border border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50 transition-all text-left flex items-start gap-3 group"
+                  onClick={() => {
+                    setUploadMode('stereo');
+                    setIsAddingMultitrackSong(false);
+                    // fileInputRef always mounted below; safe to click
+                    setTimeout(() => fileInputRef.current?.click(), 0);
+                  }}
+                  className={`p-4 rounded-xl border transition-all text-left flex items-start gap-3 group ${
+                    uploadMode === 'stereo'
+                      ? 'border-violet-500 bg-violet-500/15 ring-1 ring-violet-500/30'
+                      : 'border-white/15 bg-white/5 hover:bg-violet-500/10 hover:border-violet-500/50'
+                  }`}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-neutral-800 group-hover:bg-violet-600 flex items-center justify-center shrink-0 transition-colors">
-                    <FileAudio className="w-4 h-4 text-violet-400 group-hover:text-white" />
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                    uploadMode === 'stereo' ? 'bg-violet-600' : 'bg-neutral-800 group-hover:bg-violet-600'
+                  }`}>
+                    <FileAudio className={`w-4 h-4 transition-colors ${
+                      uploadMode === 'stereo' ? 'text-white' : 'text-violet-400 group-hover:text-white'
+                    }`} />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-sm font-semibold text-white group-hover:text-violet-300">Playbacks Estéreo</h4>
+                    <h4 className={`text-sm font-semibold transition-colors ${
+                      uploadMode === 'stereo' ? 'text-violet-300' : 'text-white group-hover:text-violet-300'
+                    }`}>Playbacks Estéreo</h4>
                     <p className="text-xs text-neutral-400 mt-1 leading-snug">
                       1 arquivo único por música (MP3, WAV ou áudio único)
                     </p>
@@ -862,17 +903,21 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                   <p className="text-xs text-neutral-500 mt-0.5">
                     Solte pastas inteiras de multitracks ou arquivos MP3, WAV, OGG, FLAC
                   </p>
-                  <input
-                    ref={fileInputRef}
-                    id="vs-file-input"
-                    type="file"
-                    multiple
-                    accept="audio/*"
-                    className="hidden"
-                    onChange={handleInputFiles}
-                  />
                 </div>
               )}
+              {/* Hidden file inputs – always mounted so refs remain valid regardless of panel state */}
+              <input
+                ref={fileInputRef}
+                id="vs-file-input"
+                type="file"
+                multiple
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) handleSingleFilesDrop(Array.from(e.target.files));
+                  e.target.value = '';
+                }}
+              />
 
               {/* Loading & Erros */}
               {isUploading && (
