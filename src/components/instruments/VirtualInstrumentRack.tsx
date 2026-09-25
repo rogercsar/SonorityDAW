@@ -1,0 +1,411 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { AudioTrack } from '../../types/daw';
+import {
+  virtualInstrumentEngine,
+  VI_PRESETS,
+  VI_PARAMETER_DEFS,
+  VIPreset,
+} from '../../services/virtualInstrumentEngine';
+import { Knob } from './Knob';
+import { MiniKeyboard } from './MiniKeyboard';
+import { DrumPadGrid } from './DrumPadGrid';
+import {
+  X,
+  Volume2,
+  Sliders,
+  Sparkles,
+  Search,
+  Grid,
+  Piano,
+  AlertOctagon,
+  RefreshCw,
+} from 'lucide-react';
+
+interface VirtualInstrumentRackProps {
+  track: AudioTrack;
+  onClose: () => void;
+  onUpdateTrack: (track: AudioTrack) => void;
+}
+
+export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
+  track,
+  onClose,
+  onUpdateTrack,
+}) => {
+  // Encontra preset ativo pelo ID ou seleciona o primeiro padrão
+  const currentPreset = useMemo(() => {
+    return (
+      VI_PRESETS.find((p) => p.id === track.viPresetId) ||
+      VI_PRESETS[0] // Fallback Moog Lead
+    );
+  }, [track.viPresetId]);
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(currentPreset.id);
+  const [params, setParams] = useState<Record<string, number | string | boolean>>(
+    currentPreset.params
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [controllerMode, setControllerMode] = useState<'auto' | 'keys' | 'pads'>('auto');
+  const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
+
+  const activePreset = useMemo(() => {
+    return VI_PRESETS.find((p) => p.id === selectedPresetId) || currentPreset;
+  }, [selectedPresetId, currentPreset]);
+
+  // Carrega instrumento na engine quando monta ou quando muda preset
+  useEffect(() => {
+    let isMounted = true;
+    virtualInstrumentEngine
+      .loadInstrument(track.id, activePreset, params)
+      .then(() => {
+        if (!isMounted) return;
+        // Sincroniza volume e pan do canal com a track
+        const db = track.volume === 0 ? -Infinity : 20 * Math.log10(track.volume);
+        virtualInstrumentEngine.setChannelVolume(track.id, db);
+        virtualInstrumentEngine.setChannelPan(track.id, track.pan);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [track.id, activePreset.id]);
+
+  // Quando o preset muda, atualiza a track pai com o viPresetId
+  const handleSelectPreset = useCallback(
+    (preset: VIPreset) => {
+      setSelectedPresetId(preset.id);
+      setParams(preset.params);
+      virtualInstrumentEngine.loadInstrument(track.id, preset, preset.params);
+      onUpdateTrack({
+        ...track,
+        viPresetId: preset.id,
+      });
+    },
+    [track, onUpdateTrack]
+  );
+
+  // Alteração de parâmetros via Knobs
+  const handleParamChange = useCallback(
+    (paramId: string, value: number) => {
+      setParams((prev) => ({ ...prev, [paramId]: value }));
+      virtualInstrumentEngine.setParameter(track.id, paramId, value);
+    },
+    [track.id]
+  );
+
+  // Note On / Note Off
+  const handleNoteOn = useCallback(
+    (note: number, velocity = 100) => {
+      setActiveNotes((prev) => new Set(prev).add(note));
+      virtualInstrumentEngine.noteOn(track.id, note, velocity);
+    },
+    [track.id]
+  );
+
+  const handleNoteOff = useCallback(
+    (note: number) => {
+      setActiveNotes((prev) => {
+        const next = new Set(prev);
+        next.delete(note);
+        return next;
+      });
+      virtualInstrumentEngine.noteOff(track.id, note);
+    },
+    [track.id]
+  );
+
+  const handlePanic = useCallback(() => {
+    virtualInstrumentEngine.allNotesOff();
+    setActiveNotes(new Set());
+  }, []);
+
+  const handleResetParams = useCallback(() => {
+    setParams(activePreset.params);
+    virtualInstrumentEngine.loadInstrument(track.id, activePreset, activePreset.params);
+  }, [track.id, activePreset]);
+
+  // Categorias disponíveis
+  const categories = useMemo(() => {
+    const set = new Set(VI_PRESETS.map((p) => p.category));
+    return ['all', ...Array.from(set)];
+  }, []);
+
+  // Presets filtrados por busca e categoria
+  const filteredPresets = useMemo(() => {
+    return VI_PRESETS.filter((p) => {
+      const matchCat = selectedCategory === 'all' || p.category === selectedCategory;
+      const matchSearch =
+        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.description.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchCat && matchSearch;
+    });
+  }, [selectedCategory, searchQuery]);
+
+  // Decisão sobre exibir Pads ou Teclas
+  const isDrumPreset =
+    activePreset.type === 'membrane' ||
+    activePreset.type === 'metalsynth' ||
+    activePreset.category === 'Percussão';
+
+  const showPads =
+    controllerMode === 'pads' || (controllerMode === 'auto' && isDrumPreset);
+
+  const parameterDefs = VI_PARAMETER_DEFS[activePreset.type] || [];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-neutral-925 border border-neutral-750 rounded-2xl shadow-2xl overflow-hidden text-neutral-100">
+        {/* ── Top Bar ────────────────────────────────────────────────────────── */}
+        <div className="flex items-center justify-between px-5 py-3 border-b border-neutral-800 bg-neutral-950/80">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-3.5 h-3.5 rounded-full shadow-md ring-2 ring-white/10"
+              style={{ backgroundColor: track.color }}
+            />
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-neutral-400">Pista:</span>
+                <span className="text-sm font-bold text-neutral-100">{track.name}</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  Virtual Instrument Rack
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Panic button */}
+            <button
+              type="button"
+              onClick={handlePanic}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/60 transition-colors"
+              title="Cortar todas as notas imediatamente"
+            >
+              <AlertOctagon className="w-3.5 h-3.5" />
+              <span>Panic</span>
+            </button>
+
+            {/* Alternador Teclado / Pads */}
+            <div className="flex items-center bg-neutral-900 rounded-lg p-0.5 border border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setControllerMode('keys')}
+                className={`p-1.5 rounded-md text-xs transition-colors ${
+                  !showPads
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+                title="Modo Teclado"
+              >
+                <Piano className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setControllerMode('pads')}
+                className={`p-1.5 rounded-md text-xs transition-colors ${
+                  showPads
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+                title="Modo Drum Pads"
+              >
+                <Grid className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Botão Fechar */}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+              title="Fechar Rack"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* ── Main Body (Preset List + Synth Controls) ─────────────────────── */}
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          {/* Coluna Esquerda: Browser de Presets */}
+          <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-neutral-800 bg-neutral-950/50 flex flex-col flex-shrink-0">
+            {/* Campo de Busca */}
+            <div className="p-3 border-b border-neutral-800/80">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+                <input
+                  type="text"
+                  placeholder="Buscar preset..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 bg-neutral-900/90 border border-neutral-800 rounded-lg text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              {/* Categorias */}
+              <div className="flex items-center gap-1 mt-2 overflow-x-auto pb-1 no-scrollbar">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap transition-colors ${
+                      selectedCategory === cat
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800'
+                    }`}
+                  >
+                    {cat === 'all' ? 'Todos' : cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Lista com scroll de Presets */}
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredPresets.map((preset) => {
+                const isSelected = preset.id === activePreset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectPreset(preset)}
+                    className={`w-full text-left p-2 rounded-xl border transition-all flex items-center gap-2.5 ${
+                      isSelected
+                        ? 'bg-indigo-600/20 border-indigo-500/60 shadow-sm'
+                        : 'bg-neutral-900/40 border-neutral-850 hover:bg-neutral-900 hover:border-neutral-750'
+                    }`}
+                  >
+                    <span className="text-xl flex-shrink-0">{preset.icon}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`text-xs font-bold truncate ${
+                            isSelected ? 'text-indigo-300' : 'text-neutral-200'
+                          }`}
+                        >
+                          {preset.name}
+                        </span>
+                        <span className="text-[9px] font-mono text-neutral-500 uppercase ml-1 flex-shrink-0">
+                          {preset.category}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-neutral-400 truncate leading-tight mt-0.5">
+                        {preset.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Coluna Direita: Controles e Matriz de Parâmetros */}
+          <div className="flex-1 flex flex-col min-w-0 bg-neutral-900/40 overflow-y-auto">
+            {/* Header do Preset Ativo */}
+            <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-950/30">
+              <div className="flex items-center gap-3">
+                <span className="text-3xl p-2 rounded-xl bg-neutral-900 border border-neutral-800 shadow-inner">
+                  {activePreset.icon}
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-neutral-100">
+                      {activePreset.name}
+                    </h3>
+                    <span
+                      className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: `${activePreset.color}25`,
+                        color: activePreset.color,
+                        border: `1px solid ${activePreset.color}50`,
+                      }}
+                    >
+                      {activePreset.type}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    {activePreset.description}
+                  </p>
+                </div>
+              </div>
+
+              {/* Botão de resetar parâmetros originais do preset */}
+              <button
+                type="button"
+                onClick={handleResetParams}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white transition-colors"
+                title="Restaurar parâmetros de fábrica"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            {/* Área de Knobs e Sliders */}
+            <div className="flex-1 p-5 overflow-y-auto">
+              {parameterDefs.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs text-neutral-500">
+                  Nenhum parâmetro ajustável para este instrumento.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-6">
+                  {/* Seção Sintetizador */}
+                  <div className="bg-neutral-950/60 rounded-xl p-4 border border-neutral-800/80">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-300 uppercase tracking-wider mb-4 pb-2 border-b border-neutral-850">
+                      <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Parâmetros de Síntese & Filtro</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-start gap-6">
+                      {parameterDefs.map((p) => {
+                        const val =
+                          typeof params[p.id] === 'number'
+                            ? (params[p.id] as number)
+                            : p.defaultValue;
+                        return (
+                          <Knob
+                            key={p.id}
+                            label={p.label}
+                            value={val}
+                            min={p.min}
+                            max={p.max}
+                            step={p.step}
+                            unit={p.unit}
+                            isLogScale={p.isLogScale}
+                            color={activePreset.color}
+                            onChange={(newVal) => handleParamChange(p.id, newVal)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Área Inferior: Performance (Keyboard ou Drum Pad) */}
+            <div className="p-3 border-t border-neutral-800 bg-neutral-950/70 flex-shrink-0">
+              {showPads ? (
+                <DrumPadGrid
+                  color={activePreset.color}
+                  onNoteOn={handleNoteOn}
+                  onNoteOff={handleNoteOff}
+                  activeNotes={activeNotes}
+                />
+              ) : (
+                <MiniKeyboard
+                  color={activePreset.color}
+                  onNoteOn={handleNoteOn}
+                  onNoteOff={handleNoteOff}
+                  activeNotes={activeNotes}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

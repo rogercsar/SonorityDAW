@@ -8,6 +8,7 @@ interface TrackHeaderProps {
   onUpdateTrack: (updated: AudioTrack) => void;
   onDeleteTrack: (trackId: string) => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onOpenVI?: (track: AudioTrack) => void;
   onContextMenu?: (e: React.MouseEvent, track: AudioTrack) => void;
   isSelected: boolean;
   onSelect: (e: React.MouseEvent) => void;
@@ -21,6 +22,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   onUpdateTrack,
   onDeleteTrack,
   onOpenPlugins,
+  onOpenVI,
   onContextMenu,
   isSelected,
   onSelect,
@@ -164,12 +166,23 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           </button>
         </div>
 
-        {/* FX button */}
-        <button
-          onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-          className="w-7 text-center py-px rounded text-[8px] font-black bg-zinc-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-zinc-700/60 transition-all shadow-xs"
-          title="Plugins FX"
-        >FX</button>
+        {/* FX & VI buttons */}
+        <div className="flex flex-col gap-0.5 w-7">
+          <button
+            onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+            className="w-full text-center py-px rounded text-[8px] font-black bg-zinc-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-zinc-700/60 transition-all shadow-xs"
+            title="Plugins FX"
+          >FX</button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
+            className={`w-full text-center py-px rounded text-[8px] font-black border transition-all shadow-xs ${
+              track.viPresetId
+                ? 'bg-indigo-600 text-white border-indigo-400'
+                : 'bg-zinc-800 text-indigo-400 hover:bg-indigo-600 hover:text-white border-zinc-700/60'
+            }`}
+            title="Rack de Instrumentos Virtuais (Web Synths & Drum Pads)"
+          >VI</button>
+        </div>
       </div>
 
       {/* ══ RIGHT SECTION: name + enlarged vol/pan + docked instrument ══ */}
@@ -341,17 +354,40 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             </select>
           ) : (
             <div className="relative" ref={pickerRef}>
-              <button
-                onClick={() => setShowInstrumentPicker(p => !p)}
-                className="w-full flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/60 text-[9.5px] text-zinc-300 hover:text-white transition-colors shadow-sm"
-                title="Selecionar Instrumento Virtual"
-              >
-                <span className="truncate">{preset ? `${preset.icon} ${preset.name}` : '🎵 Instrumento…'}</span>
-                <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-zinc-400" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setShowInstrumentPicker(p => !p)}
+                  className="flex-1 min-w-0 flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/60 text-[9.5px] text-zinc-300 hover:text-white transition-colors shadow-sm"
+                  title="Selecionar Instrumento Virtual"
+                >
+                  <span className="truncate">{track.viPresetId ? `🎛 VI: ${track.viPresetId}` : preset ? `${preset.icon} ${preset.name}` : '🎵 Instrumento…'}</span>
+                  <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-zinc-400" />
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
+                  className={`px-1.5 py-0.5 rounded text-[8.5px] font-black border transition-colors flex-shrink-0 ${
+                    track.viPresetId
+                      ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
+                      : 'bg-zinc-800 hover:bg-indigo-600 text-indigo-300 hover:text-white border-zinc-700/60'
+                  }`}
+                  title="Abrir Rack de Instrumentos Virtuais"
+                >
+                  VI
+                </button>
+              </div>
               {showInstrumentPicker && (
-                <div className="absolute bottom-full left-0 mb-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl z-[100] py-1 max-h-44 overflow-y-auto">
-                  <button onClick={() => { onUpdateTrack({ ...track, instrument: undefined }); setShowInstrumentPicker(false); }}
+                <div className="absolute bottom-full left-0 mb-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl z-[100] py-1 max-h-48 overflow-y-auto">
+                  <button
+                    onClick={() => {
+                      setShowInstrumentPicker(false);
+                      onOpenVI?.(track);
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 text-[10px] font-bold text-indigo-300 bg-indigo-950/40 hover:bg-indigo-900/60 border-b border-indigo-800/50 flex items-center gap-1.5 transition-colors"
+                  >
+                    <span>🎛</span>
+                    <span>Abrir Rack VI (Tone.js)</span>
+                  </button>
+                  <button onClick={() => { onUpdateTrack({ ...track, instrument: undefined, viPresetId: undefined }); setShowInstrumentPicker(false); }}
                     className="w-full text-left px-2.5 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors">
                     🎵 Sem Instrumento
                   </button>

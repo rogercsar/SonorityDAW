@@ -46,6 +46,7 @@ interface TimelineProps {
   onReorderTracks: (reorderedIds: string[]) => void;
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onOpenVI?: (track: AudioTrack) => void;
   onUndo?: () => void;
   onRedo?: () => void;
   canUndo?: boolean;
@@ -105,6 +106,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onReorderTracks,
   onSeek,
   onOpenPlugins,
+  onOpenVI,
   onUndo,
   onRedo,
   canUndo,
@@ -1542,6 +1544,7 @@ function sliceAudioBuffer(
                       onUpdateTrack={onUpdateTrack}
                       onDeleteTrack={onDeleteTrack}
                       onOpenPlugins={onOpenPlugins}
+                      onOpenVI={onOpenVI}
                       onContextMenu={handleOpenContextMenu}
                       onDragStart={handleTrackDragStart}
                     />

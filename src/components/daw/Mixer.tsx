@@ -9,6 +9,7 @@ interface MixerProps {
   onUpdateMasterVolume: (volume: number) => void;
   onUpdateTrack: (updated: AudioTrack) => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onOpenVI?: (track: AudioTrack) => void;
   onOpenMasterFX?: () => void;
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
@@ -22,6 +23,7 @@ export const Mixer: React.FC<MixerProps> = ({
   onUpdateMasterVolume,
   onUpdateTrack,
   onOpenPlugins,
+  onOpenVI,
   onOpenMasterFX,
   selectedTrackId,
   onSelectTrack,
@@ -180,11 +182,22 @@ export const Mixer: React.FC<MixerProps> = ({
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                     <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
                   </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-                    className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
-                    title="Abrir Rack de Plugins"
-                  >FX</button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors ${
+                        track.viPresetId
+                          ? 'bg-indigo-600 text-white border-indigo-400'
+                          : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
+                      }`}
+                      title="Instrumentos Virtuais (Tone.js)"
+                    >VI</button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
+                      title="Abrir Rack de Plugins"
+                    >FX</button>
+                  </div>
                 </div>
                 <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
                   <span className="text-[8px] font-bold text-neutral-500">PAN</span>
@@ -280,12 +293,23 @@ export const Mixer: React.FC<MixerProps> = ({
                   <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                   <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
                 </div>
-                {/* FX */}
-                <button
-                  onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-                  className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0"
-                  title="Abrir Rack de Plugins"
-                >FX</button>
+                {/* VI & FX */}
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors ${
+                      track.viPresetId
+                        ? 'bg-indigo-600 text-white border-indigo-400'
+                        : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
+                    }`}
+                    title="Instrumentos Virtuais (Tone.js)"
+                  >VI</button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+                    className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0"
+                    title="Abrir Rack de Plugins"
+                  >FX</button>
+                </div>
                 {/* PAN */}
                 <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">PAN</span>
                 <input

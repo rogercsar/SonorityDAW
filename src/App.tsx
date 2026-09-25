@@ -23,6 +23,8 @@ import { AuthModal } from './components/auth/AuthModal';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
 import { useDialog } from './context/DialogContext';
+import { virtualInstrumentEngine } from './services/virtualInstrumentEngine';
+import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
@@ -75,6 +77,7 @@ export function App() {
   // ─── Selection ───────────────────────────────────────────────────────────────
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
   const [activePluginTrack, setActivePluginTrack] = useState<AudioTrack | null>(null);
+  const [activeVITrack, setActiveVITrack] = useState<AudioTrack | null>(null);
   const [aiTargetTrack, setAiTargetTrack] = useState<AudioTrack | null>(null);
   const [masterVolume, setMasterVolume] = useState(1.0);
 
@@ -150,11 +153,16 @@ export function App() {
       const selTrack = project.tracks.find(t => t.id === selectedTrackId);
 
       let targetTrack: AudioTrack | undefined = armedTrack;
-      if (!targetTrack && selTrack?.instrument) {
+      if (!targetTrack && (selTrack?.viPresetId || selTrack?.instrument)) {
         targetTrack = selTrack;
       }
       if (!targetTrack) {
-        targetTrack = project.tracks.find(t => Boolean(t.instrument));
+        targetTrack = project.tracks.find(t => Boolean(t.viPresetId || t.instrument));
+      }
+
+      if (targetTrack?.viPresetId && virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
+        virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
+        return;
       }
 
       const instrument = targetTrack?.instrument ?? (targetTrack ? 'piano' : undefined);
@@ -163,8 +171,23 @@ export function App() {
     [project.tracks, selectedTrackId]
   );
   const handleMidiNoteOff = useCallback((note: number) => {
+    const armedTrack = project.tracks.find(t => t.isArmed);
+    const selTrack = project.tracks.find(t => t.id === selectedTrackId);
+    let targetTrack: AudioTrack | undefined = armedTrack;
+    if (!targetTrack && (selTrack?.viPresetId || selTrack?.instrument)) {
+      targetTrack = selTrack;
+    }
+    if (!targetTrack) {
+      targetTrack = project.tracks.find(t => Boolean(t.viPresetId || t.instrument));
+    }
+
+    if (targetTrack?.viPresetId && virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
+      virtualInstrumentEngine.noteOff(targetTrack.id, note);
+      return;
+    }
+
     audioEngine.playMidiNoteOff(note);
-  }, []);
+  }, [project.tracks, selectedTrackId]);
   const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff);
 
   // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────
@@ -399,7 +422,11 @@ export function App() {
     audioEngine.updateTrackParams(updated);
     audioEngine.updateSoloMuteRouting(updatedTracks);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
-  }, [project.tracks, activePluginTrack]);
+    if (activeVITrack?.id === updated.id) setActiveVITrack(updated);
+    const db = updated.volume === 0 ? -Infinity : 20 * Math.log10(updated.volume);
+    virtualInstrumentEngine.setChannelVolume(updated.id, db);
+    virtualInstrumentEngine.setChannelPan(updated.id, updated.pan);
+  }, [project.tracks, activePluginTrack, activeVITrack]);
 
 
   const handleUpdateTrackPlugins = (trackId: string, plugins: TrackPlugins) => {
@@ -415,9 +442,17 @@ export function App() {
 
     // Atribui o instrumento adequado baseado no tipo selecionado no modal
     let defaultInstrument: InstrumentType | undefined;
-    if (config?.type === 'midi') defaultInstrument = 'synth';
-    else if (config?.type === 'drums') defaultInstrument = 'drums';
-    else if (config?.type === 'bass') defaultInstrument = 'bass';
+    let defaultVIPresetId: string | undefined;
+    if (config?.type === 'midi') {
+      defaultInstrument = 'synth';
+      defaultVIPresetId = 'moog-lead';
+    } else if (config?.type === 'drums') {
+      defaultInstrument = 'drums';
+      defaultVIPresetId = 'kick-808';
+    } else if (config?.type === 'bass') {
+      defaultInstrument = 'bass';
+      defaultVIPresetId = 'sub-bass';
+    }
 
     const newTrack: AudioTrack = {
       id: `track-${Date.now()}`,
@@ -429,6 +464,7 @@ export function App() {
       isSoloed: false,
       isArmed: false,
       instrument: defaultInstrument,
+      viPresetId: defaultVIPresetId,
       clips: [],
       plugins: {
         eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
@@ -459,10 +495,12 @@ export function App() {
   const handleDeleteTrack = (trackId: string) => {
     if (project.tracks.length <= 1) return;
     commitToHistory();
+    virtualInstrumentEngine.unloadInstrument(trackId);
     const updated = project.tracks.filter((t) => t.id !== trackId);
     setProject((prev) => ({ ...prev, tracks: updated }));
     if (selectedTrackId === trackId) setSelectedTrackId(updated[0]?.id || null);
     if (activePluginTrack?.id === trackId) setActivePluginTrack(null);
+    if (activeVITrack?.id === trackId) setActiveVITrack(null);
   };
 
   const handleDeleteTracks = (trackIds: string[]) => {
@@ -837,6 +875,7 @@ export function App() {
         onReorderTracks={handleReorderTracks}
         onSeek={handleSeek}
         onOpenPlugins={(track) => setActivePluginTrack(track)}
+        onOpenVI={(track) => setActiveVITrack(track)}
         onUndo={handleUndo}
         onRedo={handleRedo}
         canUndo={undoStack.length > 0}
@@ -864,6 +903,7 @@ export function App() {
           onSelectTrack={(id) => setSelectedTrackId(id)}
           onUpdateTrack={handleUpdateTrack}
           onOpenPlugins={(track) => setActivePluginTrack(track)}
+          onOpenVI={(track) => setActiveVITrack(track)}
           onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
         />
       )}
@@ -881,6 +921,17 @@ export function App() {
             setIsAIMasterOpen(true);
           }}
           onClose={() => setActivePluginTrack(null)}
+        />
+      )}
+
+      {activeVITrack && (
+        <VirtualInstrumentRack
+          track={activeVITrack}
+          onClose={() => setActiveVITrack(null)}
+          onUpdateTrack={(updated) => {
+            handleUpdateTrack(updated);
+            setActiveVITrack(updated);
+          }}
         />
       )}
 

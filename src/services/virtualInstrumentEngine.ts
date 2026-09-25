@@ -1,0 +1,788 @@
+/**
+ * virtualInstrumentEngine.ts
+ * Engine de Instrumentos Virtuais — Tone.js + Web Audio API
+ * Gerencia sintetizadores polifônicos, FM, bateria e roteamento MIDI.
+ */
+
+import * as Tone from 'tone';
+
+// ─── Tipos ───────────────────────────────────────────────────────────────────
+
+export type VIType =
+  | 'polysynth'     // Synth analógico polifônico (Moog-like)
+  | 'fmsynth'       // Yamaha DX7-style FM (8 operadores / Dexed)
+  | 'amsynth'       // AM Synthesis — timbre de órgão e cloche
+  | 'pluck'         // Karplus-Strong dedilhado (violão / guitarra)
+  | 'membrane'      // Bateria de membrana (bumbo, tom, caixa)
+  | 'metalsynth'    // Metal / percussão metálica (hat, cymbal, bell)
+  | 'sampler'       // Sampler com mapeamento de notas (drums kit)
+  | 'wavetable';    // Wavetable Synth (Multi-osc + LFO modulation)
+
+export interface VIPreset {
+  id: string;
+  name: string;
+  icon: string;
+  category: string;
+  description: string;
+  type: VIType;
+  color: string;
+  params: Record<string, number | string | boolean>;
+}
+
+export interface VIParameter {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  defaultValue: number;
+  unit?: string;
+  isLogScale?: boolean;
+}
+
+export interface ActiveVI {
+  id: string;
+  trackId: string;
+  preset: VIPreset;
+  synth: Tone.PolySynth<any> | Tone.PluckSynth | Tone.MembraneSynth | Tone.MetalSynth | Tone.Sampler | null;
+  params: Record<string, number | string | boolean>;
+  channel: Tone.Channel;
+}
+
+// ─── Presets ─────────────────────────────────────────────────────────────────
+
+export const VI_PRESETS: VIPreset[] = [
+  // ──── Synths Analógicos ────
+  {
+    id: 'moog-lead',
+    name: 'Moog Lead',
+    icon: '⚡',
+    category: 'Analógico',
+    description: 'Lead synth Moog com filtro ressonante 24dB e LFO de vibrato',
+    type: 'polysynth',
+    color: '#f59e0b',
+    params: {
+      oscillator_type: 'sawtooth',
+      filter_frequency: 1200,
+      filter_Q: 6,
+      filter_rolloff: -24,
+      envelope_attack: 0.005,
+      envelope_decay: 0.2,
+      envelope_sustain: 0.6,
+      envelope_release: 0.4,
+      lfo_frequency: 4.5,
+      lfo_depth: 10,
+      voices: 6,
+    },
+  },
+  {
+    id: 'warm-pad',
+    name: 'Warm Pad',
+    icon: '🌊',
+    category: 'Analógico',
+    description: 'Pad suave com oscilador triangle + chorus lento',
+    type: 'polysynth',
+    color: '#6366f1',
+    params: {
+      oscillator_type: 'triangle',
+      filter_frequency: 800,
+      filter_Q: 2,
+      filter_rolloff: -12,
+      envelope_attack: 0.45,
+      envelope_decay: 0.3,
+      envelope_sustain: 0.8,
+      envelope_release: 1.8,
+      lfo_frequency: 0.5,
+      lfo_depth: 5,
+      voices: 8,
+    },
+  },
+  {
+    id: 'supersaw',
+    name: 'Supersaw',
+    icon: '🔊',
+    category: 'Analógico',
+    description: '7 osciladores sawtooth desafinados (estilo EDM)',
+    type: 'polysynth',
+    color: '#ec4899',
+    params: {
+      oscillator_type: 'fatsawtooth',
+      filter_frequency: 3500,
+      filter_Q: 3,
+      filter_rolloff: -12,
+      envelope_attack: 0.02,
+      envelope_decay: 0.15,
+      envelope_sustain: 0.7,
+      envelope_release: 0.6,
+      lfo_frequency: 2.0,
+      lfo_depth: 8,
+      voices: 6,
+    },
+  },
+  {
+    id: 'sub-bass',
+    name: 'Sub Bass',
+    icon: '🔉',
+    category: 'Bass',
+    description: 'Baixo profundo com sub senoidal + saturação de harmônicos',
+    type: 'polysynth',
+    color: '#10b981',
+    params: {
+      oscillator_type: 'sine',
+      filter_frequency: 400,
+      filter_Q: 8,
+      filter_rolloff: -24,
+      envelope_attack: 0.005,
+      envelope_decay: 0.1,
+      envelope_sustain: 0.9,
+      envelope_release: 0.2,
+      lfo_frequency: 0,
+      lfo_depth: 0,
+      voices: 4,
+    },
+  },
+  // ──── FM / AM Synths ────
+  {
+    id: 'dx7-e-piano',
+    name: 'DX7 E-Piano',
+    icon: '🎹',
+    category: 'FM',
+    description: 'Yamaha DX7 Electric Piano clássico (FM Synthesis)',
+    type: 'fmsynth',
+    color: '#f97316',
+    params: {
+      harmonicity: 3.01,
+      modulation_index: 14,
+      envelope_attack: 0.001,
+      envelope_decay: 1.2,
+      envelope_sustain: 0.3,
+      envelope_release: 0.5,
+      modulation_attack: 0.002,
+      modulation_decay: 0.4,
+      modulation_sustain: 0.1,
+      modulation_release: 0.5,
+      oscillator_type: 'sine',
+      modulation_type: 'sine',
+      voices: 8,
+    },
+  },
+  {
+    id: 'fm-bells',
+    name: 'FM Bells',
+    icon: '🔔',
+    category: 'FM',
+    description: 'Sinos metálicos com FM brilhante e decaimento natural',
+    type: 'fmsynth',
+    color: '#fbbf24',
+    params: {
+      harmonicity: 5.1,
+      modulation_index: 8,
+      envelope_attack: 0.001,
+      envelope_decay: 2.5,
+      envelope_sustain: 0.0,
+      envelope_release: 1.0,
+      modulation_attack: 0.001,
+      modulation_decay: 0.8,
+      modulation_sustain: 0.0,
+      modulation_release: 0.5,
+      oscillator_type: 'sine',
+      modulation_type: 'sine',
+      voices: 6,
+    },
+  },
+  {
+    id: 'am-organ',
+    name: 'AM Organ',
+    icon: '📻',
+    category: 'AM',
+    description: 'Hammond-style com modulação de amplitude e drawbars',
+    type: 'amsynth',
+    color: '#8b5cf6',
+    params: {
+      harmonicity: 3,
+      envelope_attack: 0.01,
+      envelope_decay: 0.1,
+      envelope_sustain: 1.0,
+      envelope_release: 0.05,
+      modulation_attack: 0.5,
+      modulation_decay: 0.1,
+      modulation_sustain: 1.0,
+      modulation_release: 0.5,
+      oscillator_type: 'square',
+      modulation_type: 'square',
+      voices: 8,
+    },
+  },
+  // ──── Pluck ────
+  {
+    id: 'guitar-pluck',
+    name: 'Guitar Pluck',
+    icon: '🎸',
+    category: 'Pluck',
+    description: 'Violão dedilhado com algoritmo Karplus-Strong',
+    type: 'pluck',
+    color: '#84cc16',
+    params: {
+      attackNoise: 1,
+      dampening: 4000,
+      resonance: 0.98,
+    },
+  },
+  {
+    id: 'harp-pluck',
+    name: 'Harpa',
+    icon: '🎵',
+    category: 'Pluck',
+    description: 'Harpa etérea com Karplus-Strong suave e longo sustain',
+    type: 'pluck',
+    color: '#06b6d4',
+    params: {
+      attackNoise: 0.5,
+      dampening: 6000,
+      resonance: 0.995,
+    },
+  },
+  // ──── Percussão ────
+  {
+    id: 'kick-808',
+    name: 'Kick 808',
+    icon: '🥁',
+    category: 'Percussão',
+    description: 'Bumbo 808 com pitch envelope agressivo e sub profundo',
+    type: 'membrane',
+    color: '#ef4444',
+    params: {
+      pitchDecay: 0.05,
+      octaves: 8,
+      envelope_attack: 0.001,
+      envelope_decay: 0.4,
+      envelope_sustain: 0.01,
+      envelope_release: 1.4,
+    },
+  },
+  {
+    id: 'metal-hat',
+    name: 'Hi-Hat',
+    icon: '🔩',
+    category: 'Percussão',
+    description: 'Hi-hat metálico com ressonância e harmonicidade ajustável',
+    type: 'metalsynth',
+    color: '#64748b',
+    params: {
+      frequency: 400,
+      envelope_attack: 0.001,
+      envelope_decay: 0.1,
+      envelope_release: 0.01,
+      harmonicity: 5.1,
+      modulationIndex: 32,
+      resonance: 4000,
+      octaves: 1.5,
+    },
+  },
+  // ──── Wavetable ────
+  {
+    id: 'wavetable-strings',
+    name: 'Wavetable Strings',
+    icon: '🎻',
+    category: 'Wavetable',
+    description: 'Cordas orquestrais via wavetable com detuning ensemble',
+    type: 'wavetable',
+    color: '#a855f7',
+    params: {
+      oscillator_type: 'fatsawtooth',
+      count: 7,
+      spread: 40,
+      filter_frequency: 5000,
+      filter_Q: 1,
+      envelope_attack: 0.2,
+      envelope_decay: 0.1,
+      envelope_sustain: 0.9,
+      envelope_release: 0.8,
+      voices: 8,
+    },
+  },
+];
+
+// Parâmetros expostos por tipo de instrumento
+export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
+  polysynth: [
+    { id: 'filter_frequency', label: 'Cutoff', min: 20, max: 20000, step: 1, defaultValue: 1200, unit: 'Hz', isLogScale: true },
+    { id: 'filter_Q', label: 'Resonance', min: 0.1, max: 20, step: 0.1, defaultValue: 4 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 4, step: 0.001, defaultValue: 0.01, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.001, max: 4, step: 0.001, defaultValue: 0.2, unit: 's' },
+    { id: 'envelope_sustain', label: 'Sustain', min: 0, max: 1, step: 0.01, defaultValue: 0.6 },
+    { id: 'envelope_release', label: 'Release', min: 0.001, max: 8, step: 0.001, defaultValue: 0.5, unit: 's' },
+    { id: 'lfo_frequency', label: 'LFO Rate', min: 0, max: 20, step: 0.1, defaultValue: 4, unit: 'Hz' },
+    { id: 'lfo_depth', label: 'LFO Depth', min: 0, max: 100, step: 1, defaultValue: 10, unit: 'ct' },
+    { id: 'voices', label: 'Vozes', min: 1, max: 16, step: 1, defaultValue: 6 },
+  ],
+  fmsynth: [
+    { id: 'harmonicity', label: 'Harmonicity', min: 0.1, max: 16, step: 0.01, defaultValue: 3 },
+    { id: 'modulation_index', label: 'Mod Index', min: 0, max: 80, step: 0.1, defaultValue: 10 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 4, step: 0.001, defaultValue: 0.001, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.001, max: 4, step: 0.001, defaultValue: 1.2, unit: 's' },
+    { id: 'envelope_sustain', label: 'Sustain', min: 0, max: 1, step: 0.01, defaultValue: 0.3 },
+    { id: 'envelope_release', label: 'Release', min: 0.001, max: 8, step: 0.001, defaultValue: 0.5, unit: 's' },
+    { id: 'modulation_decay', label: 'Mod Decay', min: 0.001, max: 4, step: 0.001, defaultValue: 0.4, unit: 's' },
+    { id: 'voices', label: 'Vozes', min: 1, max: 16, step: 1, defaultValue: 8 },
+  ],
+  amsynth: [
+    { id: 'harmonicity', label: 'Harmonicity', min: 0.1, max: 16, step: 0.01, defaultValue: 3 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 4, step: 0.001, defaultValue: 0.01, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.001, max: 4, step: 0.001, defaultValue: 0.1, unit: 's' },
+    { id: 'envelope_sustain', label: 'Sustain', min: 0, max: 1, step: 0.01, defaultValue: 1 },
+    { id: 'envelope_release', label: 'Release', min: 0.001, max: 8, step: 0.001, defaultValue: 0.05, unit: 's' },
+    { id: 'voices', label: 'Vozes', min: 1, max: 16, step: 1, defaultValue: 8 },
+  ],
+  pluck: [
+    { id: 'attackNoise', label: 'Pick Noise', min: 0.1, max: 3, step: 0.01, defaultValue: 1 },
+    { id: 'dampening', label: 'Dampening', min: 500, max: 12000, step: 10, defaultValue: 4000, unit: 'Hz', isLogScale: true },
+    { id: 'resonance', label: 'Resonance', min: 0.9, max: 0.999, step: 0.001, defaultValue: 0.98 },
+  ],
+  membrane: [
+    { id: 'pitchDecay', label: 'Pitch Decay', min: 0.01, max: 0.5, step: 0.001, defaultValue: 0.05, unit: 's' },
+    { id: 'octaves', label: 'Octaves', min: 1, max: 12, step: 0.1, defaultValue: 8 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 0.1, step: 0.001, defaultValue: 0.001, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.01, max: 2, step: 0.01, defaultValue: 0.4, unit: 's' },
+    { id: 'envelope_release', label: 'Release', min: 0.01, max: 4, step: 0.01, defaultValue: 1.4, unit: 's' },
+  ],
+  metalsynth: [
+    { id: 'frequency', label: 'Frequency', min: 100, max: 8000, step: 1, defaultValue: 400, unit: 'Hz', isLogScale: true },
+    { id: 'harmonicity', label: 'Harmonicity', min: 1, max: 16, step: 0.1, defaultValue: 5.1 },
+    { id: 'modulationIndex', label: 'Mod Index', min: 1, max: 64, step: 1, defaultValue: 32 },
+    { id: 'resonance', label: 'Resonance', min: 100, max: 8000, step: 1, defaultValue: 4000, unit: 'Hz', isLogScale: true },
+    { id: 'octaves', label: 'Octaves', min: 0.1, max: 8, step: 0.1, defaultValue: 1.5 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 0.5, step: 0.001, defaultValue: 0.001, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.01, max: 2, step: 0.01, defaultValue: 0.1, unit: 's' },
+    { id: 'envelope_release', label: 'Release', min: 0.001, max: 2, step: 0.001, defaultValue: 0.01, unit: 's' },
+  ],
+  sampler: [],
+  wavetable: [
+    { id: 'count', label: 'Osc Count', min: 1, max: 8, step: 1, defaultValue: 4 },
+    { id: 'spread', label: 'Spread', min: 0, max: 100, step: 1, defaultValue: 40, unit: 'ct' },
+    { id: 'filter_frequency', label: 'Cutoff', min: 20, max: 20000, step: 1, defaultValue: 5000, unit: 'Hz', isLogScale: true },
+    { id: 'filter_Q', label: 'Resonance', min: 0.1, max: 20, step: 0.1, defaultValue: 1 },
+    { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 4, step: 0.001, defaultValue: 0.2, unit: 's' },
+    { id: 'envelope_decay', label: 'Decay', min: 0.001, max: 4, step: 0.001, defaultValue: 0.1, unit: 's' },
+    { id: 'envelope_sustain', label: 'Sustain', min: 0, max: 1, step: 0.01, defaultValue: 0.9 },
+    { id: 'envelope_release', label: 'Release', min: 0.001, max: 8, step: 0.001, defaultValue: 0.8, unit: 's' },
+    { id: 'voices', label: 'Vozes', min: 1, max: 16, step: 1, defaultValue: 8 },
+  ],
+};
+
+// ─── Engine ──────────────────────────────────────────────────────────────────
+
+class VirtualInstrumentEngine {
+  private activeInstruments: Map<string, ActiveVI> = new Map(); // trackId -> ActiveVI
+  private isStarted = false;
+
+  private async ensureStarted() {
+    if (!this.isStarted) {
+      await Tone.start();
+      this.isStarted = true;
+    }
+  }
+
+  /** Cria ou substitui o instrumento virtual de uma faixa */
+  async loadInstrument(trackId: string, preset: VIPreset, params?: Record<string, number | string | boolean>): Promise<ActiveVI> {
+    await this.ensureStarted();
+
+    // Remove instrumento anterior na mesma faixa
+    this.unloadInstrument(trackId);
+
+    const mergedParams = { ...preset.params, ...params };
+    const channel = new Tone.Channel({ volume: 0, pan: 0 }).toDestination();
+    let synth: ActiveVI['synth'] = null;
+
+    switch (preset.type) {
+      case 'polysynth': {
+        const oscType = (mergedParams.oscillator_type as any) || 'sawtooth';
+        const voices = (mergedParams.voices as number) || 6;
+        synth = new Tone.PolySynth(Tone.MonoSynth as any, {
+          oscillator: { type: oscType },
+          filter: {
+            frequency: (mergedParams.filter_frequency as number) || 1200,
+            type: 'lowpass',
+            Q: (mergedParams.filter_Q as number) || 4,
+            rolloff: (mergedParams.filter_rolloff as Tone.FilterRollOff) || -24,
+          },
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.01,
+            decay: (mergedParams.envelope_decay as number) || 0.2,
+            sustain: (mergedParams.envelope_sustain as number) || 0.6,
+            release: (mergedParams.envelope_release as number) || 0.4,
+          },
+          filterEnvelope: {
+            attack: 0.001,
+            decay: 0.2,
+            sustain: 0.5,
+            release: 0.5,
+            baseFrequency: (mergedParams.filter_frequency as number) || 1200,
+            octaves: 2,
+          },
+          volume: -8,
+        } as any);
+        synth.maxPolyphony = voices;
+        synth.connect(channel);
+
+        // LFO de vibrato se configurado
+        const lfoFreq = mergedParams.lfo_frequency as number;
+        const lfoDepth = mergedParams.lfo_depth as number;
+        if (lfoFreq > 0 && lfoDepth > 0) {
+          const lfo = new Tone.LFO({ frequency: lfoFreq, min: -lfoDepth, max: lfoDepth }).start();
+          lfo.connect((synth as any)._synths?.[0]?.oscillator?.detune || synth);
+        }
+        break;
+      }
+
+      case 'fmsynth': {
+        const voices = (mergedParams.voices as number) || 8;
+        synth = new Tone.PolySynth(Tone.FMSynth as any, {
+          harmonicity: (mergedParams.harmonicity as number) || 3,
+          modulationIndex: (mergedParams.modulation_index as number) || 10,
+          oscillator: { type: (mergedParams.oscillator_type as any) || 'sine' },
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.001,
+            decay: (mergedParams.envelope_decay as number) || 1.2,
+            sustain: (mergedParams.envelope_sustain as number) || 0.3,
+            release: (mergedParams.envelope_release as number) || 0.5,
+          },
+          modulation: { type: (mergedParams.modulation_type as any) || 'sine' },
+          modulationEnvelope: {
+            attack: (mergedParams.modulation_attack as number) || 0.002,
+            decay: (mergedParams.modulation_decay as number) || 0.4,
+            sustain: (mergedParams.modulation_sustain as number) || 0.1,
+            release: (mergedParams.modulation_release as number) || 0.5,
+          },
+          volume: -8,
+        } as any);
+        synth.maxPolyphony = voices;
+        synth.connect(channel);
+        break;
+      }
+
+      case 'amsynth': {
+        const voices = (mergedParams.voices as number) || 8;
+        synth = new Tone.PolySynth(Tone.AMSynth as any, {
+          harmonicity: (mergedParams.harmonicity as number) || 3,
+          oscillator: { type: (mergedParams.oscillator_type as any) || 'square' },
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.01,
+            decay: (mergedParams.envelope_decay as number) || 0.1,
+            sustain: (mergedParams.envelope_sustain as number) || 1,
+            release: (mergedParams.envelope_release as number) || 0.05,
+          },
+          modulation: { type: (mergedParams.modulation_type as any) || 'square' },
+          modulationEnvelope: {
+            attack: (mergedParams.modulation_attack as number) || 0.5,
+            decay: (mergedParams.modulation_decay as number) || 0.1,
+            sustain: (mergedParams.modulation_sustain as number) || 1,
+            release: (mergedParams.modulation_release as number) || 0.5,
+          },
+          volume: -8,
+        } as any);
+        synth.maxPolyphony = voices;
+        synth.connect(channel);
+        break;
+      }
+
+      case 'pluck': {
+        synth = new Tone.PluckSynth({
+          attackNoise: (mergedParams.attackNoise as number) || 1,
+          dampening: (mergedParams.dampening as number) || 4000,
+          resonance: (mergedParams.resonance as number) || 0.98,
+          volume: -8,
+        });
+        synth.connect(channel);
+        break;
+      }
+
+      case 'membrane': {
+        synth = new Tone.MembraneSynth({
+          pitchDecay: (mergedParams.pitchDecay as number) || 0.05,
+          octaves: (mergedParams.octaves as number) || 8,
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.001,
+            decay: (mergedParams.envelope_decay as number) || 0.4,
+            sustain: (mergedParams.envelope_sustain as number) || 0.01,
+            release: (mergedParams.envelope_release as number) || 1.4,
+          },
+          volume: -6,
+        });
+        synth.connect(channel);
+        break;
+      }
+
+      case 'metalsynth': {
+        synth = new Tone.MetalSynth({
+          harmonicity: (mergedParams.harmonicity as number) || 5.1,
+          modulationIndex: (mergedParams.modulationIndex as number) || 32,
+          resonance: (mergedParams.resonance as number) || 4000,
+          octaves: (mergedParams.octaves as number) || 1.5,
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.001,
+            decay: (mergedParams.envelope_decay as number) || 0.1,
+            release: (mergedParams.envelope_release as number) || 0.01,
+          },
+          volume: -8,
+        });
+        if (mergedParams.frequency) {
+          synth.frequency.value = mergedParams.frequency as number;
+        }
+        synth.connect(channel);
+        break;
+      }
+
+      case 'wavetable': {
+        const voices = (mergedParams.voices as number) || 8;
+        const oscType = (mergedParams.oscillator_type as string) || 'fatsawtooth';
+        const count = Math.max(1, Math.round((mergedParams.count as number) || 4));
+        const spread = (mergedParams.spread as number) || 40;
+        synth = new Tone.PolySynth(Tone.MonoSynth as any, {
+          oscillator: { type: oscType, count, spread } as any,
+          filter: {
+            frequency: (mergedParams.filter_frequency as number) || 5000,
+            type: 'lowpass',
+            Q: (mergedParams.filter_Q as number) || 1,
+          },
+          envelope: {
+            attack: (mergedParams.envelope_attack as number) || 0.2,
+            decay: (mergedParams.envelope_decay as number) || 0.1,
+            sustain: (mergedParams.envelope_sustain as number) || 0.9,
+            release: (mergedParams.envelope_release as number) || 0.8,
+          },
+          volume: -8,
+        } as any);
+        synth.maxPolyphony = voices;
+        synth.connect(channel);
+        break;
+      }
+
+      default:
+        break;
+    }
+
+    const vi: ActiveVI = {
+      id: `vi-${trackId}-${Date.now()}`,
+      trackId,
+      preset,
+      synth,
+      params: mergedParams,
+      channel,
+    };
+
+    this.activeInstruments.set(trackId, vi);
+    return vi;
+  }
+
+  /** Envia Note On para o instrumento da faixa */
+  noteOn(trackId: string, midiNote: number, velocity = 100) {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi || !vi.synth) return;
+
+    const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
+    const vel = velocity / 127;
+
+    try {
+      if (vi.synth instanceof Tone.PluckSynth) {
+        vi.synth.triggerAttack(freq, Tone.now());
+      } else if (vi.synth instanceof Tone.MembraneSynth || vi.synth instanceof Tone.MetalSynth) {
+        vi.synth.triggerAttack(freq, Tone.now(), vel);
+      } else if (vi.synth instanceof Tone.PolySynth) {
+        vi.synth.triggerAttack(freq, Tone.now(), vel);
+      }
+    } catch (e) {
+      // Polyphony limit hit — ignore
+    }
+  }
+
+  /** Envia Note Off para o instrumento da faixa */
+  noteOff(trackId: string, midiNote: number) {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi || !vi.synth) return;
+
+    const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
+    try {
+      if (vi.synth instanceof Tone.PolySynth) {
+        vi.synth.triggerRelease(freq, Tone.now());
+      } else if (vi.synth instanceof Tone.PluckSynth) {
+        // PluckSynth não tem release
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  /** Atualiza um parâmetro em tempo real */
+  setParameter(trackId: string, paramId: string, value: number) {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi || !vi.synth) return;
+
+    vi.params[paramId] = value;
+
+    const synth = vi.synth;
+    const now = Tone.now();
+
+    try {
+      if (synth instanceof Tone.PolySynth) {
+        switch (paramId) {
+          case 'filter_frequency':
+            (synth as any).set({ filter: { frequency: value } });
+            break;
+          case 'filter_Q':
+            (synth as any).set({ filter: { Q: value } });
+            break;
+          case 'envelope_attack':
+            (synth as any).set({ envelope: { attack: value } });
+            break;
+          case 'envelope_decay':
+            (synth as any).set({ envelope: { decay: value } });
+            break;
+          case 'envelope_sustain':
+            (synth as any).set({ envelope: { sustain: value } });
+            break;
+          case 'envelope_release':
+            (synth as any).set({ envelope: { release: value } });
+            break;
+          case 'harmonicity':
+            (synth as any).set({ harmonicity: value });
+            break;
+          case 'modulation_index':
+          case 'modulationIndex':
+            (synth as any).set({ modulationIndex: value });
+            break;
+          case 'modulation_decay':
+            (synth as any).set({ modulationEnvelope: { decay: value } });
+            break;
+        }
+      } else if (synth instanceof Tone.MembraneSynth) {
+        switch (paramId) {
+          case 'pitchDecay':
+            synth.pitchDecay = value;
+            break;
+          case 'octaves':
+            synth.octaves = value;
+            break;
+          case 'envelope_attack':
+            synth.envelope.attack = value;
+            break;
+          case 'envelope_decay':
+            synth.envelope.decay = value;
+            break;
+          case 'envelope_release':
+            synth.envelope.release = value;
+            break;
+        }
+      } else if (synth instanceof Tone.MetalSynth) {
+        switch (paramId) {
+          case 'frequency':
+            if (typeof (synth.frequency as any)?.rampTo === 'function') {
+              synth.frequency.rampTo(value, 0.05, now);
+            } else {
+              synth.frequency.value = value;
+            }
+            break;
+          case 'harmonicity':
+            (synth as any).harmonicity = value;
+            break;
+          case 'modulationIndex':
+            (synth as any).modulationIndex = value;
+            break;
+          case 'resonance':
+            (synth as any).resonance = value;
+            break;
+          case 'octaves':
+            synth.octaves = value;
+            break;
+          case 'envelope_attack':
+            synth.envelope.attack = value;
+            break;
+          case 'envelope_decay':
+            synth.envelope.decay = value;
+            break;
+          case 'envelope_release':
+            synth.envelope.release = value;
+            break;
+        }
+      } else if (synth instanceof Tone.PluckSynth) {
+        switch (paramId) {
+          case 'dampening':
+            (synth as any).dampening = value;
+            break;
+          case 'resonance':
+            (synth as any).resonance = value;
+            break;
+          case 'attackNoise':
+            (synth as any).attackNoise = value;
+            break;
+        }
+      }
+
+      // Volume via channel
+      if (paramId === 'volume') {
+        vi.channel.volume.rampTo(value, 0.05, now);
+      }
+      if (paramId === 'pan') {
+        vi.channel.pan.rampTo(value, 0.05, now);
+      }
+    } catch (e) {
+      // ignore param update errors
+    }
+  }
+
+  /** Define volume/pan do canal de saída da faixa */
+  setChannelVolume(trackId: string, dB: number) {
+    const vi = this.activeInstruments.get(trackId);
+    if (vi) vi.channel.volume.rampTo(dB, 0.05);
+  }
+
+  setChannelPan(trackId: string, pan: number) {
+    const vi = this.activeInstruments.get(trackId);
+    if (vi) vi.channel.pan.rampTo(pan, 0.05);
+  }
+
+  /** Remove e destrói o instrumento de uma faixa */
+  unloadInstrument(trackId: string) {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi) return;
+    try {
+      vi.synth?.disconnect();
+      vi.synth?.dispose();
+      vi.channel.disconnect();
+      vi.channel.dispose();
+    } catch {}
+    this.activeInstruments.delete(trackId);
+  }
+
+  /** Verifica se uma faixa tem instrumento carregado */
+  hasInstrument(trackId: string): boolean {
+    return this.activeInstruments.has(trackId);
+  }
+
+  getActiveVI(trackId: string): ActiveVI | undefined {
+    return this.activeInstruments.get(trackId);
+  }
+
+  getAllActiveVIs(): Map<string, ActiveVI> {
+    return this.activeInstruments;
+  }
+
+  /** Panic: desliga todas as notas ativas */
+  allNotesOff() {
+    for (const [, vi] of this.activeInstruments) {
+      try {
+        if (vi.synth instanceof Tone.PolySynth) {
+          vi.synth.releaseAll();
+        }
+      } catch {}
+    }
+  }
+
+  dispose() {
+    for (const [trackId] of this.activeInstruments) {
+      this.unloadInstrument(trackId);
+    }
+  }
+}
+
+export const virtualInstrumentEngine = new VirtualInstrumentEngine();

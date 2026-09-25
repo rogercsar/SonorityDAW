@@ -24,6 +24,7 @@ export interface AudioTrack {
   isSoloed: boolean;
   isArmed: boolean; // For recording
   instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
+  viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
   inputDeviceId?: string; // ID da interface de áudio ou microfone
   clips: AudioClip[];
   plugins: TrackPlugins;
