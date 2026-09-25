@@ -387,19 +387,6 @@ const MasterStrip: React.FC<MasterStripProps> = ({
   const peakL = Math.min(100, Math.round(masterPeak * 125));
   const peakR = Math.min(100, Math.round(masterPeak * 115));
 
-  const LinkBtn = () => (
-    <button
-      onClick={onToggleLink}
-      className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
-        masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
-      }`}
-      title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
-    >
-      {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
-      {masterLinked ? 'LINK' : 'SPLIT'}
-    </button>
-  );
-
   // ── COMPACT MASTER ──────────────────────────────────────────────────────────
   if (compact) {
     return (
@@ -408,7 +395,17 @@ const MasterStrip: React.FC<MasterStripProps> = ({
         {onOpenMasterFX && (
           <button onClick={onOpenMasterFX} className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0" title="Master FX">FX</button>
         )}
-        <LinkBtn />
+        {/* Link / Split toggle — inlined to avoid React component-type recreation on every render */}
+        <button
+          onClick={onToggleLink}
+          className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
+            masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+          }`}
+          title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
+        >
+          {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
+          {masterLinked ? 'LINK' : 'SPLIT'}
+        </button>
         {masterLinked ? (
           <>
             <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">VOL</span>
@@ -464,7 +461,17 @@ const MasterStrip: React.FC<MasterStripProps> = ({
       <div className="border-b border-neutral-800 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
         <span className="text-[11px] font-black text-indigo-400 tracking-wider">MASTER OUT</span>
         <div className="flex items-center gap-1">
-          <LinkBtn />
+          {/* Link / Split toggle — inlined to avoid React component-type recreation on every render */}
+          <button
+            onClick={onToggleLink}
+            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
+              masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+            }`}
+            title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
+          >
+            {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
+            {masterLinked ? 'LINK' : 'SPLIT'}
+          </button>
           {onOpenMasterFX && (
             <button onClick={onOpenMasterFX} className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60" title="Master FX">FX</button>
           )}
