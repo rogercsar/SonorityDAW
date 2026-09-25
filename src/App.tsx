@@ -357,8 +357,10 @@ export function App() {
     const updatedTracks = project.tracks.map((t) => (t.id === updated.id ? updated : t));
     setProject((prev) => ({ ...prev, tracks: updatedTracks }));
     audioEngine.updateTrackParams(updated);
+    audioEngine.updateSoloMuteRouting(updatedTracks);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
   }, [project.tracks, activePluginTrack]);
+
 
   const handleUpdateTrackPlugins = (trackId: string, plugins: TrackPlugins) => {
     const track = project.tracks.find((t) => t.id === trackId);

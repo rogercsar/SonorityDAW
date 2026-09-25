@@ -404,6 +404,25 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Recalculates effective gain for ALL tracks considering solo state.
+   * Must be called whenever isSoloed or isMuted changes on any track.
+   */
+  public updateSoloMuteRouting(tracks: AudioTrack[]) {
+    if (!this.ctx) return;
+    const anySoloed = tracks.some((t) => t.isSoloed);
+    tracks.forEach((track) => {
+      const nodes = this.trackNodesMap.get(track.id);
+      if (!nodes?.gainNode) return;
+      // A track is audible if:
+      // - it is soloed (regardless of mute), OR
+      // - no track is soloed AND it is not muted
+      const audible = anySoloed ? track.isSoloed : !track.isMuted;
+      const targetGain = audible ? (track.volume ?? 1) : 0;
+      nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx!.currentTime, 0.02);
+    });
+  }
+
   // ── Distortion curve helper ────────────────────────────────────────────────
   private makeDistortionCurve(drive: number, mode: 'soft' | 'hard' | 'fuzz' = 'soft'): Float32Array<ArrayBuffer> {
     const n = 512;
@@ -491,6 +510,9 @@ export class AudioEngine {
     } catch (err) {
       console.warn('[AudioEngine] Erro ao agendar reprodução:', err);
     }
+
+    // Apply solo/mute routing after all tracks are set up
+    this.updateSoloMuteRouting(tracks);
 
     if (this.isMetronomeActive) {
       this.startMetronome();
