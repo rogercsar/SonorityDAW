@@ -465,10 +465,24 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   // --- Synchronized Vertical Scrolling between Headers and Lanes ---
+  const isSyncingScrollRef = useRef(false);
+
   const handleTimelineScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (isSyncingScrollRef.current) return;
+    isSyncingScrollRef.current = true;
     if (trackHeadersRef.current) {
       trackHeadersRef.current.scrollTop = e.currentTarget.scrollTop;
     }
+    isSyncingScrollRef.current = false;
+  };
+
+  const handleHeadersScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (isSyncingScrollRef.current) return;
+    isSyncingScrollRef.current = true;
+    if (timelineContainerRef.current) {
+      timelineContainerRef.current.scrollTop = e.currentTarget.scrollTop;
+    }
+    isSyncingScrollRef.current = false;
   };
 
   // --- Wheel Zoom Ancorado no Cursor do Mouse ---
@@ -513,19 +527,22 @@ export const Timeline: React.FC<TimelineProps> = ({
       applyZoomAtClientX(e.clientX, e.deltaY < 0);
     };
 
-    // 2. Zoom na Timeline Grid (Ctrl + Scroll, Alt + Scroll ou Shift + Ctrl)
+    // 2. Zoom na Timeline Grid — mouse wheel direto zooma; Ctrl+Shift ajusta altura das faixas
     const handleTimelineWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) {
+      // Shift+Ctrl — zoom vertical das faixas
+      if (e.ctrlKey && e.shiftKey) {
         e.preventDefault();
-        if (e.shiftKey) {
-          // Zoom vertical das faixas
-          const delta = e.deltaY < 0 ? 12 : -12;
-          setDefaultTrackHeight((prev) => Math.min(220, Math.max(64, prev + delta)));
-        } else {
-          // Zoom horizontal da timeline ancorado no cursor
-          applyZoomAtClientX(e.clientX, e.deltaY < 0);
-        }
+        const delta = e.deltaY < 0 ? 12 : -12;
+        setDefaultTrackHeight((prev) => Math.min(220, Math.max(64, prev + delta)));
+        return;
       }
+      // Swipe horizontal do touchpad (deltaX > deltaY) — scroll horizontal livre
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !e.ctrlKey && !e.altKey) {
+        return;
+      }
+      // Mouse wheel vertical — ZOOM IN/OUT direto na timeline
+      e.preventDefault();
+      applyZoomAtClientX(e.clientX, e.deltaY < 0);
     };
 
     // 3. Zoom vertical na coluna de faixas à esquerda com Ctrl + Scroll
@@ -1122,7 +1139,8 @@ function sliceAudioBuffer(
   };
 
   const handleTimelineContextMenu = (e: React.MouseEvent) => {
-    // If clicking on empty space in timeline lanes, offer to add new track
+    // Se clicar dentro de uma linha de faixa, o onContextMenu da track-row-item já tratou
+    if ((e.target as HTMLElement).closest('.track-row-item')) return;
     if ((e.target as HTMLElement).closest('.audio-clip-block')) return;
     e.preventDefault();
     setIsAddTrackOpen(true);
@@ -1488,6 +1506,8 @@ function sliceAudioBuffer(
           <div
             ref={trackHeadersRef}
             className="flex-1 overflow-y-auto overflow-x-hidden"
+            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' } as React.CSSProperties}
+            onScroll={handleHeadersScroll}
             onContextMenu={(e) => {
               if ((e.target as HTMLElement).closest('.track-header-item')) return;
               e.preventDefault();
@@ -1737,8 +1757,12 @@ function sliceAudioBuffer(
                 <div
                   key={track.id}
                   onClick={(e) => handleTrackClick(e, track.id)}
-                  onContextMenu={(e) => handleOpenContextMenu(e, track)}
-                  className={`border-b relative transition-all duration-150 ${
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleOpenContextMenu(e, track);
+                  }}
+                  className={`track-row-item border-b relative transition-all duration-150 ${
                     isTrackSelected
                       ? 'border-zinc-700/80'
                       : 'border-zinc-800/60 hover:bg-zinc-900/10'
@@ -1760,6 +1784,11 @@ function sliceAudioBuffer(
                   {track.clips.length === 0 && !(isRecording && track.isArmed) && (
                     <button
                       onClick={() => triggerAudioUpload(track.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleOpenContextMenu(e, track);
+                      }}
                       className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
                     >
                       <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
