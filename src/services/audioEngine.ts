@@ -1,4 +1,5 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
+import { virtualInstrumentEngine } from './virtualInstrumentEngine';
 
 interface TrackAudioNodes {
   inputNode: GainNode;
@@ -653,16 +654,18 @@ export class AudioEngine {
   }
 
   public getTrackPeak(trackId: string): number {
-    const nodes = this.trackNodesMap.get(trackId);
-    if (!nodes) return 0;
-    const data = new Uint8Array(nodes.analyserNode.frequencyBinCount);
-    nodes.analyserNode.getByteTimeDomainData(data);
     let max = 0;
-    for (let i = 0; i < data.length; i++) {
-      const val = Math.abs(data[i] - 128) / 128;
-      if (val > max) max = val;
+    const nodes = this.trackNodesMap.get(trackId);
+    if (nodes) {
+      const data = new Uint8Array(nodes.analyserNode.frequencyBinCount);
+      nodes.analyserNode.getByteTimeDomainData(data);
+      for (let i = 0; i < data.length; i++) {
+        const val = Math.abs(data[i] - 128) / 128;
+        if (val > max) max = val;
+      }
     }
-    return max;
+    const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
+    return Math.max(max, viPeak);
   }
 
   // --- Metronome ---

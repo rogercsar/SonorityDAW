@@ -1,7 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
 import { Sliders, Mic, Trash2, Disc, MoreVertical, ChevronDown, GripVertical } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
+import { audioEngine } from '../../services/audioEngine';
+import { VI_PRESETS } from '../../services/virtualInstrumentEngine';
 
 interface TrackHeaderProps {
   track: AudioTrack;
@@ -35,8 +38,24 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [micPermission, setMicPermission] = useState<'idle' | 'granted' | 'denied' | 'not_found'>('idle');
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const pickerBtnRef = useRef<HTMLButtonElement>(null);
   const { showConfirm } = useDialog();
+
+  const openInstrumentPicker = useCallback(() => {
+    if (!pickerBtnRef.current) return;
+    const rect = pickerBtnRef.current.getBoundingClientRect();
+    const spaceAbove = rect.top;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceAbove > 260 && spaceAbove > spaceBelow;
+    setDropdownPos({
+      top: openUp ? rect.top : rect.bottom + 4,
+      left: rect.left,
+      openUp,
+    });
+    setShowInstrumentPicker(p => !p);
+  }, []);
 
   useEffect(() => {
     if (!track.isArmed) return;
@@ -79,8 +98,13 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   useEffect(() => {
     if (!showInstrumentPicker) return;
     const handler = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node))
+      const target = e.target as Node;
+      if (
+        pickerRef.current && !pickerRef.current.contains(target) &&
+        pickerBtnRef.current && !pickerBtnRef.current.contains(target)
+      ) {
         setShowInstrumentPicker(false);
+      }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
@@ -100,6 +124,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   };
 
   const preset = track.instrument ? INSTRUMENT_PRESETS[track.instrument] : null;
+  const activeVIPreset = track.viPresetId
+    ? VI_PRESETS.find((p) => p.id === track.viPresetId)
+    : null;
   const panLabel = track.pan === 0 ? 'C'
     : track.pan < 0 ? `L${Math.abs(Math.round(track.pan * 100))}`
     : `R${Math.round(track.pan * 100)}`;
@@ -166,24 +193,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           </button>
         </div>
 
-        {/* FX & VI buttons */}
-        <div className="flex flex-col gap-0.5 w-7">
-          <button
-            onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-            className="w-full text-center py-px rounded text-[8px] font-black bg-zinc-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-zinc-700/60 transition-all shadow-xs"
-            title="Plugins FX"
-          >FX</button>
-          <button
-            onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
-            className={`w-full text-center py-px rounded text-[8px] font-black border transition-all shadow-xs ${
-              track.viPresetId
-                ? 'bg-indigo-600 text-white border-indigo-400'
-                : 'bg-zinc-800 text-indigo-400 hover:bg-indigo-600 hover:text-white border-zinc-700/60'
-            }`}
-            title="Rack de Instrumentos Virtuais (Web Synths & Drum Pads)"
-          >VI</button>
-        </div>
+        {/* FX button */}
+        <button
+          onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+          className="w-7 text-center py-px rounded text-[8px] font-black bg-zinc-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-zinc-700/60 transition-all shadow-xs"
+          title="Plugins FX"
+        >FX</button>
       </div>
+
+      {/* ══ REAL-TIME VU METER (igual ao Master L/R) ══ */}
+      <TrackVuMeter trackId={track.id} isMuted={track.isMuted} />
 
       {/* ══ RIGHT SECTION: name + enlarged vol/pan + docked instrument ══ */}
       <div className="flex-1 flex flex-col justify-between min-w-0 px-2 py-1.5 h-full overflow-hidden">
@@ -353,62 +372,143 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               )}
             </select>
           ) : (
-            <div className="relative" ref={pickerRef}>
+            <div className="relative">
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => setShowInstrumentPicker(p => !p)}
+                  ref={pickerBtnRef}
+                  onClick={(e) => { e.stopPropagation(); openInstrumentPicker(); }}
                   className="flex-1 min-w-0 flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/60 text-[9.5px] text-zinc-300 hover:text-white transition-colors shadow-sm"
                   title="Selecionar Instrumento Virtual"
                 >
-                  <span className="truncate">{track.viPresetId ? `🎛 VI: ${track.viPresetId}` : preset ? `${preset.icon} ${preset.name}` : '🎵 Instrumento…'}</span>
+                  <span className="truncate">
+                    {activeVIPreset
+                      ? `${activeVIPreset.icon} ${activeVIPreset.name}`
+                      : preset
+                      ? `${preset.icon} ${preset.name}`
+                      : '🎵 Instrumento…'}
+                  </span>
                   <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-zinc-400" />
                 </button>
                 <button
                   onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
-                  className={`px-1.5 py-0.5 rounded text-[8.5px] font-black border transition-colors flex-shrink-0 ${
+                  className={`px-2 py-0.5 rounded text-[9px] font-black border transition-colors flex-shrink-0 ${
                     track.viPresetId
                       ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
                       : 'bg-zinc-800 hover:bg-indigo-600 text-indigo-300 hover:text-white border-zinc-700/60'
                   }`}
-                  title="Abrir Rack de Instrumentos Virtuais"
+                  title="Abrir Rack de Instrumentos Virtuais (Knobs, Pads & Presets)"
                 >
                   VI
                 </button>
               </div>
-              {showInstrumentPicker && (
-                <div className="absolute bottom-full left-0 mb-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl z-[100] py-1 max-h-48 overflow-y-auto">
-                  <button
-                    onClick={() => {
-                      setShowInstrumentPicker(false);
-                      onOpenVI?.(track);
+
+              {showInstrumentPicker && dropdownPos && createPortal(
+                <>
+                  {/* Backdrop invisível para fechar ao clicar fora */}
+                  <div
+                    className="fixed inset-0"
+                    style={{ zIndex: 9998 }}
+                    onMouseDown={() => setShowInstrumentPicker(false)}
+                  />
+                  <div
+                    ref={pickerRef}
+                    style={{
+                      position: 'fixed',
+                      zIndex: 9999,
+                      left: dropdownPos.left,
+                      ...(dropdownPos.openUp
+                        ? { bottom: window.innerHeight - dropdownPos.top, top: 'auto' }
+                        : { top: dropdownPos.top }),
+                      width: 256,
                     }}
-                    className="w-full text-left px-2.5 py-1.5 text-[10px] font-bold text-indigo-300 bg-indigo-950/40 hover:bg-indigo-900/60 border-b border-indigo-800/50 flex items-center gap-1.5 transition-colors"
+                    className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl py-1 max-h-72 overflow-y-auto"
+                    onMouseDown={(e) => e.stopPropagation()}
                   >
-                    <span>🎛</span>
-                    <span>Abrir Rack VI (Tone.js)</span>
-                  </button>
-                  <button onClick={() => { onUpdateTrack({ ...track, instrument: undefined, viPresetId: undefined }); setShowInstrumentPicker(false); }}
-                    className="w-full text-left px-2.5 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors">
-                    🎵 Sem Instrumento
-                  </button>
-                  <div className="border-t border-zinc-800 my-0.5" />
-                  {(Object.keys(INSTRUMENT_PRESETS) as InstrumentType[]).map(key => (
-                    <button key={key}
-                      onClick={() => { onUpdateTrack({ ...track, instrument: key }); setShowInstrumentPicker(false); }}
-                      className={`w-full text-left px-2.5 py-1 text-[10px] flex items-center gap-1.5 transition-colors ${
-                        track.instrument === key ? 'bg-cyan-500/20 text-cyan-300 font-bold' : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                      }`}
+                    <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-indigo-400 border-b border-zinc-800">
+                      Sintetizadores & Instrumentos Virtuais
+                    </div>
+                    {VI_PRESETS.map((vp) => (
+                      <button
+                        key={vp.id}
+                        onClick={() => {
+                          onUpdateTrack({ ...track, viPresetId: vp.id, instrument: undefined });
+                          setShowInstrumentPicker(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 text-[10.5px] flex items-center gap-2 transition-colors ${
+                          track.viPresetId === vp.id
+                            ? 'bg-indigo-600/30 text-indigo-300 font-bold'
+                            : 'text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                        }`}
+                      >
+                        <span className="text-sm flex-shrink-0">{vp.icon}</span>
+                        <span className="truncate flex-1">{vp.name}</span>
+                        <span className="text-[8.5px] font-mono text-zinc-500 uppercase">{vp.category}</span>
+                      </button>
+                    ))}
+                    <div className="border-t border-zinc-800 my-1" />
+                    <button
+                      onClick={() => {
+                        onUpdateTrack({ ...track, instrument: undefined, viPresetId: undefined });
+                        setShowInstrumentPicker(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
                     >
-                      <span>{INSTRUMENT_PRESETS[key].icon}</span>
-                      <span className="truncate">{INSTRUMENT_PRESETS[key].name}</span>
-                      <span className="ml-auto text-[8px] text-zinc-500">{INSTRUMENT_PRESETS[key].category}</span>
+                      🚫 Desativar Instrumento (Áudio Puro)
                     </button>
-                  ))}
-                </div>
+                  </div>
+                </>,
+                document.body
               )}
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+};
+
+// ── Medidor de Volume em Tempo Real do Canal (estilo Master) ─────────────────
+const TrackVuMeter: React.FC<{ trackId: string; isMuted: boolean }> = ({ trackId, isMuted }) => {
+  const barLRef = useRef<HTMLDivElement>(null);
+  const barRRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let animId: number;
+    const update = () => {
+      if (isMuted) {
+        if (barLRef.current) barLRef.current.style.height = '0%';
+        if (barRRef.current) barRRef.current.style.height = '0%';
+      } else {
+        const peak = audioEngine.getTrackPeak(trackId);
+        const peakL = Math.min(100, Math.round(peak * 125));
+        const peakR = Math.min(100, Math.round(peak * 115));
+        if (barLRef.current) barLRef.current.style.height = `${peakL}%`;
+        if (barRRef.current) barRRef.current.style.height = `${peakR}%`;
+      }
+      animId = requestAnimationFrame(update);
+    };
+    animId = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(animId);
+  }, [trackId, isMuted]);
+
+  return (
+    <div
+      className="flex gap-0.5 h-full py-1.5 px-0.5 items-end flex-shrink-0 bg-zinc-950/70 border-r border-zinc-800/70 select-none"
+      title="Medidor de Volume do Canal em Tempo Real (L / R)"
+    >
+      <div className="w-1.5 h-full max-h-24 bg-neutral-950 rounded-full border border-neutral-800/90 overflow-hidden flex flex-col-reverse p-px">
+        <div
+          ref={barLRef}
+          className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
+          style={{ height: '0%' }}
+        />
+      </div>
+      <div className="w-1.5 h-full max-h-24 bg-neutral-950 rounded-full border border-neutral-800/90 overflow-hidden flex flex-col-reverse p-px">
+        <div
+          ref={barRRef}
+          className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
+          style={{ height: '0%' }}
+        />
       </div>
     </div>
   );

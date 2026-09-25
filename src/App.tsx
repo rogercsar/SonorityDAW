@@ -23,7 +23,7 @@ import { AuthModal } from './components/auth/AuthModal';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
 import { useDialog } from './context/DialogContext';
-import { virtualInstrumentEngine } from './services/virtualInstrumentEngine';
+import { virtualInstrumentEngine, VI_PRESETS } from './services/virtualInstrumentEngine';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 
 // Navigation view type
@@ -145,49 +145,84 @@ export function App() {
   // ─── MIDI ─────────────────────────────────────────────────────────────────────
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
-      // 1. Prioriza a pista armada (alvo de gravação e performance)
-      // 2. Senão, usa a pista selecionada SE ela tiver instrumento virtual atribuído
-      // 3. Senão, encontra a primeira pista com instrumento virtual atribuído
-      // Nunca envia sinal de sintetizador para uma faixa de áudio comum desarmada com REC desabilitado
-      const armedTrack = project.tracks.find(t => t.isArmed);
-      const selTrack = project.tracks.find(t => t.id === selectedTrackId);
-
-      let targetTrack: AudioTrack | undefined = armedTrack;
-      if (!targetTrack && (selTrack?.viPresetId || selTrack?.instrument)) {
-        targetTrack = selTrack;
+      // Priority order:
+      // 1. Rack VI aberto explicitamente
+      // 2. Faixa selecionada com VI
+      // 3. Faixa armada com VI
+      // 4. Qualquer faixa com viPresetId
+      // 5. Faixa selecionada com instrumento legacy
+      // 6. Qualquer faixa com instrumento
+      let targetTrack: AudioTrack | undefined;
+      if (activeVITrack) {
+        targetTrack = project.tracks.find(t => t.id === activeVITrack.id) || activeVITrack;
+      } else {
+        const selTrack = project.tracks.find(t => t.id === selectedTrackId);
+        const armedTrack = project.tracks.find(t => t.isArmed);
+        // Prefer selected track with VI > armed track with VI > any VI track > selected with instrument > any instrument
+        targetTrack =
+          (selTrack?.viPresetId ? selTrack : undefined) ??
+          (armedTrack?.viPresetId ? armedTrack : undefined) ??
+          project.tracks.find(t => Boolean(t.viPresetId)) ??
+          (selTrack?.instrument ? selTrack : undefined) ??
+          (armedTrack?.instrument ? armedTrack : undefined) ??
+          project.tracks.find(t => Boolean(t.instrument));
       }
-      if (!targetTrack) {
-        targetTrack = project.tracks.find(t => Boolean(t.viPresetId || t.instrument));
+
+      if (!targetTrack && project.tracks.length > 0) {
+        targetTrack = project.tracks[0];
       }
 
-      if (targetTrack?.viPresetId && virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
-        virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
-        return;
-      }
+      if (targetTrack) {
+        const hasVI = Boolean(targetTrack.viPresetId || virtualInstrumentEngine.hasInstrument(targetTrack.id));
+        if (hasVI) {
+          if (!virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
+            const preset = VI_PRESETS.find(p => p.id === targetTrack!.viPresetId) || VI_PRESETS[0];
+            virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
+          }
+          virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
+          return;
+        }
 
-      const instrument = targetTrack?.instrument ?? (targetTrack ? 'piano' : undefined);
-      audioEngine.playMidiNoteOn(note, velocity, targetTrack?.id, instrument);
+        // Only call audioEngine if track truly has no VI preset
+        const instrument = targetTrack.instrument ?? 'piano';
+        audioEngine.playMidiNoteOn(note, velocity, targetTrack.id, instrument);
+      }
     },
-    [project.tracks, selectedTrackId]
+    [project.tracks, selectedTrackId, activeVITrack]
   );
-  const handleMidiNoteOff = useCallback((note: number) => {
-    const armedTrack = project.tracks.find(t => t.isArmed);
-    const selTrack = project.tracks.find(t => t.id === selectedTrackId);
-    let targetTrack: AudioTrack | undefined = armedTrack;
-    if (!targetTrack && (selTrack?.viPresetId || selTrack?.instrument)) {
-      targetTrack = selTrack;
-    }
-    if (!targetTrack) {
-      targetTrack = project.tracks.find(t => Boolean(t.viPresetId || t.instrument));
-    }
 
-    if (targetTrack?.viPresetId && virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
-      virtualInstrumentEngine.noteOff(targetTrack.id, note);
-      return;
-    }
+  const handleMidiNoteOff = useCallback(
+    (note: number) => {
+      let targetTrack: AudioTrack | undefined;
+      if (activeVITrack) {
+        targetTrack = project.tracks.find(t => t.id === activeVITrack.id) || activeVITrack;
+      } else {
+        const selTrack = project.tracks.find(t => t.id === selectedTrackId);
+        const armedTrack = project.tracks.find(t => t.isArmed);
+        targetTrack =
+          (selTrack?.viPresetId ? selTrack : undefined) ??
+          (armedTrack?.viPresetId ? armedTrack : undefined) ??
+          project.tracks.find(t => Boolean(t.viPresetId)) ??
+          (selTrack?.instrument ? selTrack : undefined) ??
+          (armedTrack?.instrument ? armedTrack : undefined) ??
+          project.tracks.find(t => Boolean(t.instrument));
+      }
 
-    audioEngine.playMidiNoteOff(note);
-  }, [project.tracks, selectedTrackId]);
+      if (!targetTrack && project.tracks.length > 0) {
+        targetTrack = project.tracks[0];
+      }
+
+      if (targetTrack) {
+        const hasVI = Boolean(targetTrack.viPresetId || virtualInstrumentEngine.hasInstrument(targetTrack.id));
+        if (hasVI) {
+          virtualInstrumentEngine.noteOff(targetTrack.id, note);
+          return;
+        }
+        audioEngine.playMidiNoteOff(note);
+      }
+    },
+    [project.tracks, selectedTrackId, activeVITrack]
+  );
   const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff);
 
   // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────

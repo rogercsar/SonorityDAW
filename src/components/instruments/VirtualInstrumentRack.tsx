@@ -71,6 +71,31 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     };
   }, [track.id, activePreset.id]);
 
+  // Escuta notas MIDI recebidas do controlador físico para iluminar as teclas/pads na tela
+  useEffect(() => {
+    const unsub = virtualInstrumentEngine.onNoteEvent((tId, note, isNoteOn) => {
+      if (tId === track.id) {
+        setActiveNotes((prev) => {
+          const next = new Set(prev);
+          if (isNoteOn) next.add(note);
+          else next.delete(note);
+          return next;
+        });
+      }
+    });
+    return unsub;
+  }, [track.id]);
+
+  // Garante que o viPresetId esteja salvo na faixa
+  useEffect(() => {
+    if (track.viPresetId !== activePreset.id) {
+      onUpdateTrack({
+        ...track,
+        viPresetId: activePreset.id,
+      });
+    }
+  }, [track.viPresetId, activePreset.id]);
+
   // Quando o preset muda, atualiza a track pai com o viPresetId
   const handleSelectPreset = useCallback(
     (preset: VIPreset) => {

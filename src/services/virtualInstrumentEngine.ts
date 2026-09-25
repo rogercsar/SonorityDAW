@@ -45,8 +45,10 @@ export interface ActiveVI {
   trackId: string;
   preset: VIPreset;
   synth: Tone.PolySynth<any> | Tone.PluckSynth | Tone.MembraneSynth | Tone.MetalSynth | Tone.Sampler | null;
+  filter?: Tone.Filter | null;
   params: Record<string, number | string | boolean>;
   channel: Tone.Channel;
+  meter: Tone.Meter;
 }
 
 // ─── Presets ─────────────────────────────────────────────────────────────────
@@ -375,10 +377,27 @@ export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
 class VirtualInstrumentEngine {
   private activeInstruments: Map<string, ActiveVI> = new Map(); // trackId -> ActiveVI
   private isStarted = false;
+  private noteListeners: Set<(trackId: string, note: number, isNoteOn: boolean) => void> = new Set();
+
+  onNoteEvent(listener: (trackId: string, note: number, isNoteOn: boolean) => void) {
+    this.noteListeners.add(listener);
+    return () => {
+      this.noteListeners.delete(listener);
+    };
+  }
+
+  private notifyNoteEvent(trackId: string, note: number, isNoteOn: boolean) {
+    this.noteListeners.forEach((fn) => {
+      try { fn(trackId, note, isNoteOn); } catch {}
+    });
+  }
 
   private async ensureStarted() {
-    if (!this.isStarted) {
-      await Tone.start();
+    if (!this.isStarted || Tone.context.state !== 'running') {
+      try {
+        await Tone.start();
+        await Tone.context.resume();
+      } catch {}
       this.isStarted = true;
     }
   }
@@ -392,38 +411,37 @@ class VirtualInstrumentEngine {
 
     const mergedParams = { ...preset.params, ...params };
     const channel = new Tone.Channel({ volume: 0, pan: 0 }).toDestination();
+    const meter = new Tone.Meter();
+    channel.connect(meter);
     let synth: ActiveVI['synth'] = null;
+    let externalFilter: Tone.Filter | null = null;
 
     switch (preset.type) {
       case 'polysynth': {
         const oscType = (mergedParams.oscillator_type as any) || 'sawtooth';
         const voices = (mergedParams.voices as number) || 6;
-        synth = new Tone.PolySynth(Tone.MonoSynth as any, {
+
+        // External filter — keeps the Synth envelope clean (no filterEnvelope transient)
+        const filter = new Tone.Filter({
+          frequency: (mergedParams.filter_frequency as number) || 1200,
+          type: 'lowpass',
+          rolloff: ((mergedParams.filter_rolloff as Tone.FilterRollOff) || -24),
+          Q: (mergedParams.filter_Q as number) || 2,
+        });
+        filter.connect(channel);
+
+        synth = new Tone.PolySynth(Tone.Synth, {
           oscillator: { type: oscType },
-          filter: {
-            frequency: (mergedParams.filter_frequency as number) || 1200,
-            type: 'lowpass',
-            Q: (mergedParams.filter_Q as number) || 4,
-            rolloff: (mergedParams.filter_rolloff as Tone.FilterRollOff) || -24,
-          },
           envelope: {
-            attack: (mergedParams.envelope_attack as number) || 0.01,
+            attack: Math.max(0.005, (mergedParams.envelope_attack as number) || 0.01),
             decay: (mergedParams.envelope_decay as number) || 0.2,
             sustain: (mergedParams.envelope_sustain as number) || 0.6,
             release: (mergedParams.envelope_release as number) || 0.4,
           },
-          filterEnvelope: {
-            attack: 0.001,
-            decay: 0.2,
-            sustain: 0.5,
-            release: 0.5,
-            baseFrequency: (mergedParams.filter_frequency as number) || 1200,
-            octaves: 2,
-          },
           volume: -8,
         } as any);
-        synth.maxPolyphony = voices;
-        synth.connect(channel);
+        (synth as Tone.PolySynth).maxPolyphony = voices;
+        synth.connect(filter);
 
         // LFO de vibrato se configurado
         const lfoFreq = mergedParams.lfo_frequency as number;
@@ -432,6 +450,9 @@ class VirtualInstrumentEngine {
           const lfo = new Tone.LFO({ frequency: lfoFreq, min: -lfoDepth, max: lfoDepth }).start();
           lfo.connect((synth as any)._synths?.[0]?.oscillator?.detune || synth);
         }
+
+        // Store filter reference for real-time parameter updates
+        externalFilter = filter;
         break;
       }
 
@@ -488,7 +509,7 @@ class VirtualInstrumentEngine {
 
       case 'pluck': {
         synth = new Tone.PluckSynth({
-          attackNoise: (mergedParams.attackNoise as number) || 1,
+          attackNoise: Math.min(0.2, (mergedParams.attackNoise as number) || 0.15),
           dampening: (mergedParams.dampening as number) || 4000,
           resonance: (mergedParams.resonance as number) || 0.98,
           volume: -8,
@@ -538,23 +559,30 @@ class VirtualInstrumentEngine {
         const oscType = (mergedParams.oscillator_type as string) || 'fatsawtooth';
         const count = Math.max(1, Math.round((mergedParams.count as number) || 4));
         const spread = (mergedParams.spread as number) || 40;
-        synth = new Tone.PolySynth(Tone.MonoSynth as any, {
+
+        // External filter (avoids filterEnvelope click)
+        const wtFilter = new Tone.Filter({
+          frequency: (mergedParams.filter_frequency as number) || 5000,
+          type: 'lowpass',
+          Q: (mergedParams.filter_Q as number) || 1,
+        });
+        wtFilter.connect(channel);
+
+        synth = new Tone.PolySynth(Tone.Synth, {
           oscillator: { type: oscType, count, spread } as any,
-          filter: {
-            frequency: (mergedParams.filter_frequency as number) || 5000,
-            type: 'lowpass',
-            Q: (mergedParams.filter_Q as number) || 1,
-          },
           envelope: {
-            attack: (mergedParams.envelope_attack as number) || 0.2,
+            attack: Math.max(0.005, (mergedParams.envelope_attack as number) || 0.2),
             decay: (mergedParams.envelope_decay as number) || 0.1,
             sustain: (mergedParams.envelope_sustain as number) || 0.9,
             release: (mergedParams.envelope_release as number) || 0.8,
           },
           volume: -8,
         } as any);
-        synth.maxPolyphony = voices;
-        synth.connect(channel);
+        (synth as Tone.PolySynth).maxPolyphony = voices;
+        synth.connect(wtFilter);
+
+        // Store filter reference
+        externalFilter = wtFilter;
         break;
       }
 
@@ -567,8 +595,10 @@ class VirtualInstrumentEngine {
       trackId,
       preset,
       synth,
+      filter: externalFilter,
       params: mergedParams,
       channel,
+      meter,
     };
 
     this.activeInstruments.set(trackId, vi);
@@ -577,8 +607,15 @@ class VirtualInstrumentEngine {
 
   /** Envia Note On para o instrumento da faixa */
   noteOn(trackId: string, midiNote: number, velocity = 100) {
+    if (Tone.context.state !== 'running') {
+      Tone.start().catch(() => {});
+      Tone.context.resume().catch(() => {});
+    }
+
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.synth) return;
+
+    this.notifyNoteEvent(trackId, midiNote, true);
 
     const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
     const vel = velocity / 127;
@@ -600,6 +637,8 @@ class VirtualInstrumentEngine {
   noteOff(trackId: string, midiNote: number) {
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.synth) return;
+
+    this.notifyNoteEvent(trackId, midiNote, false);
 
     const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
     try {
@@ -625,12 +664,22 @@ class VirtualInstrumentEngine {
 
     try {
       if (synth instanceof Tone.PolySynth) {
+        // Get the external filter if present
+        const extFilter: Tone.Filter | null = vi.filter || null;
         switch (paramId) {
           case 'filter_frequency':
-            (synth as any).set({ filter: { frequency: value } });
+            if (extFilter) {
+              extFilter.frequency.rampTo(value, 0.02, now);
+            } else {
+              (synth as any).set({ filter: { frequency: value } });
+            }
             break;
           case 'filter_Q':
-            (synth as any).set({ filter: { Q: value } });
+            if (extFilter) {
+              extFilter.Q.rampTo(value, 0.02, now);
+            } else {
+              (synth as any).set({ filter: { Q: value } });
+            }
             break;
           case 'envelope_attack':
             (synth as any).set({ envelope: { attack: value } });
@@ -748,10 +797,29 @@ class VirtualInstrumentEngine {
     try {
       vi.synth?.disconnect();
       vi.synth?.dispose();
+      // Dispose external filter if present
+      if (vi.filter) {
+        try { vi.filter.disconnect(); vi.filter.dispose(); } catch {}
+      }
+      vi.meter?.dispose();
       vi.channel.disconnect();
       vi.channel.dispose();
     } catch {}
     this.activeInstruments.delete(trackId);
+  }
+
+  /** Retorna o pico de volume em tempo real do instrumento da faixa (0..1) */
+  getTrackPeak(trackId: string): number {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi || !vi.meter) return 0;
+    try {
+      const val = vi.meter.getValue();
+      const db = typeof val === 'number' ? val : (Array.isArray(val) ? Math.max(...val) : -100);
+      if (db <= -60 || !isFinite(db)) return 0;
+      return Math.min(1, Math.max(0, (db + 60) / 60));
+    } catch {
+      return 0;
+    }
   }
 
   /** Verifica se uma faixa tem instrumento carregado */
