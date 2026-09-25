@@ -538,7 +538,6 @@ export class AudioEngine {
   }
 
   public pause() {
-    if (!this.isPlaying) return;
     this.stopSources();
     this.isPlaying = false;
     this.stopMetronome();

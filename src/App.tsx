@@ -262,22 +262,72 @@ export function App() {
     setProject(next);
   }, [redoStack, project]);
 
-  // ─── Transport ────────────────────────────────────────────────────────────────
+  // ─── Transport & Recording Control ───────────────────────────────────────────
+  const isRecordingRef = useRef(isRecording);
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
+  const stopAndSaveRecording = useCallback(async () => {
+    try {
+      const recStart = recordingStartTimeRef.current ?? currentTime;
+      const { buffer } = await audioEngine.stopRecording();
+      setIsRecording(false);
+      isRecordingRef.current = false;
+      setRecordingStartTime(null);
+      recordingStartTimeRef.current = null;
+      const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
+      if (targetTrack) {
+        const peaks = audioEngine.extractPeaks(buffer);
+        const clipTitle = targetTrack.instrument
+          ? `Gravação ${INSTRUMENT_PRESETS[targetTrack.instrument]?.name || 'Instrumento'} ${new Date().toLocaleTimeString()}`
+          : `Gravação Áudio ${new Date().toLocaleTimeString()}`;
+
+        const newClip = {
+          id: `clip-rec-${Date.now()}`,
+          trackId: targetTrack.id,
+          name: clipTitle,
+          startTime: recStart,
+          duration: buffer.duration,
+          offset: 0,
+          audioBuffer: buffer,
+          peaks,
+        };
+        const updatedTracks = project.tracks.map((t) =>
+          t.id === targetTrack.id ? { ...t, clips: [...t.clips, newClip] } : t
+        );
+        setProject((prev) => ({ ...prev, tracks: updatedTracks }));
+      }
+    } catch (err: any) {
+      console.error(`Erro ao salvar gravação: ${err.message || err}`);
+      setIsRecording(false);
+      isRecordingRef.current = false;
+      setRecordingStartTime(null);
+      recordingStartTimeRef.current = null;
+    }
+  }, [currentTime, project.tracks]);
+
   const handlePlay = useCallback(() => {
     audioEngine.play(project.tracks);
     setIsPlaying(true);
   }, [project.tracks]);
 
-  const handlePause = useCallback(() => {
+  const handlePause = useCallback(async () => {
+    if (isRecordingRef.current) {
+      await stopAndSaveRecording();
+    }
     audioEngine.pause();
     setIsPlaying(false);
-  }, []);
+  }, [stopAndSaveRecording]);
 
-  const handleStop = useCallback(() => {
+  const handleStop = useCallback(async () => {
+    if (isRecordingRef.current) {
+      await stopAndSaveRecording();
+    }
     audioEngine.stop();
     setIsPlaying(false);
     setCurrentTime(0);
-  }, []);
+  }, [stopAndSaveRecording]);
 
   const handleSeek = useCallback(
     (time: number) => {
@@ -294,40 +344,7 @@ export function App() {
   // ─── Recording ────────────────────────────────────────────────────────────────
   const handleToggleRecord = async () => {
     if (isRecording) {
-      try {
-        const recStart = recordingStartTimeRef.current ?? currentTime;
-        const { buffer } = await audioEngine.stopRecording();
-        setIsRecording(false);
-        setRecordingStartTime(null);
-        recordingStartTimeRef.current = null;
-        const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
-        if (targetTrack) {
-          const peaks = audioEngine.extractPeaks(buffer);
-          const clipTitle = targetTrack.instrument
-            ? `Gravação ${INSTRUMENT_PRESETS[targetTrack.instrument]?.name || 'Instrumento'} ${new Date().toLocaleTimeString()}`
-            : `Gravação Áudio ${new Date().toLocaleTimeString()}`;
-
-          const newClip = {
-            id: `clip-rec-${Date.now()}`,
-            trackId: targetTrack.id,
-            name: clipTitle,
-            startTime: recStart,
-            duration: buffer.duration,
-            offset: 0,
-            audioBuffer: buffer,
-            peaks,
-          };
-          const updatedTracks = project.tracks.map((t) =>
-            t.id === targetTrack.id ? { ...t, clips: [...t.clips, newClip] } : t
-          );
-          setProject((prev) => ({ ...prev, tracks: updatedTracks }));
-        }
-      } catch (err: any) {
-        console.error(`Erro ao salvar gravação: ${err.message || err}`);
-        setIsRecording(false);
-        setRecordingStartTime(null);
-        recordingStartTimeRef.current = null;
-      }
+      await stopAndSaveRecording();
     } else {
       try {
         // Encontra a pista armada ou arma a pista selecionada/primeira pista
@@ -352,6 +369,7 @@ export function App() {
           isInstrumentTrack
         );
         setIsRecording(true);
+        isRecordingRef.current = true;
         if (!isPlaying) handlePlay();
 
         if (recResult?.isVirtual && !isInstrumentTrack) {
@@ -492,7 +510,7 @@ export function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (isPlaying) {
+        if (isPlaying || isRecordingRef.current) {
           handlePause();
         } else {
           handlePlay();
