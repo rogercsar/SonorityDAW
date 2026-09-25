@@ -17,23 +17,29 @@ export async function requestAIMixAnalysis(
     console.warn('Could not extract offline features, using standard baseline:', err);
   }
 
-  // 2. Attempt Netlify Function request
-  try {
-    const res = await fetch('/.netlify/functions/ai-mix-assistant', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        tracks: tracks.map(t => ({ id: t.id, name: t.name, volume: t.volume, pan: t.pan })),
-        bpm,
-        audioFeatures
-      })
-    });
+  // 2. Attempt Netlify Function request (only if in production or netlify dev port 8888)
+  const isPureLocalVite = typeof window !== 'undefined' && 
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && 
+    window.location.port !== '8888';
 
-    if (res.ok) {
-      return await res.json();
+  if (!isPureLocalVite) {
+    try {
+      const res = await fetch('/.netlify/functions/ai-mix-assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tracks: tracks.map(t => ({ id: t.id, name: t.name, volume: t.volume, pan: t.pan })),
+          bpm,
+          audioFeatures
+        })
+      });
+
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Fall through to client-side engine
     }
-  } catch (err) {
-    console.info('Netlify function not reachable locally, using client-side AI analysis engine.');
   }
 
   // 3. Fallback Client-side Smart Mixing Algorithm

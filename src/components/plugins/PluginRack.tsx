@@ -7,12 +7,13 @@ import { DelayPlugin } from './DelayPlugin';
 import { DistortionPlugin } from './DistortionPlugin';
 import { FlangerPlugin } from './FlangerPlugin';
 import { LimiterPlugin } from './LimiterPlugin';
-import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert } from 'lucide-react';
+import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert, Sparkles } from 'lucide-react';
 
 interface PluginRackProps {
   track: AudioTrack;
   onUpdateTrackPlugins: (trackId: string, plugins: TrackPlugins) => void;
   onClose: () => void;
+  onOpenAIAnalysis?: (track: AudioTrack) => void;
 }
 
 type PluginTab = 'eq' | 'compressor' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter';
@@ -31,53 +32,76 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   track,
   onUpdateTrackPlugins,
   onClose,
+  onOpenAIAnalysis,
 }) => {
   const [activeTab, setActiveTab] = useState<PluginTab>('eq');
 
   const patch = (partial: Partial<TrackPlugins>) =>
     onUpdateTrackPlugins(track.id, { ...track.plugins, ...partial });
 
+  const isMaster = track.id === 'master-bus';
+
   return (
-    <div className="fixed inset-x-0 bottom-40 z-30 mx-auto max-w-4xl px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
+    <div className="fixed inset-x-0 bottom-40 z-30 mx-auto max-w-5xl px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
       <div className="bg-neutral-900/97 border border-neutral-700/80 rounded-2xl shadow-2xl backdrop-blur-xl overflow-hidden">
 
         {/* ── Top bar ─────────────────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-neutral-800 bg-neutral-950/70">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-800 bg-neutral-950/70 gap-2">
           {/* Track label */}
-          <div className="flex items-center gap-3 flex-shrink-0">
-            <div className="w-3.5 h-3.5 rounded-full shadow-sm" style={{ backgroundColor: track.color }} />
-            <span className="font-bold text-sm text-neutral-100">
-              Rack:{' '}
-              <span className="text-indigo-400 font-mono">{track.name}</span>
+          <div className="flex items-center gap-2 flex-shrink-0 min-w-0">
+            <div className="w-3 h-3 rounded-full shadow-sm flex-shrink-0" style={{ backgroundColor: track.color }} />
+            <span className="font-bold text-xs sm:text-sm text-neutral-100 flex items-center gap-1 truncate">
+              <span className="text-neutral-400 font-medium">Rack:</span>
+              <span className="text-indigo-400 font-mono truncate max-w-[130px] sm:max-w-[180px]">{track.name}</span>
             </span>
           </div>
 
-          {/* Plugin tabs (scrollable on small screens) */}
-          <div className="flex items-center bg-neutral-900 rounded-lg p-1 border border-neutral-800 overflow-x-auto gap-0.5 mx-3">
+          {/* Plugin tabs (fits all 7 plugins neatly without scrolling) */}
+          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 gap-0.5 mx-1 flex-shrink-0">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-all whitespace-nowrap ${
                   activeTab === tab.id
                     ? tab.activeClass
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/50'
                 }`}
               >
                 {tab.icon}
-                {tab.label}
+                <span>{tab.label}</span>
               </button>
             ))}
           </div>
 
-          {/* Close button */}
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors flex-shrink-0"
-            title="Fechar Rack"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {/* Right Action Buttons: AI Analysis Button & Close */}
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {onOpenAIAnalysis && (
+              <button
+                onClick={() => onOpenAIAnalysis(track)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 hover:from-violet-500 hover:to-cyan-400 shadow-md shadow-indigo-600/30 border border-white/20 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                title={
+                  isMaster
+                    ? 'Analisar e Otimizar Master Bus com IA (LUFS, EQ e Compressão)'
+                    : `Analisar e Otimizar FX do Canal "${track.name}" com IA`
+                }
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse flex-shrink-0" />
+                <span className="whitespace-nowrap">
+                  {isMaster ? 'IA Master' : 'Análise IA'}
+                </span>
+              </button>
+            )}
+
+            {/* Close button */}
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+              title="Fechar Rack"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* ── Plugin Body ──────────────────────────────────────────────────────── */}

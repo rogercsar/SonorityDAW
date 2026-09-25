@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { AudioTrack, AudioClip } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
+import { LiveRecordingClip } from './LiveRecordingClip';
 import { 
   Plus, 
   Scissors, 
@@ -19,8 +20,8 @@ import {
   Play,
   Pause,
   Square,
+  Timer,
   Circle,
-  Repeat,
   Keyboard,
   Copy,
   Clipboard
@@ -54,6 +55,7 @@ interface TimelineProps {
   // Transport controls (unified toolbar)
   isPlaying?: boolean;
   isRecording?: boolean;
+  recordingStartTime?: number | null;
   isMetronomeActive?: boolean;
   onPlay?: () => void;
   onPause?: () => void;
@@ -62,6 +64,32 @@ interface TimelineProps {
   onChangeBpm?: (bpm: number) => void;
   onToggleMetronome?: () => void;
 }
+
+// ── Metronome Icon ─────────────────────────────────────────────────────────────
+const MetronomeIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* Base plate */}
+    <path d="M4 21h16" />
+    {/* Body pyramid */}
+    <path d="M6.5 21L10.2 4.4a1.2 1.2 0 0 1 1.16-.9h1.28a1.2 1.2 0 0 1 1.16.9L17.5 21" />
+    {/* Tempo scale bar */}
+    <path d="M8.5 13.5h7" />
+    {/* Swinging pendulum arm */}
+    <path d="M12 18l4.5-9" />
+    {/* Sliding weight */}
+    <circle cx="15.2" cy="11.4" r="1.5" fill="currentColor" />
+  </svg>
+);
+
 
 export const Timeline: React.FC<TimelineProps> = ({
   tracks,
@@ -85,6 +113,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onCommitHistory,
   isPlaying = false,
   isRecording = false,
+  recordingStartTime = null,
   isMetronomeActive = false,
   onPlay,
   onPause,
@@ -114,6 +143,57 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [isSnapEnabled, setIsSnapEnabled] = useState(true);
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
   const [snapLabel, setSnapLabel] = useState<string | null>(null);
+
+  // Loop region state
+  const [isLoopActive, setIsLoopActive] = useState(false);
+  const [loopStart, setLoopStart] = useState(0);
+  const [loopEnd, setLoopEnd] = useState(8); // default 8 seconds
+
+  // Sync loop state to audioEngine whenever it changes
+  useEffect(() => {
+    audioEngine.setLoop(isLoopActive, loopStart, loopEnd);
+  }, [isLoopActive, loopStart, loopEnd]);
+
+  // Loop region dragging on ruler
+  const [loopDrag, setLoopDrag] = useState<null | 'start' | 'end' | 'move'>(null);
+  const loopDragStartXRef = useRef(0);
+  const loopDragStartValRef = useRef({ start: 0, end: 8 });
+
+  const handleLoopRegionMouseDown = (
+    e: React.MouseEvent,
+    handle: 'start' | 'end' | 'move'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setLoopDrag(handle);
+    loopDragStartXRef.current = e.clientX;
+    loopDragStartValRef.current = { start: loopStart, end: loopEnd };
+
+    const onMove = (me: MouseEvent) => {
+      const deltaX = me.clientX - loopDragStartXRef.current;
+      const deltaSec = deltaX / pixelsPerSecondRef.current;
+      const { start: s0, end: e0 } = loopDragStartValRef.current;
+      if (handle === 'start') {
+        const ns = Math.max(0, Math.min(e0 - 0.5, s0 + deltaSec));
+        setLoopStart(ns);
+      } else if (handle === 'end') {
+        const ne = Math.max(s0 + 0.5, e0 + deltaSec);
+        setLoopEnd(ne);
+      } else {
+        const dur = e0 - s0;
+        const ns = Math.max(0, s0 + deltaSec);
+        setLoopStart(ns);
+        setLoopEnd(ns + dur);
+      }
+    };
+    const onUp = () => {
+      setLoopDrag(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   // Dynamic totalDuration: Expands with audio clips (essential for VS Mode playbacks which can be 5+ mins)
   const maxClipEndTime = tracks.reduce((max, track) => {
@@ -204,10 +284,17 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   // ── Playhead & time-display: updated via direct DOM to avoid React re-renders on every RAF tick ──
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const timeDisplayRef = useRef<HTMLDivElement | null>(null);
   // Keep a local ref to pixelsPerSecond so the RAF callback always sees the latest zoom level
   const pixelsPerSecondRef = useRef(pixelsPerSecond);
-  useEffect(() => { pixelsPerSecondRef.current = pixelsPerSecond; }, [pixelsPerSecond]);
+  useEffect(() => {
+    pixelsPerSecondRef.current = pixelsPerSecond;
+    const curTime = audioEngine.getCurrentTime();
+    const leftPx = `${curTime * pixelsPerSecond}px`;
+    if (playheadRef.current) playheadRef.current.style.left = leftPx;
+    if (rulerPlayheadRef.current) rulerPlayheadRef.current.style.left = leftPx;
+  }, [pixelsPerSecond]);
 
   // Subscribe directly to audio engine — move DOM nodes without triggering React renders
   useEffect(() => {
@@ -217,24 +304,29 @@ export const Timeline: React.FC<TimelineProps> = ({
       const ms = Math.floor((seconds % 1) * 100);
       return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
     };
-    audioEngine.setTimeUpdateListener((time) => {
-      // Update playhead position via CSS transform (GPU-composited, zero layout cost)
+    const unsubscribe = audioEngine.addTimeUpdateListener((time) => {
+      const leftPx = `${time * pixelsPerSecondRef.current}px`;
       if (playheadRef.current) {
-        playheadRef.current.style.left = `${time * pixelsPerSecondRef.current}px`;
+        playheadRef.current.style.left = leftPx;
       }
-      // Update time counter text directly
+      if (rulerPlayheadRef.current) {
+        rulerPlayheadRef.current.style.left = leftPx;
+      }
       if (timeDisplayRef.current) {
         timeDisplayRef.current.textContent = formatTimeLocal(time);
       }
     });
-    // Cleanup: remove listener on unmount
-    return () => { audioEngine.setTimeUpdateListener(() => {}); };
+    return () => { unsubscribe(); };
   }, []);
 
   // Sync playhead DOM when currentTime prop changes (seek, stop, ruler scrub)
   useEffect(() => {
+    const leftPx = `${currentTime * pixelsPerSecondRef.current}px`;
     if (playheadRef.current) {
-      playheadRef.current.style.left = `${currentTime * pixelsPerSecondRef.current}px`;
+      playheadRef.current.style.left = leftPx;
+    }
+    if (rulerPlayheadRef.current) {
+      rulerPlayheadRef.current.style.left = leftPx;
     }
     if (timeDisplayRef.current) {
       const mins = Math.floor(currentTime / 60);
@@ -1068,8 +1160,29 @@ function sliceAudioBuffer(
               }`}
               title="Ligar/Desligar Metrônomo"
             >
-              <Repeat className="w-3 h-3" />
+              <MetronomeIcon className="w-3.5 h-3.5" />
+              {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
             </button>
+
+            {/* Loop Toggle */}
+            <button
+              onClick={() => setIsLoopActive((v) => !v)}
+              className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all ${
+                isLoopActive
+                  ? 'bg-violet-500/20 text-violet-300 border-violet-500/50 shadow-sm shadow-violet-950/40'
+                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white hover:bg-zinc-800'
+              }`}
+              title={isLoopActive ? 'Loop ativo — clique para desativar' : 'Ativar Loop (região selecionável na régua)'}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="flex-shrink-0">
+                <path d="M2 8C2 4.69 4.69 2 8 2c2.07 0 3.9.99 5.07 2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+                <path d="M14 8c0 3.31-2.69 6-6 6-2.07 0-3.9-.99-5.07-2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+                <polyline points="11,1 13.5,3 11,5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="5,11 2.5,13 5,15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+              {isLoopActive && <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />}
+            </button>
+
           </div>
 
           <div className="h-4 w-px bg-zinc-800 mx-0.5" />
@@ -1419,7 +1532,67 @@ function sliceAudioBuffer(
                 </div>
               );
             })}
+
+            {/* ── Loop Region Overlay ─── */}
+            {isLoopActive && (
+              <>
+                {/* Shaded region */}
+                <div
+                  className="absolute top-0 bottom-0 bg-violet-500/20 border-x border-violet-500/60 pointer-events-none z-10"
+                  style={{
+                    left: `${loopStart * pixelsPerSecond}px`,
+                    width: `${(loopEnd - loopStart) * pixelsPerSecond}px`,
+                  }}
+                />
+                {/* Loop label */}
+                <div
+                  className="absolute top-1 text-[9px] font-bold text-violet-300 bg-violet-900/80 px-1.5 py-0.5 rounded pointer-events-none z-20 select-none"
+                  style={{ left: `${loopStart * pixelsPerSecond + 4}px` }}
+                >
+                  LOOP {(loopEnd - loopStart).toFixed(1)}s
+                </div>
+                {/* Start handle */}
+                <div
+                  onMouseDown={(e) => handleLoopRegionMouseDown(e, 'start')}
+                  className="absolute top-0 bottom-0 w-2 cursor-ew-resize z-30 group"
+                  style={{ left: `${loopStart * pixelsPerSecond - 4}px` }}
+                  title="Arrastar início do loop"
+                >
+                  <div className="w-1.5 h-full bg-violet-400 group-hover:bg-violet-300 rounded-sm mx-auto transition-colors" />
+                </div>
+                {/* Move handle (center drag) */}
+                <div
+                  onMouseDown={(e) => handleLoopRegionMouseDown(e, 'move')}
+                  className="absolute top-0 h-3 cursor-grab active:cursor-grabbing z-25"
+                  style={{
+                    left: `${loopStart * pixelsPerSecond + 8}px`,
+                    width: `${Math.max(0, (loopEnd - loopStart) * pixelsPerSecond - 16)}px`,
+                  }}
+                  title="Arrastar região de loop"
+                />
+                {/* End handle */}
+                <div
+                  onMouseDown={(e) => handleLoopRegionMouseDown(e, 'end')}
+                  className="absolute top-0 bottom-0 w-2 cursor-ew-resize z-30 group"
+                  style={{ left: `${loopEnd * pixelsPerSecond - 4}px` }}
+                  title="Arrastar fim do loop"
+                >
+                  <div className="w-1.5 h-full bg-violet-400 group-hover:bg-violet-300 rounded-sm mx-auto transition-colors" />
+                </div>
+              </>
+            )}
+
+            {/* ── Ruler Playhead Marker Knob & Line ─── */}
+            <div
+              ref={rulerPlayheadRef}
+              className="absolute top-0 bottom-0 pointer-events-none z-30"
+              style={{ left: `${currentTime * pixelsPerSecond}px` }}
+            >
+              <div className="w-3.5 h-3.5 bg-rose-500 rotate-45 -ml-[6.5px] -mt-1 shadow-md border border-white/70 pointer-events-none" />
+              <div className="w-0.5 h-full bg-rose-500/80 pointer-events-none" />
+            </div>
           </div>
+
 
           {/* Track Lanes Container — Full height grid background */}
           <div
@@ -1520,7 +1693,7 @@ function sliceAudioBuffer(
                   )}
 
                   {/* Audio Upload Drop/Click Overlay if track has no clips */}
-                  {track.clips.length === 0 && (
+                  {track.clips.length === 0 && !(isRecording && track.isArmed) && (
                     <button
                       onClick={() => triggerAudioUpload(track.id)}
                       className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
@@ -1609,6 +1782,16 @@ function sliceAudioBuffer(
                       </div>
                     );
                   })}
+
+                  {/* Real-time Live Audio Recording Visualizer Clip */}
+                  {isRecording && track.isArmed && (
+                    <LiveRecordingClip
+                      track={track}
+                      recordingStartTime={recordingStartTime ?? currentTime}
+                      pixelsPerSecond={pixelsPerSecond}
+                      height={h}
+                    />
+                  )}
                 </div>
               );
             })}

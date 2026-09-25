@@ -232,11 +232,11 @@ function storeLocalProject(project: ProjectData): void {
 
 // ─── Supabase – User Profile ──────────────────────────────────────────────────
 
-/** Upsert user profile (full_name) in `user_profiles` table */
+/** Upsert user profile (full_name) in `profiles` table */
 export async function saveUserProfile(userId: string, fullName: string, avatarUrl?: string): Promise<void> {
   if (!isSupabaseConfigured) return;
   try {
-    await supabase.from('user_profiles').upsert(
+    await supabase.from('profiles').upsert(
       {
         id: userId,
         full_name: fullName,
@@ -252,15 +252,15 @@ export async function saveUserProfile(userId: string, fullName: string, avatarUr
   }
 }
 
-/** Fetch user profile from `user_profiles` table */
+/** Fetch user profile from `profiles` table */
 export async function fetchUserProfile(userId: string): Promise<{ full_name?: string; avatar_url?: string } | null> {
   if (!isSupabaseConfigured) return null;
   try {
     const { data, error } = await supabase
-      .from('user_profiles')
+      .from('profiles')
       .select('full_name, avatar_url')
       .eq('id', userId)
-      .single();
+      .maybeSingle();
     if (error) return null;
     return data;
   } catch {
@@ -278,27 +278,31 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
 
     // 2. Sync full project JSON to Supabase
     if (isSupabaseConfigured) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const serialized = serializeProject(project);
-        const { error } = await supabase.from('projects').upsert(
-          {
-            id: project.id,
-            user_id: user.id,
-            name: project.name,
-            bpm: project.bpm,
-            time_signature: project.timeSignature,
-            duration_seconds: project.duration,
-            project_mode: project.projectMode ?? null,
-            project_data: serialized as any,  // full JSONB snapshot
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' }
-        );
-        if (error) {
-          console.warn('[Supabase] saveProject error:', error.message);
-          return { success: true, error: `Local saved. Cloud: ${error.message}` };
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const serialized = serializeProject(project);
+          const { error } = await supabase.from('projects').upsert(
+            {
+              id: project.id,
+              user_id: user.id,
+              name: project.name,
+              bpm: project.bpm,
+              time_signature: project.timeSignature,
+              duration_seconds: project.duration,
+              project_mode: project.projectMode ?? null,
+              project_data: serialized as any,  // full JSONB snapshot
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
+          if (error) {
+            console.warn('[Supabase] saveProject cloud sync warning:', error.message);
+            return { success: true, error: `Local salvo. Nuvem: ${error.message}` };
+          }
         }
+      } catch (e: any) {
+        console.warn('[Supabase] Falha ao sincronizar nuvem, mantido local:', e?.message || e);
       }
     }
 
@@ -328,13 +332,14 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
             .map((row: any) => row.project_data as ProjectData)
             .filter(Boolean);
 
-          // Merge into localStorage so offline mode is up to date
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
-          return remoteProjects;
+          if (remoteProjects.length > 0) {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
+            return remoteProjects;
+          }
         }
       }
     } catch (err) {
-      console.warn('[Supabase] loadUserProjects error:', err);
+      console.warn('[Supabase] loadUserProjects fallback para local:', err);
     }
   }
 

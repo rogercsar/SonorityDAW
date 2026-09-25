@@ -9,6 +9,7 @@ interface AIMasterModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyRecommendations: (recommendation: AIMixRecommendation) => void;
+  targetTrack?: AudioTrack | null;
 }
 
 export const AIMasterModal: React.FC<AIMasterModalProps> = ({
@@ -17,6 +18,7 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
   isOpen,
   onClose,
   onApplyRecommendations,
+  targetTrack,
 }) => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [recommendation, setRecommendation] = useState<AIMixRecommendation | null>(null);
@@ -44,6 +46,8 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
     }
   };
 
+  const isMasterFocus = targetTrack?.id === 'master-bus';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
       <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
@@ -54,14 +58,27 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
               <Sparkles className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
                 Sonority AI Smart Mix & Master
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
                   Neural Audio Engine
                 </span>
+                {targetTrack && (
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    isMasterFocus 
+                      ? 'bg-emerald-900/50 text-emerald-300 border-emerald-600/50' 
+                      : 'bg-cyan-900/50 text-cyan-300 border-cyan-600/50'
+                  }`}>
+                    {isMasterFocus ? '🎚 Master Bus' : `Canal: ${targetTrack.name}`}
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-neutral-400">
-                Renderização offline, análise espectral e otimização dinâmica automática
+                {isMasterFocus 
+                  ? 'Análise espectral global, nivelamento LUFS e cadeia dinâmica da saída master'
+                  : targetTrack 
+                  ? `Análise harmônica de mascaramento e otimização de FX para "${targetTrack.name}"`
+                  : 'Renderização offline, análise espectral e otimização dinâmica automática'}
               </p>
             </div>
           </div>
@@ -164,24 +181,35 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                   Ajustes Propostos por Canal ({recommendation.trackSuggestions.length})
                 </h5>
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {recommendation.trackSuggestions.map((sug) => (
-                    <div
-                      key={sug.trackId}
-                      className="p-3 rounded-lg bg-neutral-950/50 border border-neutral-800 flex items-center justify-between gap-4"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white truncate">
-                            {sug.trackName}
-                          </span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400">
-                            {sug.gainAdjustmentDb > 0 ? `+${sug.gainAdjustmentDb}` : sug.gainAdjustmentDb} dB
-                          </span>
+                  {recommendation.trackSuggestions.map((sug) => {
+                    const isTarget = sug.trackId === targetTrack?.id;
+                    return (
+                      <div
+                        key={sug.trackId}
+                        className={`p-3 rounded-lg border flex items-center justify-between gap-4 transition-all ${
+                          isTarget
+                            ? 'bg-cyan-950/30 border-cyan-500/60 ring-1 ring-cyan-500/50 shadow-sm'
+                            : 'bg-neutral-950/50 border-neutral-800'
+                        }`}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-white truncate">
+                              {sug.trackName}
+                            </span>
+                            {isTarget && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-cyan-600 text-white">
+                                Foco do FX
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400">
+                              {sug.gainAdjustmentDb > 0 ? `+${sug.gainAdjustmentDb}` : sug.gainAdjustmentDb} dB
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-neutral-400 mt-0.5 truncate">
+                            {sug.notes}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-neutral-400 mt-0.5 truncate">
-                          {sug.notes}
-                        </p>
-                      </div>
 
                       {/* Quick EQ & Comp Badges */}
                       <div className="flex items-center gap-2 flex-shrink-0">
@@ -195,7 +223,8 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                         </span>
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
                 </div>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
@@ -67,12 +67,15 @@ export function App() {
   // ─── DAW Playback ─────────────────────────────────────────────────────────────
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
+  const recordingStartTimeRef = useRef<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isMetronomeActive, setIsMetronomeActive] = useState(false);
 
   // ─── Selection ───────────────────────────────────────────────────────────────
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
   const [activePluginTrack, setActivePluginTrack] = useState<AudioTrack | null>(null);
+  const [aiTargetTrack, setAiTargetTrack] = useState<AudioTrack | null>(null);
   const [masterVolume, setMasterVolume] = useState(1.0);
 
   // ─── Master Bus virtual track (for Master FX chain) ──────────────────────────
@@ -278,8 +281,11 @@ export function App() {
   const handleToggleRecord = async () => {
     if (isRecording) {
       try {
+        const recStart = recordingStartTimeRef.current ?? currentTime;
         const { buffer } = await audioEngine.stopRecording();
         setIsRecording(false);
+        setRecordingStartTime(null);
+        recordingStartTimeRef.current = null;
         const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
         if (targetTrack) {
           const peaks = audioEngine.extractPeaks(buffer);
@@ -287,7 +293,7 @@ export function App() {
             id: `clip-rec-${Date.now()}`,
             trackId: targetTrack.id,
             name: `Gravação Vocal ${new Date().toLocaleTimeString()}`,
-            startTime: currentTime,
+            startTime: recStart,
             duration: buffer.duration,
             offset: 0,
             audioBuffer: buffer,
@@ -301,6 +307,8 @@ export function App() {
       } catch (err: any) {
         console.error(`Erro ao salvar gravação: ${err.message || err}`);
         setIsRecording(false);
+        setRecordingStartTime(null);
+        recordingStartTimeRef.current = null;
       }
     } else {
       try {
@@ -316,6 +324,10 @@ export function App() {
           armedTrack = updatedTracks.find(t => t.id === fallbackTrackId);
         }
 
+        const recStart = currentTime;
+        recordingStartTimeRef.current = recStart;
+        setRecordingStartTime(recStart);
+
         const recResult = await audioEngine.startRecording(armedTrack?.inputDeviceId);
         setIsRecording(true);
         if (!isPlaying) handlePlay();
@@ -329,6 +341,8 @@ export function App() {
         }
       } catch (err: any) {
         console.error(`Erro ao iniciar gravação: ${err.message || err}`);
+        setRecordingStartTime(null);
+        recordingStartTimeRef.current = null;
         showAlert(
           'Erro ao Iniciar Gravação',
           `Não foi possível iniciar a gravação: ${err.message || err}`,
@@ -781,6 +795,7 @@ export function App() {
         onCommitHistory={commitToHistory}
         isPlaying={isPlaying}
         isRecording={isRecording}
+        recordingStartTime={recordingStartTime}
         isMetronomeActive={isMetronomeActive}
         onPlay={handlePlay}
         onPause={handlePause}
@@ -811,6 +826,10 @@ export function App() {
               ? handleUpdateMasterPlugins
               : handleUpdateTrackPlugins
           }
+          onOpenAIAnalysis={(track) => {
+            setAiTargetTrack(track);
+            setIsAIMasterOpen(true);
+          }}
           onClose={() => setActivePluginTrack(null)}
         />
       )}
@@ -819,7 +838,11 @@ export function App() {
         tracks={project.tracks}
         bpm={project.bpm}
         isOpen={isAIMasterOpen}
-        onClose={() => setIsAIMasterOpen(false)}
+        targetTrack={aiTargetTrack}
+        onClose={() => {
+          setIsAIMasterOpen(false);
+          setAiTargetTrack(null);
+        }}
         onApplyRecommendations={handleApplyAIMixRecommendations}
       />
 

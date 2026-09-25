@@ -38,9 +38,14 @@ CREATE TABLE IF NOT EXISTS public.projects (
   duration_seconds NUMERIC NOT NULL DEFAULT 180,
   master_volume NUMERIC NOT NULL DEFAULT 1.0,
   project_mode TEXT NOT NULL DEFAULT 'recording' CHECK (project_mode IN ('recording', 'vs')),
+  project_data JSONB,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Compatibilidade: adicionar coluna caso tabela já exista
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB;
+CREATE OR REPLACE VIEW public.user_profiles AS SELECT * FROM public.profiles;
 
 -- ---------------------------------------------------------
 -- 3. TRACKS (Canais / Pistas de Áudio do Projeto)

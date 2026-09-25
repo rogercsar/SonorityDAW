@@ -6,10 +6,30 @@ interface TrackAudioNodes {
   eqMid: BiquadFilterNode;
   eqHigh: BiquadFilterNode;
   compressor: DynamicsCompressorNode;
+  // Reverb/Delay (legacy bus)
   delayNode: DelayNode;
   delayFeedback: GainNode;
   delayMix: GainNode;
   dryMix: GainNode;
+  // Advanced Delay (delay plugin tab)
+  advDelayNode: DelayNode;
+  advDelayFeedback: GainNode;
+  advDelayFilter: BiquadFilterNode;
+  advDelayWet: GainNode;
+  advDelayDry: GainNode;
+  // Distortion (Drive)
+  distortionWaveShaper: WaveShaperNode;
+  distortionToneFilter: BiquadFilterNode;
+  distortionWet: GainNode;
+  distortionDry: GainNode;
+  // Flanger
+  flangerDelay: DelayNode;
+  flangerLfo: OscillatorNode;
+  flangerLfoGain: GainNode;
+  flangerFeedback: GainNode;
+  flangerWet: GainNode;
+  flangerDry: GainNode;
+  // Output chain
   panner: StereoPannerNode;
   gainNode: GainNode;
   analyserNode: AnalyserNode;
@@ -38,10 +58,19 @@ export class AudioEngine {
 
   private isLooping: boolean = false;
   private loopStart: number = 0;
-  private loopEnd: number = 16; // default 16 bars
+  private loopEnd: number = 16; // default 16 seconds
+  private lastPlayedTracks: AudioTrack[] = [];
 
   private onTimeUpdateCallback: ((time: number) => void) | null = null;
+  private timeUpdateListeners: Set<(time: number) => void> = new Set();
   private animFrameId: number | null = null;
+
+  // Real-time live audio recording visualization
+  private recordingAnalyser: AnalyserNode | null = null;
+  private recordingSourceNode: MediaStreamAudioSourceNode | null = null;
+  private liveRecordingPeaks: number[] = [];
+  private liveRecordingTimer: number | null = null;
+  private onRecordingPeakCallback: ((peaks: number[], currentLevel: number) => void) | null = null;
 
   public init() {
     if (!this.ctx) {
@@ -86,6 +115,13 @@ export class AudioEngine {
     this.onTimeUpdateCallback = cb;
   }
 
+  public addTimeUpdateListener(cb: (time: number) => void): () => void {
+    this.timeUpdateListeners.add(cb);
+    return () => {
+      this.timeUpdateListeners.delete(cb);
+    };
+  }
+
   // --- Master Volume Control ---
   private masterVolume: number = 1.0;
 
@@ -104,189 +140,357 @@ export class AudioEngine {
   public setupTrack(track: AudioTrack) {
     const ctx = this.getContext();
     if (this.trackNodesMap.has(track.id)) {
-      this.updateTrackParams(track);
-      return;
+      const existing = this.trackNodesMap.get(track.id);
+      if (existing?.advDelayNode && existing?.distortionWaveShaper && existing?.flangerDelay) {
+        this.updateTrackParams(track);
+        return;
+      }
+      this.trackNodesMap.delete(track.id);
     }
 
-    const inputNode = ctx.createGain();
-    
-    // EQ: Low Shelf, Peaking Mid, High Shelf
-    const eqLow = ctx.createBiquadFilter();
-    eqLow.type = 'lowshelf';
-    eqLow.frequency.value = track.plugins.eq.lowFreq;
-    eqLow.gain.value = track.plugins.eq.enabled ? track.plugins.eq.lowGain : 0;
+    try {
+      const inputNode = ctx.createGain();
+      const plugins = track.plugins || ({} as any);
 
-    const eqMid = ctx.createBiquadFilter();
-    eqMid.type = 'peaking';
-    eqMid.frequency.value = track.plugins.eq.midFreq;
-    eqMid.Q.value = track.plugins.eq.midQ;
-    eqMid.gain.value = track.plugins.eq.enabled ? track.plugins.eq.midGain : 0;
+      // EQ: Low Shelf, Peaking Mid, High Shelf
+      const eq = plugins.eq || { enabled: false, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 };
+      const eqLow = ctx.createBiquadFilter();
+      eqLow.type = 'lowshelf';
+      eqLow.frequency.value = eq.lowFreq ?? 100;
+      eqLow.gain.value = eq.enabled ? (eq.lowGain ?? 0) : 0;
 
-    const eqHigh = ctx.createBiquadFilter();
-    eqHigh.type = 'highshelf';
-    eqHigh.frequency.value = track.plugins.eq.highFreq;
-    eqHigh.gain.value = track.plugins.eq.enabled ? track.plugins.eq.highGain : 0;
+      const eqMid = ctx.createBiquadFilter();
+      eqMid.type = 'peaking';
+      eqMid.frequency.value = eq.midFreq ?? 1000;
+      eqMid.Q.value = eq.midQ ?? 1;
+      eqMid.gain.value = eq.enabled ? (eq.midGain ?? 0) : 0;
 
-    // Compressor
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = track.plugins.compressor.threshold;
-    compressor.ratio.value = track.plugins.compressor.ratio;
-    compressor.attack.value = track.plugins.compressor.attack;
-    compressor.release.value = track.plugins.compressor.release;
-    compressor.knee.value = track.plugins.compressor.knee;
+      const eqHigh = ctx.createBiquadFilter();
+      eqHigh.type = 'highshelf';
+      eqHigh.frequency.value = eq.highFreq ?? 8000;
+      eqHigh.gain.value = eq.enabled ? (eq.highGain ?? 0) : 0;
 
-    // Delay / Reverb bus
-    const dryMix = ctx.createGain();
-    const delayNode = ctx.createDelay(2.0);
-    delayNode.delayTime.value = track.plugins.delayReverb.delayTime;
-    const delayFeedback = ctx.createGain();
-    delayFeedback.gain.value = track.plugins.delayReverb.feedback;
-    const delayMix = ctx.createGain();
-    delayMix.gain.value = track.plugins.delayReverb.enabled ? track.plugins.delayReverb.mix : 0;
+      // Compressor
+      const comp = plugins.compressor || { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 };
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = comp.threshold ?? -20;
+      compressor.ratio.value = comp.ratio ?? 3;
+      compressor.attack.value = comp.attack ?? 0.02;
+      compressor.release.value = comp.release ?? 0.25;
+      compressor.knee.value = comp.knee ?? 10;
 
-    // Panner & Volume
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = track.pan;
+      // Reverb/Delay bus (legacy reverb tab)
+      const delayReverb = plugins.delayReverb || { enabled: false, delayTime: 0.3, feedback: 0.2, mix: 0.1 };
+      const dryMix = ctx.createGain();
+      const delayNode = ctx.createDelay(2.0);
+      delayNode.delayTime.value = delayReverb.delayTime ?? 0.3;
+      const delayFeedback = ctx.createGain();
+      delayFeedback.gain.value = delayReverb.feedback ?? 0.2;
+      const delayMix = ctx.createGain();
+      delayMix.gain.value = delayReverb.enabled ? (delayReverb.mix ?? 0.1) : 0;
 
-    const gainNode = ctx.createGain();
-    gainNode.gain.value = track.isMuted ? 0 : track.volume;
+      // ── Advanced Delay (Delay plugin tab) ────────────────────────────────────
+      const advDelay = plugins.delay || { enabled: false, delayMs: 250, feedback: 0.3, cutoff: 4000, mix: 0.15, syncToBpm: false };
+      const delayMs = (advDelay.delayMs ?? 250) / 1000;
+      const advDelayNode = ctx.createDelay(2.0);
+      advDelayNode.delayTime.value = delayMs;
+      const advDelayFeedback = ctx.createGain();
+      advDelayFeedback.gain.value = advDelay.feedback ?? 0.3;
+      const advDelayFilter = ctx.createBiquadFilter();
+      advDelayFilter.type = 'lowpass';
+      advDelayFilter.frequency.value = advDelay.cutoff ?? 4000;
+      const advDelayWet = ctx.createGain();
+      advDelayWet.gain.value = advDelay.enabled ? (advDelay.mix ?? 0.2) : 0;
+      const advDelayDry = ctx.createGain();
+      advDelayDry.gain.value = 1;
 
-    const analyserNode = ctx.createAnalyser();
-    analyserNode.fftSize = 64;
+      // ── Distortion / Drive ────────────────────────────────────────────────────
+      const dist = plugins.distortion || { enabled: false, drive: 0, tone: 3000, mode: 'soft' as const };
+      const distortionWaveShaper = ctx.createWaveShaper();
+      distortionWaveShaper.curve = this.makeDistortionCurve(
+        dist.enabled ? (dist.drive ?? 0) : 0,
+        dist.mode ?? 'soft'
+      );
+      distortionWaveShaper.oversample = '4x';
+      const distortionToneFilter = ctx.createBiquadFilter();
+      distortionToneFilter.type = 'lowpass';
+      distortionToneFilter.frequency.value = dist.tone ?? 3000;
+      const distortionWet = ctx.createGain();
+      distortionWet.gain.value = dist.enabled ? 0.7 : 0;
+      const distortionDry = ctx.createGain();
+      distortionDry.gain.value = dist.enabled ? 0.3 : 1;
 
-    // Connection Routing:
-    // input -> eqLow -> eqMid -> eqHigh -> compressor -> dryMix / delayBus -> panner -> gain -> analyser -> masterGain
-    inputNode.connect(eqLow);
-    eqLow.connect(eqMid);
-    eqMid.connect(eqHigh);
-    eqHigh.connect(compressor);
+      // ── Flanger ──────────────────────────────────────────────────────────────
+      const fl = plugins.flanger || { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.2 };
+      const flangerDelay = ctx.createDelay(0.02);
+      flangerDelay.delayTime.value = 0.003;
+      const flangerLfo = ctx.createOscillator();
+      flangerLfo.type = 'sine';
+      flangerLfo.frequency.value = fl.rate ?? 0.5;
+      const flangerLfoGain = ctx.createGain();
+      flangerLfoGain.gain.value = (fl.depth ?? 0.5) * 0.003;
+      const flangerFeedback = ctx.createGain();
+      flangerFeedback.gain.value = fl.enabled ? (fl.feedback ?? 0.3) : 0;
+      const flangerWet = ctx.createGain();
+      flangerWet.gain.value = fl.enabled ? (fl.mix ?? 0.2) : 0;
+      const flangerDry = ctx.createGain();
+      flangerDry.gain.value = 1;
+      flangerLfo.connect(flangerLfoGain);
+      flangerLfoGain.connect(flangerDelay.delayTime);
+      flangerLfo.start();
 
-    // Dry path
-    compressor.connect(dryMix);
-    dryMix.connect(panner);
+      // Panner & Volume
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = track.pan ?? 0;
 
-    // Wet path (Delay)
-    compressor.connect(delayNode);
-    delayNode.connect(delayFeedback);
-    delayFeedback.connect(delayNode);
-    delayNode.connect(delayMix);
-    delayMix.connect(panner);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = track.isMuted ? 0 : (track.volume ?? 1);
 
-    panner.connect(gainNode);
-    gainNode.connect(analyserNode);
-    analyserNode.connect(this.masterGain!);
+      const analyserNode = ctx.createAnalyser();
+      analyserNode.fftSize = 64;
 
-    this.trackNodesMap.set(track.id, {
-      inputNode,
-      eqLow,
-      eqMid,
-      eqHigh,
-      compressor,
-      delayNode,
-      delayFeedback,
-      delayMix,
-      dryMix,
-      panner,
-      gainNode,
-      analyserNode,
-      activeSources: []
-    });
+      // ── Connection Routing ────────────────────────────────────────────────────
+      inputNode.connect(eqLow);
+      eqLow.connect(eqMid);
+      eqMid.connect(eqHigh);
+      eqHigh.connect(compressor);
+
+      // Reverb/Delay dry+wet
+      compressor.connect(dryMix);
+      dryMix.connect(panner);
+      compressor.connect(delayNode);
+      delayNode.connect(delayFeedback);
+      delayFeedback.connect(delayNode);
+      delayNode.connect(delayMix);
+      delayMix.connect(panner);
+
+      // Advanced Delay
+      dryMix.connect(advDelayDry);
+      dryMix.connect(advDelayNode);
+      advDelayNode.connect(advDelayFilter);
+      advDelayFilter.connect(advDelayFeedback);
+      advDelayFeedback.connect(advDelayNode);
+      advDelayFilter.connect(advDelayWet);
+      advDelayWet.connect(panner);
+
+      // Distortion
+      dryMix.connect(distortionWaveShaper);
+      distortionWaveShaper.connect(distortionToneFilter);
+      distortionToneFilter.connect(distortionWet);
+      distortionWet.connect(panner);
+
+      // Flanger
+      dryMix.connect(flangerDry);
+      dryMix.connect(flangerDelay);
+      flangerDelay.connect(flangerFeedback);
+      flangerFeedback.connect(flangerDelay);
+      flangerDelay.connect(flangerWet);
+      flangerWet.connect(panner);
+
+      panner.connect(gainNode);
+      gainNode.connect(analyserNode);
+      analyserNode.connect(this.masterGain!);
+
+      this.trackNodesMap.set(track.id, {
+        inputNode,
+        eqLow,
+        eqMid,
+        eqHigh,
+        compressor,
+        delayNode,
+        delayFeedback,
+        delayMix,
+        dryMix,
+        advDelayNode,
+        advDelayFeedback,
+        advDelayFilter,
+        advDelayWet,
+        advDelayDry,
+        distortionWaveShaper,
+        distortionToneFilter,
+        distortionWet,
+        distortionDry,
+        flangerDelay,
+        flangerLfo,
+        flangerLfoGain,
+        flangerFeedback,
+        flangerWet,
+        flangerDry,
+        panner,
+        gainNode,
+        analyserNode,
+        activeSources: [],
+      });
+    } catch (err) {
+      console.warn(`[AudioEngine] Erro ao configurar canal ${track.id}:`, err);
+    }
   }
 
   public updateTrackParams(track: AudioTrack) {
     const nodes = this.trackNodesMap.get(track.id);
     if (!nodes || !this.ctx) return;
 
+    const plugins = track.plugins || ({} as any);
+
     // Gain & Mute
-    nodes.gainNode.gain.setTargetAtTime(track.isMuted ? 0 : track.volume, this.ctx.currentTime, 0.02);
-
-    // Pan
-    nodes.panner.pan.setTargetAtTime(track.pan, this.ctx.currentTime, 0.02);
-
-    // EQ
-    const eq = track.plugins.eq;
-    nodes.eqLow.frequency.setTargetAtTime(eq.lowFreq, this.ctx.currentTime, 0.02);
-    nodes.eqLow.gain.setTargetAtTime(eq.enabled ? eq.lowGain : 0, this.ctx.currentTime, 0.02);
-
-    nodes.eqMid.frequency.setTargetAtTime(eq.midFreq, this.ctx.currentTime, 0.02);
-    nodes.eqMid.gain.setTargetAtTime(eq.enabled ? eq.midGain : 0, this.ctx.currentTime, 0.02);
-    nodes.eqMid.Q.setTargetAtTime(eq.midQ, this.ctx.currentTime, 0.02);
-
-    nodes.eqHigh.frequency.setTargetAtTime(eq.highFreq, this.ctx.currentTime, 0.02);
-    nodes.eqHigh.gain.setTargetAtTime(eq.enabled ? eq.highGain : 0, this.ctx.currentTime, 0.02);
-
-    // Compressor
-    const comp = track.plugins.compressor;
-    if (comp.enabled) {
-      nodes.compressor.threshold.setTargetAtTime(comp.threshold, this.ctx.currentTime, 0.02);
-      nodes.compressor.ratio.setTargetAtTime(comp.ratio, this.ctx.currentTime, 0.02);
-      nodes.compressor.attack.setTargetAtTime(comp.attack, this.ctx.currentTime, 0.02);
-      nodes.compressor.release.setTargetAtTime(comp.release, this.ctx.currentTime, 0.02);
+    if (nodes.gainNode) {
+      nodes.gainNode.gain.setTargetAtTime(track.isMuted ? 0 : (track.volume ?? 1), this.ctx.currentTime, 0.02);
     }
 
-    // Delay
-    const delay = track.plugins.delayReverb;
-    nodes.delayNode.delayTime.setTargetAtTime(delay.delayTime, this.ctx.currentTime, 0.02);
-    nodes.delayFeedback.gain.setTargetAtTime(delay.feedback, this.ctx.currentTime, 0.02);
-    nodes.delayMix.gain.setTargetAtTime(delay.enabled ? delay.mix : 0, this.ctx.currentTime, 0.02);
+    // Pan
+    if (nodes.panner) {
+      nodes.panner.pan.setTargetAtTime(track.pan ?? 0, this.ctx.currentTime, 0.02);
+    }
+
+    // EQ
+    const eq = plugins.eq;
+    if (eq && nodes.eqLow) {
+      nodes.eqLow.frequency.setTargetAtTime(eq.lowFreq ?? 100, this.ctx.currentTime, 0.02);
+      nodes.eqLow.gain.setTargetAtTime(eq.enabled ? (eq.lowGain ?? 0) : 0, this.ctx.currentTime, 0.02);
+    }
+    if (eq && nodes.eqMid) {
+      nodes.eqMid.frequency.setTargetAtTime(eq.midFreq ?? 1000, this.ctx.currentTime, 0.02);
+      nodes.eqMid.gain.setTargetAtTime(eq.enabled ? (eq.midGain ?? 0) : 0, this.ctx.currentTime, 0.02);
+      nodes.eqMid.Q.setTargetAtTime(eq.midQ ?? 1, this.ctx.currentTime, 0.02);
+    }
+    if (eq && nodes.eqHigh) {
+      nodes.eqHigh.frequency.setTargetAtTime(eq.highFreq ?? 8000, this.ctx.currentTime, 0.02);
+      nodes.eqHigh.gain.setTargetAtTime(eq.enabled ? (eq.highGain ?? 0) : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Compressor
+    const comp = plugins.compressor;
+    if (comp && nodes.compressor && comp.enabled) {
+      nodes.compressor.threshold.setTargetAtTime(comp.threshold ?? -20, this.ctx.currentTime, 0.02);
+      nodes.compressor.ratio.setTargetAtTime(comp.ratio ?? 3, this.ctx.currentTime, 0.02);
+      nodes.compressor.attack.setTargetAtTime(comp.attack ?? 0.02, this.ctx.currentTime, 0.02);
+      nodes.compressor.release.setTargetAtTime(comp.release ?? 0.25, this.ctx.currentTime, 0.02);
+    }
+
+    // Reverb/Delay
+    const delay = plugins.delayReverb;
+    if (delay && nodes.delayNode) {
+      nodes.delayNode.delayTime.setTargetAtTime(delay.delayTime ?? 0.3, this.ctx.currentTime, 0.02);
+      nodes.delayFeedback.gain.setTargetAtTime(delay.feedback ?? 0.2, this.ctx.currentTime, 0.02);
+      nodes.delayMix.gain.setTargetAtTime(delay.enabled ? (delay.mix ?? 0.1) : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Advanced Delay
+    const advDelay = plugins.delay;
+    if (advDelay && nodes.advDelayNode) {
+      nodes.advDelayNode.delayTime.setTargetAtTime((advDelay.delayMs ?? 250) / 1000, this.ctx.currentTime, 0.02);
+      nodes.advDelayFeedback.gain.setTargetAtTime(advDelay.feedback ?? 0.3, this.ctx.currentTime, 0.02);
+      nodes.advDelayFilter.frequency.setTargetAtTime(advDelay.cutoff ?? 4000, this.ctx.currentTime, 0.02);
+      nodes.advDelayWet.gain.setTargetAtTime(advDelay.enabled ? (advDelay.mix ?? 0.2) : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Distortion / Drive
+    const dist = plugins.distortion;
+    if (dist && nodes.distortionWaveShaper) {
+      nodes.distortionWaveShaper.curve = this.makeDistortionCurve(
+        dist.enabled ? (dist.drive ?? 0) : 0, dist.mode ?? 'soft'
+      );
+      nodes.distortionToneFilter.frequency.setTargetAtTime(dist.tone ?? 3000, this.ctx.currentTime, 0.02);
+      nodes.distortionWet.gain.setTargetAtTime(dist.enabled ? 0.7 : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Flanger
+    const fl = plugins.flanger;
+    if (fl && nodes.flangerLfo) {
+      nodes.flangerLfo.frequency.setTargetAtTime(fl.rate ?? 0.5, this.ctx.currentTime, 0.02);
+      nodes.flangerLfoGain.gain.setTargetAtTime((fl.depth ?? 0.5) * 0.003, this.ctx.currentTime, 0.02);
+      nodes.flangerFeedback.gain.setTargetAtTime(fl.enabled ? (fl.feedback ?? 0.3) : 0, this.ctx.currentTime, 0.02);
+      nodes.flangerWet.gain.setTargetAtTime(fl.enabled ? (fl.mix ?? 0.2) : 0, this.ctx.currentTime, 0.02);
+    }
   }
 
-  public play(tracks: AudioTrack[]) {
+  // ── Distortion curve helper ────────────────────────────────────────────────
+  private makeDistortionCurve(drive: number, mode: 'soft' | 'hard' | 'fuzz' = 'soft'): Float32Array<ArrayBuffer> {
+    const n = 512;
+    const buf = new ArrayBuffer(n * 4);
+    const curve = new Float32Array(buf);
+    const k = drive / 100;
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      if (drive === 0) {
+        curve[i] = x;
+      } else if (mode === 'soft') {
+        curve[i] = Math.tanh(x * (1 + k * 3));
+      } else if (mode === 'hard') {
+        curve[i] = Math.max(-1, Math.min(1, x * (1 + k * 4)));
+      } else {
+        // fuzz
+        curve[i] = x > 0 ? 1 - Math.exp(-x * (1 + k * 3)) : -(1 - Math.exp(x * (1 + k * 3)));
+      }
+    }
+    return curve as unknown as Float32Array<ArrayBuffer>;
+  }
+
+  public async play(tracks: AudioTrack[]) {
     this.init();
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      try {
+        await this.ctx.resume();
+      } catch (err) {
+        console.warn('[AudioEngine] Context resume deferred:', err);
+      }
     }
     if (this.isPlaying) return;
 
+    this.lastPlayedTracks = tracks;
     const ctx = this.getContext();
     this.playbackStartTime = ctx.currentTime - this.currentTime;
     this.isPlaying = true;
 
     // Schedule audio playback for each clip
-    tracks.forEach(track => {
-      this.setupTrack(track);
-      const nodes = this.trackNodesMap.get(track.id);
-      if (!nodes) return;
+    try {
+      tracks.forEach(track => {
+        this.setupTrack(track);
+        const nodes = this.trackNodesMap.get(track.id);
+        if (!nodes) return;
 
-      // Stop any prior active sources
-      nodes.activeSources.forEach(s => {
-        try { s.stop(); s.disconnect(); } catch {}
-      });
-      nodes.activeSources = [];
+        // Stop any prior active sources
+        nodes.activeSources.forEach(s => {
+          try { s.stop(); s.disconnect(); } catch {}
+        });
+        nodes.activeSources = [];
 
-      track.clips.forEach(clip => {
-        if (!clip.audioBuffer) return;
+        track.clips.forEach(clip => {
+          if (!clip.audioBuffer) return;
 
-        const clipStartOnTimeline = clip.startTime;
-        const clipEndOnTimeline = clip.startTime + clip.duration;
+          const clipStartOnTimeline = clip.startTime;
+          const clipEndOnTimeline = clip.startTime + clip.duration;
 
-        // Check if clip is within current playback window
-        if (clipEndOnTimeline > this.currentTime) {
-          const source = ctx.createBufferSource();
-          source.buffer = clip.audioBuffer;
-          source.connect(nodes.inputNode);
+          // Check if clip is within current playback window
+          if (clipEndOnTimeline > this.currentTime) {
+            const source = ctx.createBufferSource();
+            source.buffer = clip.audioBuffer;
+            source.connect(nodes.inputNode);
 
-          let when = 0;
-          let offset = clip.offset;
-          let duration = clip.duration;
+            let when = 0;
+            let offset = clip.offset ?? 0;
+            let duration = clip.duration;
 
-          if (this.currentTime <= clipStartOnTimeline) {
-            when = ctx.currentTime + (clipStartOnTimeline - this.currentTime);
-          } else {
-            // Already inside the clip
-            when = ctx.currentTime;
-            const diff = this.currentTime - clipStartOnTimeline;
-            offset += diff;
-            duration -= diff;
+            if (this.currentTime <= clipStartOnTimeline) {
+              when = ctx.currentTime + (clipStartOnTimeline - this.currentTime);
+            } else {
+              // Already inside the clip
+              when = ctx.currentTime;
+              const diff = this.currentTime - clipStartOnTimeline;
+              offset += diff;
+              duration -= diff;
+            }
+
+            if (duration > 0) {
+              source.start(when, offset, duration);
+              nodes.activeSources.push(source);
+            }
           }
-
-          if (duration > 0) {
-            source.start(when, offset, duration);
-            nodes.activeSources.push(source);
-          }
-        }
+        });
       });
-    });
+    } catch (err) {
+      console.warn('[AudioEngine] Erro ao agendar reprodução:', err);
+    }
 
     if (this.isMetronomeActive) {
       this.startMetronome();
@@ -300,7 +504,10 @@ export class AudioEngine {
     this.stopSources();
     this.isPlaying = false;
     this.stopMetronome();
-    if (this.animFrameId) cancelAnimationFrame(this.animFrameId);
+    if (this.animFrameId) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
   }
 
   public stop() {
@@ -309,10 +516,18 @@ export class AudioEngine {
     if (this.onTimeUpdateCallback) {
       this.onTimeUpdateCallback(0);
     }
+    this.timeUpdateListeners.forEach((cb) => {
+      try { cb(0); } catch {}
+    });
+  }
+
+  public getCurrentTime(): number {
+    return this.currentTime;
   }
 
   public seek(time: number, tracks?: AudioTrack[]) {
     const wasPlaying = this.isPlaying;
+    const tracksToPlay = tracks || this.lastPlayedTracks;
     if (wasPlaying) {
       this.pause();
     }
@@ -320,9 +535,37 @@ export class AudioEngine {
     if (this.onTimeUpdateCallback) {
       this.onTimeUpdateCallback(this.currentTime);
     }
-    if (wasPlaying && tracks) {
-      this.play(tracks);
+    this.timeUpdateListeners.forEach((cb) => {
+      try { cb(this.currentTime); } catch {}
+    });
+    if (wasPlaying && tracksToPlay && tracksToPlay.length > 0) {
+      this.play(tracksToPlay);
     }
+  }
+
+  // --- Loop Controls ---
+  public setLoop(enabled: boolean, start?: number, end?: number) {
+    this.isLooping = enabled;
+    if (start !== undefined) this.loopStart = Math.max(0, start);
+    if (end !== undefined) this.loopEnd = Math.max(this.loopStart + 0.1, end);
+  }
+
+  public setLoopRegion(start: number, end: number) {
+    this.loopStart = Math.max(0, start);
+    this.loopEnd = Math.max(this.loopStart + 0.1, end);
+  }
+
+  public toggleLoop(): boolean {
+    this.isLooping = !this.isLooping;
+    return this.isLooping;
+  }
+
+  public getIsLooping(): boolean {
+    return this.isLooping;
+  }
+
+  public getLoopRegion(): { start: number; end: number } {
+    return { start: this.loopStart, end: this.loopEnd };
   }
 
   private stopSources() {
@@ -335,9 +578,13 @@ export class AudioEngine {
   }
 
   private startPlaybackTicker() {
+    if (this.animFrameId) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
     const tick = () => {
       if (!this.isPlaying || !this.ctx) return;
-      this.currentTime = this.ctx.currentTime - this.playbackStartTime;
+      this.currentTime = Math.max(0, this.ctx.currentTime - this.playbackStartTime);
 
       if (this.isLooping && this.currentTime >= this.loopEnd) {
         this.seek(this.loopStart);
@@ -347,6 +594,9 @@ export class AudioEngine {
       if (this.onTimeUpdateCallback) {
         this.onTimeUpdateCallback(this.currentTime);
       }
+      this.timeUpdateListeners.forEach((cb) => {
+        try { cb(this.currentTime); } catch {}
+      });
       this.animFrameId = requestAnimationFrame(tick);
     };
     this.animFrameId = requestAnimationFrame(tick);
@@ -507,6 +757,43 @@ export class AudioEngine {
       stream = dest.stream;
     }
 
+    // Connect stream to Web Audio Analyser for live waveform visualization on timeline
+    try {
+      const ctx = this.getContext();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      this.recordingSourceNode = ctx.createMediaStreamSource(stream);
+      this.recordingAnalyser = ctx.createAnalyser();
+      this.recordingAnalyser.fftSize = 512;
+      this.recordingAnalyser.smoothingTimeConstant = 0.3;
+      this.recordingSourceNode.connect(this.recordingAnalyser);
+    } catch (e) {
+      console.warn('Could not initialize recording analyser:', e);
+    }
+
+    this.liveRecordingPeaks = [];
+    if (this.liveRecordingTimer) {
+      clearInterval(this.liveRecordingTimer);
+    }
+    const sampleBuffer = new Uint8Array(256);
+    this.liveRecordingTimer = window.setInterval(() => {
+      if (this.recordingAnalyser) {
+        this.recordingAnalyser.getByteTimeDomainData(sampleBuffer);
+        let peak = 0;
+        for (let i = 0; i < sampleBuffer.length; i++) {
+          const val = Math.abs(sampleBuffer[i] - 128) / 128;
+          if (val > peak) peak = val;
+        }
+        // Apply responsive gain boost so speech is visually clear on timeline
+        const boosted = Math.min(1, peak * 1.6);
+        this.liveRecordingPeaks.push(boosted);
+        if (this.onRecordingPeakCallback) {
+          this.onRecordingPeakCallback(this.liveRecordingPeaks, boosted);
+        }
+      }
+    }, 60);
+
     this.recordedChunks = [];
     this.mediaRecorder = new MediaRecorder(stream);
 
@@ -528,6 +815,16 @@ export class AudioEngine {
         reject(new Error('MediaRecorder not initialized'));
         return;
       }
+
+      if (this.liveRecordingTimer) {
+        clearInterval(this.liveRecordingTimer);
+        this.liveRecordingTimer = null;
+      }
+      if (this.recordingSourceNode) {
+        try { this.recordingSourceNode.disconnect(); } catch {}
+        this.recordingSourceNode = null;
+      }
+      this.recordingAnalyser = null;
 
       this.mediaRecorder.onstop = async () => {
         try {
@@ -573,6 +870,18 @@ export class AudioEngine {
       }
       this.virtualStreamDestination = null;
     });
+  }
+
+  public getRecordingAnalyser(): AnalyserNode | null {
+    return this.recordingAnalyser;
+  }
+
+  public getLiveRecordingPeaks(): number[] {
+    return this.liveRecordingPeaks;
+  }
+
+  public setRecordingPeakListener(callback: ((peaks: number[], currentLevel: number) => void) | null) {
+    this.onRecordingPeakCallback = callback;
   }
 
   // --- Audio File Decoding & Waveform Peak Extraction ---
