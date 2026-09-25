@@ -47,6 +47,7 @@ export const Mixer: React.FC<MixerProps> = ({
 
   const handleMasterVolumeChange = (vol: number) => {
     onUpdateMasterVolume(vol);
+    audioEngine.setMasterVolume(vol);
     if (masterLinked) {
       setMasterL(vol);
       setMasterR(vol);
@@ -58,6 +59,12 @@ export const Mixer: React.FC<MixerProps> = ({
     if (masterLinked) {
       setMasterR(vol);
       onUpdateMasterVolume(vol);
+      audioEngine.setMasterVolume(vol);
+    } else {
+      // In split mode: use average of L+R to drive the master gain
+      const avg = (vol + masterR) / 2;
+      onUpdateMasterVolume(avg);
+      audioEngine.setMasterVolume(avg);
     }
   };
 
@@ -66,6 +73,12 @@ export const Mixer: React.FC<MixerProps> = ({
     if (masterLinked) {
       setMasterL(vol);
       onUpdateMasterVolume(vol);
+      audioEngine.setMasterVolume(vol);
+    } else {
+      // In split mode: use average of L+R to drive the master gain
+      const avg = (masterL + vol) / 2;
+      onUpdateMasterVolume(avg);
+      audioEngine.setMasterVolume(avg);
     }
   };
 
@@ -77,6 +90,14 @@ export const Mixer: React.FC<MixerProps> = ({
       setMasterR(masterVolume);
     }
   };
+
+  // Sync masterL/R when masterVolume prop changes externally (e.g., from undo/redo or project load)
+  useEffect(() => {
+    if (masterLinked) {
+      setMasterL(masterVolume);
+      setMasterR(masterVolume);
+    }
+  }, [masterVolume, masterLinked]);
 
   const handleStartResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -207,7 +228,7 @@ export const Mixer: React.FC<MixerProps> = ({
                     type="range" min="-1" max="1" step="0.05" value={track.pan}
                     onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
                     onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
-                    className="w-12 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                    className="mixer-slider-cyan w-12"
                     title="Pan (Duplo clique para Centro)"
                   />
                   <span
@@ -320,7 +341,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
                   onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
-                  className="w-16 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400 flex-shrink-0"
+                  className="mixer-slider-cyan w-16 flex-shrink-0"
                   title="Pan"
                 />
                 <span className="text-[9px] font-mono font-bold text-neutral-400 w-8 text-center flex-shrink-0">
@@ -333,7 +354,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
                   onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
-                  className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-indigo-400 min-w-0"
+                  className="mixer-slider-indigo flex-1 min-w-0"
                   title={`Volume: ${Math.round(track.volume * 100)}%`}
                 />
                 <span className="text-[9px] font-mono font-bold text-neutral-300 w-12 text-right flex-shrink-0">
@@ -420,7 +441,7 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
             type="range" min="-1" max="1" step="0.05" value={pan}
             onChange={(e) => handlePanChange(parseFloat(e.target.value))}
             onDoubleClick={() => handlePanChange(0)}
-            className="w-12 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+            className="mixer-slider-cyan w-12"
             title="Pan (Duplo clique para Centro)"
           />
           <span className="w-5 text-[8.5px] font-mono text-cyan-300">
@@ -433,7 +454,7 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
             type="range" min="0" max="1.5" step="0.01" value={vol}
             onChange={(e) => handleVolChange(parseFloat(e.target.value))}
             onDoubleClick={() => handleVolChange(1.0)}
-            className="flex-1 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+            className="mixer-slider-cyan flex-1"
             title={`Volume: ${Math.round(vol * 100)}%`}
           />
           <span className="text-[10px] font-mono text-cyan-300 w-12 text-right font-bold">{volDb} dB</span>
@@ -462,7 +483,7 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
           type="range" min="-1" max="1" step="0.05" value={pan}
           onChange={(e) => handlePanChange(parseFloat(e.target.value))}
           onDoubleClick={() => handlePanChange(0)}
-          className="w-12 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+          className="mixer-slider-cyan w-12"
           title="Pan (Duplo clique para Centro)"
         />
         <span
@@ -569,7 +590,7 @@ const MasterStrip: React.FC<MasterStripProps> = ({
               type="range" min="0" max="1.5" step="0.01" value={masterVolume}
               onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
               onDoubleClick={() => onMasterVolumeChange(1.0)}
-              className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-indigo-400 min-w-0"
+              className="mixer-slider-indigo flex-1 min-w-0"
             />
             <span className="text-[9px] font-mono font-bold text-indigo-300 w-14 text-right flex-shrink-0">{masterDbLinked} dB</span>
           </>
@@ -581,7 +602,7 @@ const MasterStrip: React.FC<MasterStripProps> = ({
                 type="range" min="0" max="1.5" step="0.01" value={masterL}
                 onChange={(e) => onMasterLChange(parseFloat(e.target.value))}
                 onDoubleClick={() => onMasterLChange(1.0)}
-                className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-rose-400 min-w-0"
+                className="mixer-slider-rose flex-1 min-w-0"
               />
               <span className="text-[9px] font-mono text-rose-300 w-10 text-right flex-shrink-0">{masterDbL}dB</span>
             </div>
@@ -591,7 +612,7 @@ const MasterStrip: React.FC<MasterStripProps> = ({
                 type="range" min="0" max="1.5" step="0.01" value={masterR}
                 onChange={(e) => onMasterRChange(parseFloat(e.target.value))}
                 onDoubleClick={() => onMasterRChange(1.0)}
-                className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400 min-w-0"
+                className="mixer-slider-cyan flex-1 min-w-0"
               />
               <span className="text-[9px] font-mono text-cyan-300 w-10 text-right flex-shrink-0">{masterDbR}dB</span>
             </div>

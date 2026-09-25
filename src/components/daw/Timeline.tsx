@@ -1581,7 +1581,7 @@ function sliceAudioBuffer(
                         setMetronomeVol(val);
                         audioEngine.setMetronomeVolume(val);
                       }}
-                      className="w-full h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                      className="mixer-slider-cyan w-full"
                       title="Volume do Metrônomo"
                     />
                   </div>
@@ -1609,7 +1609,7 @@ function sliceAudioBuffer(
                         setMetronomePan(0);
                         audioEngine.setMetronomePan(0);
                       }}
-                      className="w-full h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                      className="mixer-slider-cyan w-full"
                       title="Pan do Metrônomo (Duplo clique para Centro)"
                     />
                   </div>

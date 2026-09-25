@@ -349,8 +349,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
         {/* Instrument selector OR audio device (docked at the bottom) */}
         <div className="mt-auto" onClick={(e) => e.stopPropagation()}>
-          {track.isArmed ? (
-            // Show mic input selector when track is armed
+          {/* For instrument tracks: always show the instrument picker, even when armed */}
+          {/* For pure audio tracks: show mic selector when armed */}
+          {track.isArmed && !track.viPresetId && !track.instrument ? (
+            // Audio track armed: show mic input selector
             <select
               value={track.inputDeviceId || ''}
               onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
@@ -373,6 +375,13 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             </select>
           ) : (
             <div className="relative">
+              {/* Armed instrument track badge */}
+              {track.isArmed && (track.viPresetId || track.instrument) && (
+                <div className="mb-0.5 px-1.5 py-0.5 rounded bg-red-900/40 border border-red-500/40 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+                  <span className="text-[8px] font-bold text-red-300 truncate">Gravando Instrumento</span>
+                </div>
+              )}
               <div className="flex items-center gap-1">
                 <button
                   ref={pickerBtnRef}
