@@ -143,7 +143,7 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
               <h3 className="text-white font-semibold text-sm mb-1 truncate">{p.name}</h3>
               <div className="flex items-center gap-3 text-xs text-neutral-500 mb-3">
                 <span className="flex items-center gap-1">
-                  <Music2 size={11} /> {p.tracks.length} pistas
+                  <Music2 size={11} /> {p.tracks?.length ?? 0} pistas
                 </span>
                 <span>{p.bpm} BPM</span>
               </div>

@@ -60,6 +60,13 @@ export function App() {
     if (currentView) {
       localStorage.setItem('sonority_current_view', currentView);
     }
+    // Parar reprodução e resetar reprodução imediatamente ao sair da DAW/estúdio
+    if (currentView !== 'studio') {
+      try {
+        audioEngine.stop();
+      } catch {}
+      setIsPlaying(false);
+    }
   }, [currentView]);
 
   // ─── Project State ───────────────────────────────────────────────────────────
@@ -387,6 +394,15 @@ export function App() {
     setCurrentTime(0);
   }, [stopAndSaveRecording]);
 
+  // Always stop audio when navigating away from studio
+  const navigateTo = useCallback((view: AppView) => {
+    if (view !== 'studio') {
+      audioEngine.pause();
+      setIsPlaying(false);
+    }
+    setCurrentView(view);
+  }, []);
+
   const handleSeek = useCallback(
     (time: number) => {
       audioEngine.seek(time, project.tracks);
@@ -470,7 +486,14 @@ export function App() {
     handleUpdateTrack({ ...track, plugins });
   };
 
-  const handleAddTrack = (config?: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => {
+  const handleAddTrack = (config?: {
+    name: string;
+    type: 'audio' | 'midi' | 'drums' | 'bass';
+    color: string;
+    groupId?: string;
+    groupName?: string;
+    groupColor?: string;
+  }) => {
     commitToHistory();
     const trackNumber = project.tracks.length + 1;
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
@@ -500,6 +523,9 @@ export function App() {
       isArmed: false,
       instrument: defaultInstrument,
       viPresetId: defaultVIPresetId,
+      groupId: config?.groupId,
+      groupName: config?.groupName,
+      groupColor: config?.groupColor,
       clips: [],
       plugins: {
         eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
@@ -511,7 +537,23 @@ export function App() {
         limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
       },
     };
-    setProject((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
+
+    setProject((prev) => {
+      let updatedGroups = prev.trackGroups ? [...prev.trackGroups] : [];
+      if (config?.groupId && config.groupName && !updatedGroups.some((g) => g.id === config.groupId)) {
+        updatedGroups.push({
+          id: config.groupId,
+          name: config.groupName,
+          color: config.groupColor || '#8b5cf6',
+          collapsed: false,
+        });
+      }
+      return {
+        ...prev,
+        tracks: [...prev.tracks, newTrack],
+        trackGroups: updatedGroups,
+      };
+    });
     setSelectedTrackId(newTrack.id);
   };
 
@@ -777,9 +819,9 @@ export function App() {
     return (
       <DashboardPage
         user={user}
-        onSelectMode={(mode) => setCurrentView(mode)}
+        onSelectMode={(mode) => navigateTo(mode)}
         onLogout={handleLogout}
-        onGoHome={() => setCurrentView('landing')}
+        onGoHome={() => navigateTo('landing')}
       />
     );
   }
@@ -788,7 +830,7 @@ export function App() {
   if (currentView === 'vs') {
     return (
       <VSProjectsPage 
-        onBack={() => setCurrentView('dashboard')} 
+        onBack={() => navigateTo('dashboard')} 
         onOpenProjectInDAW={handleOpenVSProjectInDAW}
       />
     );
@@ -798,7 +840,7 @@ export function App() {
   if (currentView === 'recording') {
     return (
       <RecordingProjectsPage
-        onBack={() => setCurrentView('dashboard')}
+        onBack={() => navigateTo('dashboard')}
         onOpenProject={(p) => {
           handleOpenProjectFromList(p);
         }}
@@ -898,17 +940,19 @@ export function App() {
         projectName={project.name}
         midiDeviceCount={midiDevices.length}
         projectMode={project.projectMode}
-        onBackToVS={() => setCurrentView('vs')}
+        onBackToVS={() => navigateTo('vs')}
         onOpenAIMaster={() => setIsAIMasterOpen(true)}
         onOpenExport={() => setIsExportOpen(true)}
         onSaveProject={handleSaveProject}
         onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenProfile={() => setCurrentView('profile')}
-        onGoHome={() => setCurrentView('dashboard')}
+        onOpenProfile={() => navigateTo('profile')}
+        onGoHome={() => navigateTo('dashboard')}
       />
 
       <Timeline
         tracks={project.tracks}
+        trackGroups={project.trackGroups}
+        onUpdateTrackGroups={(groups) => setProject((prev) => ({ ...prev, trackGroups: groups }))}
         currentTime={currentTime}
         bpm={project.bpm}
         selectedTrackId={selectedTrackId}

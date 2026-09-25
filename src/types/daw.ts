@@ -26,6 +26,9 @@ export interface AudioTrack {
   instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
   viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
   inputDeviceId?: string; // ID da interface de áudio ou microfone
+  groupId?: string; // ID do grupo/pasta (ex: 'group-song-1', 'group-drums')
+  groupName?: string; // Nome legível do grupo
+  groupColor?: string; // Cor do grupo
   clips: AudioClip[];
   plugins: TrackPlugins;
 }
@@ -96,6 +99,13 @@ export interface TrackPlugins {
   };
 }
 
+export interface TrackGroup {
+  id: string;
+  name: string;
+  color?: string;
+  collapsed?: boolean;
+}
+
 export interface ProjectData {
   id: string;
   userId?: string;
@@ -104,6 +114,7 @@ export interface ProjectData {
   timeSignature: string; // "4/4"
   duration: number; // timeline total duration in seconds
   tracks: AudioTrack[];
+  trackGroups?: TrackGroup[];
   createdAt: string;
   updatedAt: string;
   projectMode?: 'vs' | 'recording'; // NEW: mode tag

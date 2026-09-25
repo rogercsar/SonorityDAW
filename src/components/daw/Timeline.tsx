@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { AudioTrack, AudioClip } from '../../types/daw';
+import { AudioTrack, AudioClip, TrackGroup } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
@@ -26,13 +26,29 @@ import {
   Copy,
   Clipboard,
   SkipBack,
-  SkipForward
+  SkipForward,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderPlus,
+  X
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
+
+export interface GroupInfo {
+  id: string;
+  name: string;
+  color: string;
+  trackIds: string[];
+}
+
+export type TimelineVisualItem =
+  | { type: 'group-header'; group: GroupInfo; isCollapsed: boolean }
+  | { type: 'track'; track: AudioTrack; group?: GroupInfo; isInGroup: boolean };
 
 interface TimelineProps {
   tracks: AudioTrack[];
@@ -44,7 +60,16 @@ interface TimelineProps {
   onDeleteTrack: (trackId: string) => void;
   onDeleteTracks?: (trackIds: string[]) => void;
   onDuplicateTrack: (track: AudioTrack) => void;
-  onAddTrackWithPreset: (config: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => void;
+  onAddTrackWithPreset: (config: {
+    name: string;
+    type: 'audio' | 'midi' | 'drums' | 'bass';
+    color: string;
+    groupId?: string;
+    groupName?: string;
+    groupColor?: string;
+  }) => void;
+  trackGroups?: TrackGroup[];
+  onUpdateTrackGroups?: (groups: TrackGroup[]) => void;
   onReorderTracks: (reorderedIds: string[]) => void;
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
@@ -105,6 +130,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDeleteTracks,
   onDuplicateTrack,
   onAddTrackWithPreset,
+  trackGroups = [],
+  onUpdateTrackGroups,
   onReorderTracks,
   onSeek,
   onOpenPlugins,
@@ -146,6 +173,89 @@ export const Timeline: React.FC<TimelineProps> = ({
   const getTrackHeight = useCallback((trackId: string) => {
     return trackHeights[trackId] ?? defaultTrackHeight;
   }, [trackHeights, defaultTrackHeight]);
+
+  // Track Groups state & visual ordering
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const toggleGroupCollapse = useCallback((groupId: string) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId],
+    }));
+  }, []);
+
+  const visualItems = React.useMemo<TimelineVisualItem[]>(() => {
+    const items: TimelineVisualItem[] = [];
+    const processedGroupIds = new Set<string>();
+
+    // 1. Process groups from trackGroups if defined
+    if (trackGroups && trackGroups.length > 0) {
+      for (const g of trackGroups) {
+        if (!processedGroupIds.has(g.id)) {
+          processedGroupIds.add(g.id);
+          const groupTracks = tracks.filter((t) => t.groupId === g.id);
+          const groupInfo: GroupInfo = {
+            id: g.id,
+            name: g.name,
+            color: g.color || '#8b5cf6',
+            trackIds: groupTracks.map((t) => t.id),
+          };
+          const isCollapsed = Boolean(collapsedGroups[g.id]);
+          items.push({ type: 'group-header', group: groupInfo, isCollapsed });
+          if (!isCollapsed) {
+            for (const gt of groupTracks) {
+              items.push({ type: 'track', track: gt, group: groupInfo, isInGroup: true });
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Process tracks and any remaining groups
+    for (const track of tracks) {
+      if (!track.groupId) {
+        items.push({ type: 'track', track, isInGroup: false });
+      } else if (!processedGroupIds.has(track.groupId)) {
+        processedGroupIds.add(track.groupId);
+        const groupTracks = tracks.filter((t) => t.groupId === track.groupId);
+        const groupInfo: GroupInfo = {
+          id: track.groupId,
+          name: track.groupName || 'Grupo',
+          color: track.groupColor || '#8b5cf6',
+          trackIds: groupTracks.map((t) => t.id),
+        };
+        const isCollapsed = Boolean(collapsedGroups[track.groupId]);
+        items.push({ type: 'group-header', group: groupInfo, isCollapsed });
+        if (!isCollapsed) {
+          for (const gt of groupTracks) {
+            items.push({ type: 'track', track: gt, group: groupInfo, isInGroup: true });
+          }
+        }
+      }
+    }
+    return items;
+  }, [tracks, trackGroups, collapsedGroups]);
+
+  const existingGroups = React.useMemo(() => {
+    const map = new Map<string, { id: string; name: string; color: string }>();
+    if (trackGroups) {
+      trackGroups.forEach((g) => {
+        map.set(g.id, { id: g.id, name: g.name, color: g.color || '#8b5cf6' });
+      });
+    }
+    tracks.forEach((t) => {
+      if (t.groupId) {
+        if (!map.has(t.groupId)) {
+          map.set(t.groupId, {
+            id: t.groupId,
+            name: t.groupName || 'Grupo',
+            color: t.groupColor || '#8b5cf6',
+          });
+        }
+      }
+    });
+    return Array.from(map.values());
+  }, [tracks, trackGroups]);
 
   // Snapping & Anchors State
   const [isSnapEnabled, setIsSnapEnabled] = useState(true);
@@ -458,6 +568,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   // Add Track Modal State
   const [isAddTrackOpen, setIsAddTrackOpen] = useState(false);
+  const [addTrackTargetGroupId, setAddTrackTargetGroupId] = useState<string | undefined>(undefined);
 
   // Metronome Track Channel State (Volume & Pan)
   const [metronomeVol, setMetronomeVol] = useState(audioEngine.getMetronomeVolume());
@@ -502,6 +613,95 @@ export const Timeline: React.FC<TimelineProps> = ({
     setDragOverTrackId(null);
     dragSrcIdRef.current = null;
   };
+
+  // --- Track Group Handlers ---
+  const handleGroupMute = useCallback((groupTrackIds: string[]) => {
+    const groupTracks = tracks.filter((t) => groupTrackIds.includes(t.id));
+    const allMuted = groupTracks.every((t) => t.isMuted);
+    groupTracks.forEach((t) => {
+      onUpdateTrack({ ...t, isMuted: !allMuted });
+    });
+  }, [tracks, onUpdateTrack]);
+
+  const handleGroupSolo = useCallback((groupTrackIds: string[]) => {
+    const groupTracks = tracks.filter((t) => groupTrackIds.includes(t.id));
+    const allSoloed = groupTracks.every((t) => t.isSoloed);
+    groupTracks.forEach((t) => {
+      onUpdateTrack({ ...t, isSoloed: !allSoloed });
+    });
+  }, [tracks, onUpdateTrack]);
+
+  const handleUngroup = useCallback((groupId: string) => {
+    showConfirm(
+      'Desagrupar Faixas',
+      'Deseja remover as faixas deste grupo mantendo todas as gravações e áudios intactos?',
+      () => {
+        tracks.filter((t) => t.groupId === groupId).forEach((t) => {
+          onUpdateTrack({
+            ...t,
+            groupId: undefined,
+            groupName: undefined,
+            groupColor: undefined,
+          });
+        });
+      }
+    );
+  }, [tracks, showConfirm, onUpdateTrack]);
+
+  const handleRenameGroup = useCallback((group: GroupInfo) => {
+    showPrompt(
+      'Renomear Grupo',
+      'Novo nome do grupo:',
+      group.name,
+      (newName: string) => {
+        if (!newName || !newName.trim()) return;
+        tracks.filter((t) => t.groupId === group.id).forEach((t) => {
+          onUpdateTrack({
+            ...t,
+            groupName: newName.trim(),
+          });
+        });
+      }
+    );
+  }, [tracks, showPrompt, onUpdateTrack]);
+
+  const handleCreateGroup = useCallback(() => {
+    showPrompt(
+      'Criar Grupo de Faixas',
+      'Nome do grupo (ex: Bateria, Vozes, Guitarras, Metais):',
+      'Novo Grupo',
+      (name: string) => {
+        if (!name || !name.trim()) return;
+
+        const groupId = `group-${Date.now()}`;
+        const groupColors = ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
+        const groupColor = groupColors[Math.floor(Math.random() * groupColors.length)];
+
+        const targetIds = selectedTrackIds.size > 0 
+          ? Array.from(selectedTrackIds) 
+          : selectedTrackId ? [selectedTrackId] : [];
+
+        if (targetIds.length > 0) {
+          tracks.forEach((t) => {
+            if (targetIds.includes(t.id)) {
+              onUpdateTrack({
+                ...t,
+                groupId,
+                groupName: name.trim(),
+                groupColor,
+              });
+            }
+          });
+        } else {
+          onAddTrackWithPreset({
+            name: `Faixa 1 (${name.trim()})`,
+            type: 'audio',
+            color: groupColor,
+          });
+        }
+      }
+    );
+  }, [tracks, selectedTrackIds, selectedTrackId, showPrompt, onUpdateTrack, onAddTrackWithPreset]);
 
   // --- Synchronized Vertical Scrolling between Headers and Lanes ---
   const isSyncingScrollRef = useRef(false);
@@ -1543,6 +1743,16 @@ function sliceAudioBuffer(
             </div>
           )}
 
+          {/* Create Track Group Button */}
+          <button
+            onClick={handleCreateGroup}
+            className="px-3 py-1.5 bg-violet-600/30 hover:bg-violet-600/50 text-violet-200 border border-violet-500/40 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-xs transition-colors"
+            title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
+          >
+            <FolderPlus className="w-3.5 h-3.5 text-violet-400" />
+            <span className="hidden sm:inline">Criar Grupo</span>
+          </button>
+
           {/* Add Track Button (Minimalist & Sleek) */}
           <button
             onClick={() => setIsAddTrackOpen(true)}
@@ -1696,7 +1906,88 @@ function sliceAudioBuffer(
               </div>
             )}
 
-            {tracks.map((track) => {
+            {visualItems.map((item) => {
+              if (item.type === 'group-header') {
+                return (
+                  <div
+                    key={`gh-${item.group.id}`}
+                    style={{ height: '36px' }}
+                    className="border-b border-zinc-800 bg-zinc-900/90 hover:bg-zinc-900 flex items-center justify-between px-2.5 flex-shrink-0 relative select-none transition-colors group cursor-pointer"
+                    onClick={() => toggleGroupCollapse(item.group.id)}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleGroupCollapse(item.group.id);
+                        }}
+                        className="p-0.5 text-zinc-400 hover:text-white rounded transition-colors"
+                        title={item.isCollapsed ? 'Expandir grupo de faixas' : 'Recolher grupo de faixas'}
+                      >
+                        {item.isCollapsed ? (
+                          <ChevronRight size={14} className="text-zinc-400" />
+                        ) : (
+                          <ChevronDown size={14} className="text-violet-400" />
+                        )}
+                      </button>
+                      <div
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: item.group.color }}
+                      />
+                      <span
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          handleRenameGroup(item.group);
+                        }}
+                        className="text-xs font-bold text-white truncate max-w-[130px]"
+                        title={`${item.group.name} (Duplo clique para renomear)`}
+                      >
+                        {item.group.name}
+                      </span>
+                      <span className="text-[9px] font-mono text-zinc-400 bg-zinc-800 px-1 py-0.2 rounded shrink-0">
+                        {item.group.trackIds.length}
+                      </span>
+                    </div>
+
+                    {/* Group quick actions */}
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => {
+                          setAddTrackTargetGroupId(item.group.id);
+                          setIsAddTrackOpen(true);
+                        }}
+                        className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-violet-400 hover:text-white hover:bg-violet-600/50 border border-violet-700/60 transition-colors"
+                        title={`Adicionar faixa dentro de "${item.group.name}"`}
+                      >
+                        <Plus size={11} />
+                      </button>
+                      <button
+                        onClick={() => handleGroupMute(item.group.trackIds)}
+                        className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-zinc-400 hover:text-rose-400 border border-zinc-700/60 transition-colors"
+                        title="Mute em todas as faixas do grupo"
+                      >
+                        M
+                      </button>
+                      <button
+                        onClick={() => handleGroupSolo(item.group.trackIds)}
+                        className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-zinc-400 hover:text-amber-400 border border-zinc-700/60 transition-colors"
+                        title="Solo em todas as faixas do grupo"
+                      >
+                        S
+                      </button>
+                      <button
+                        onClick={() => handleUngroup(item.group.id)}
+                        className="p-0.5 text-zinc-500 hover:text-rose-400 rounded transition-colors"
+                        title="Desagrupar faixas"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const track = item.track;
               const h = getTrackHeight(track.id);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
@@ -1710,6 +2001,13 @@ function sliceAudioBuffer(
                   onDrop={(e) => handleTrackDrop(e, track.id)}
                   onDragEnd={handleTrackDragEnd}
                 >
+                  {/* Left indicator for grouped tracks */}
+                  {item.isInGroup && (
+                    <div
+                      className="absolute left-0 top-0 bottom-0 w-1 z-10 pointer-events-none"
+                      style={{ backgroundColor: item.group?.color || '#8b5cf6' }}
+                    />
+                  )}
                   {/* Drag-over indicator bar */}
                   {dragOverTrackId === track.id && (
                     <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
@@ -1972,8 +2270,53 @@ function sliceAudioBuffer(
               </div>
             )}
 
-            {/* Track Rows */}
-            {tracks.map((track) => {
+            {/* Track Rows & Group Lanes */}
+            {visualItems.map((item) => {
+              if (item.type === 'group-header') {
+                return (
+                  <div
+                    key={`gl-${item.group.id}`}
+                    style={{
+                      height: '36px',
+                      width: `${timelineWidth}px`,
+                      backgroundColor: `${item.group.color}14`,
+                    }}
+                    className="border-b border-zinc-800/80 relative flex items-center overflow-hidden select-none cursor-pointer group hover:bg-white/[0.04] transition-colors"
+                    onClick={() => toggleGroupCollapse(item.group.id)}
+                    title={item.isCollapsed ? 'Grupo recolhido — clique para expandir faixas' : 'Clique para recolher grupo de faixas'}
+                  >
+                    {/* Mini summary pills of clips in this group */}
+                    {tracks
+                      .filter((t) => item.group.trackIds.includes(t.id))
+                      .flatMap((t) => t.clips.map((c) => ({ ...c, trackColor: t.color })))
+                      .map((clip) => {
+                        const left = clip.startTime * pixelsPerSecond;
+                        const width = Math.max(16, clip.duration * pixelsPerSecond);
+                        return (
+                          <div
+                            key={`mini-clip-${clip.id}`}
+                            className="absolute top-1.5 bottom-1.5 rounded-sm opacity-85 hover:opacity-100 border border-white/20 px-1.5 text-[8px] font-mono text-white truncate flex items-center shadow-xs"
+                            style={{
+                              left: `${left}px`,
+                              width: `${width}px`,
+                              backgroundColor: clip.trackColor || item.group.color,
+                            }}
+                            title={`${clip.name} (${clip.duration.toFixed(1)}s)`}
+                          >
+                            <span className="truncate">{clip.name}</span>
+                          </div>
+                        );
+                      })}
+                    {item.isCollapsed && (
+                      <div className="absolute right-4 text-[10px] text-zinc-400 font-mono bg-zinc-950/80 px-2 py-0.5 rounded border border-white/10 pointer-events-none">
+                        {item.group.trackIds.length} faixas recolhidas (áudio ativo)
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              const track = item.track;
               const h = getTrackHeight(track.id);
               const waveformHeight = Math.max(20, h - 36);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
@@ -2261,10 +2604,43 @@ function sliceAudioBuffer(
       {/* Add Track Modal */}
       <AddTrackModal
         isOpen={isAddTrackOpen}
-        onClose={() => setIsAddTrackOpen(false)}
+        onClose={() => {
+          setIsAddTrackOpen(false);
+          setAddTrackTargetGroupId(undefined);
+        }}
+        existingGroups={existingGroups}
+        initialGroupId={addTrackTargetGroupId}
         onAddTrack={(config) => {
           onAddTrackWithPreset(config);
-          showAlert('Faixa Criada', `A faixa "${config.name}" foi adicionada à sua sessão.`, 'success');
+          showAlert(
+            config.groupId ? 'Faixa Adicionada ao Grupo' : 'Faixa Criada',
+            config.groupId
+              ? `A faixa "${config.name}" foi adicionada ao grupo "${config.groupName || 'Grupo'}".`
+              : `A faixa "${config.name}" foi adicionada à sua sessão.`,
+            'success'
+          );
+        }}
+        onCreateGroup={(groupConfig) => {
+          if (onUpdateTrackGroups && trackGroups) {
+            const newGroup: TrackGroup = {
+              id: `group-${Date.now()}`,
+              name: groupConfig.name,
+              color: groupConfig.color,
+              collapsed: false,
+            };
+            onUpdateTrackGroups([...trackGroups, newGroup]);
+            showAlert('Grupo Criado', `O grupo "${groupConfig.name}" foi criado. Você já pode adicionar faixas a ele!`, 'success');
+          } else {
+            onAddTrackWithPreset({
+              name: `Faixa 1 (${groupConfig.name})`,
+              type: 'audio',
+              color: groupConfig.color,
+              groupId: `group-${Date.now()}`,
+              groupName: groupConfig.name,
+              groupColor: groupConfig.color,
+            });
+            showAlert('Grupo Criado', `O grupo "${groupConfig.name}" foi criado com sucesso!`, 'success');
+          }
         }}
       />
     </div>

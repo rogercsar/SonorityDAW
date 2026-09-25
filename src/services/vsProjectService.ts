@@ -152,15 +152,19 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
   const dawTracks: AudioTrack[] = [];
   let songStartTime = 0;
   let maxTimelineDuration = 60;
+  const songColors = ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#14b8a6', '#f97316'];
 
   // Processa cada música do setlist do projeto VS
   vsProject.tracks.forEach((song, songIdx) => {
     const isMultitrack = Boolean(song.isMultitrack && song.stems && song.stems.length > 0);
     const songDuration = song.duration || 60;
+    const songGroupId = `group-${song.id}`;
+    const songGroupName = vsProject.tracks.length > 1 ? `${songIdx + 1}. ${song.name}` : song.name;
+    const songColor = songColors[songIdx % songColors.length];
 
     if (isMultitrack && song.stems) {
       // Cria uma pista na DAW para cada stem (Click, Guia, Bateria, Baixo, Teclados, etc.)
-      song.stems.forEach((stem, stemIdx) => {
+      song.stems.forEach((stem) => {
         const buffer = stem.audioBuffer || getVSBufferCache(stem.id);
         const stemDuration = stem.duration || buffer?.duration || songDuration;
         const stemType = stem.type || detectStemType(stem.name || stem.originalFileName);
@@ -186,13 +190,16 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
 
         dawTracks.push({
           id: stem.id,
-          name: vsProject.tracks.length > 1 ? `[${songIdx + 1}] ${stem.name}` : stem.name,
+          name: stem.name,
           color: stem.color || config.color,
           volume: stem.volume ?? 1.0,
           pan: stem.pan ?? config.defaultPan,
           isMuted: stem.isMuted ?? false,
           isSoloed: stem.isSoloed ?? false,
           isArmed: false,
+          groupId: songGroupId,
+          groupName: songGroupName,
+          groupColor: songColor,
           clips: [clip],
           plugins: { ...defaultPlugins },
         });
@@ -216,13 +223,16 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
 
       dawTracks.push({
         id: song.id,
-        name: vsProject.tracks.length > 1 ? `[${songIdx + 1}] ${song.name}` : song.name,
-        color: '#8b5cf6',
+        name: song.name,
+        color: songColor,
         volume: 1.0,
         pan: 0,
         isMuted: false,
         isSoloed: false,
         isArmed: false,
+        groupId: songGroupId,
+        groupName: songGroupName,
+        groupColor: songColor,
         clips: [clip],
         plugins: { ...defaultPlugins },
       });
@@ -235,6 +245,13 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
     }
   });
 
+  const trackGroups = vsProject.tracks.map((song, songIdx) => ({
+    id: `group-${song.id}`,
+    name: vsProject.tracks.length > 1 ? `${songIdx + 1}. ${song.name}` : song.name,
+    color: songColors[songIdx % songColors.length],
+    collapsed: false,
+  }));
+
   return {
     id: vsProject.id,
     name: vsProject.name || 'Projeto VS Multitrack',
@@ -242,6 +259,7 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
     timeSignature: '4/4',
     duration: Math.max(64, Math.ceil(maxTimelineDuration)),
     projectMode: 'vs',
+    trackGroups,
     tracks: dawTracks.length > 0 ? dawTracks : [
       {
         id: `track-${Date.now()}-1`,

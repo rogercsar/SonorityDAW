@@ -9,7 +9,7 @@ import { VSNewProjectWizard } from './VSNewProjectWizard';
 import { VSPlayer } from './VSPlayer';
 import {
   Plus, Music, ChevronLeft, Trash2, Copy, Play,
-  Clock, Calendar, MoreVertical, Zap, Layers, Layout
+  Clock, Calendar, MoreVertical, Zap, Layers, Layout, Edit
 } from 'lucide-react';
 
 interface VSProjectsPageProps {
@@ -17,12 +17,13 @@ interface VSProjectsPageProps {
   onOpenProjectInDAW?: (project: VSProject) => void;
 }
 
-type VSView = 'list' | 'new' | 'player';
+type VSView = 'list' | 'new' | 'edit' | 'player';
 
 export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPageProps) {
   const [view, setView] = useState<VSView>('list');
   const [projects, setProjects] = useState<VSProject[]>([]);
   const [activeProject, setActiveProject] = useState<VSProject | null>(null);
+  const [editingProject, setEditingProject] = useState<VSProject | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,11 +69,15 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
     return tracks.reduce((acc, t) => acc + (t.stems?.length || 1), 0);
   };
 
-  if (view === 'new') {
+  if (view === 'new' || view === 'edit') {
     return (
       <VSNewProjectWizard 
+        initialProject={view === 'edit' ? editingProject || undefined : undefined}
         onSave={handleSaveNew} 
-        onCancel={() => setView('list')} 
+        onCancel={() => {
+          setView('list');
+          setEditingProject(null);
+        }} 
       />
     );
   }
@@ -83,8 +88,8 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
         project={activeProject}
         onBack={() => setView('list')}
         onEditProject={(p) => {
-          setActiveProject(p);
-          setView('list');
+          setEditingProject(p);
+          setView('edit');
         }}
         onOpenInDAW={onOpenProjectInDAW}
       />
@@ -235,6 +240,16 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
                         <span>Player</span>
                       </button>
 
+                      {/* Editar Projeto */}
+                      <button
+                        onClick={() => { setEditingProject(p); setView('edit'); }}
+                        className="px-2.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white transition-colors text-xs font-semibold flex items-center gap-1.5"
+                        title="Editar Projeto (renomear, adicionar música, excluir, modificar BPMs)"
+                      >
+                        <Edit size={13} />
+                        <span className="hidden sm:inline">Editar</span>
+                      </button>
+
                       {/* Menu 3 Pontos */}
                       <div className="relative">
                         <button
@@ -245,6 +260,12 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
                         </button>
                         {menuOpenId === p.id && (
                           <div className="absolute right-0 bottom-full mb-1 w-36 bg-neutral-800 border border-white/10 rounded-xl shadow-xl overflow-hidden z-20">
+                            <button
+                              onClick={() => { setEditingProject(p); setView('edit'); setMenuOpenId(null); }}
+                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                            >
+                              <Edit size={13} /> Editar
+                            </button>
                             <button
                               onClick={() => handleDuplicate(p.id)}
                               className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"

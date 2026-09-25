@@ -68,130 +68,155 @@ export function createDemoAudioClip(
   return buffer;
 }
 
+// ─── Lazy-cached Demo Project ─────────────────────────────────────────────────
+// AudioBuffers are heavy objects. Creating them on every useState() init causes
+// serious memory pressure. Cache the project so it's generated at most once.
+let _cachedDemoProject: ProjectData | null = null;
+
 export function getDefaultDemoProject(): ProjectData {
-  const OfflineCtxClass = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
-  const ctx = new OfflineCtxClass(2, 44100 * 8, 44100);
+  // Return lightweight struct without AudioBuffers on first call if OfflineAudioContext unavailable
+  if (_cachedDemoProject) return _cachedDemoProject;
 
-  const drumBuffer = createDemoAudioClip(ctx, 'drum');
-  const bassBuffer = createDemoAudioClip(ctx, 'bass');
-  const leadBuffer = createDemoAudioClip(ctx, 'lead');
-  const padBuffer = createDemoAudioClip(ctx, 'pad');
+  try {
+    const OfflineCtxClass = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    if (!OfflineCtxClass) throw new Error('OfflineAudioContext not available');
 
-  const drumPeaks = audioEngine.extractPeaks(drumBuffer);
-  const bassPeaks = audioEngine.extractPeaks(bassBuffer);
-  const leadPeaks = audioEngine.extractPeaks(leadBuffer);
-  const padPeaks = audioEngine.extractPeaks(padBuffer);
+    const ctx = new OfflineCtxClass(2, 44100 * 8, 44100);
+    const drumBuffer = createDemoAudioClip(ctx, 'drum');
+    const bassBuffer = createDemoAudioClip(ctx, 'bass');
+    const leadBuffer = createDemoAudioClip(ctx, 'lead');
+    const padBuffer = createDemoAudioClip(ctx, 'pad');
 
-  return {
-    id: 'demo-project-01',
-    name: 'Cybernetic Neon Pulse (Demo)',
-    bpm: 120,
-    timeSignature: '4/4',
-    duration: 32,
-    tracks: [
-      {
-        id: 'track-drums',
-        name: 'Drums 808 Beat',
-        color: '#f59e0b',
-        volume: 0.85,
-        pan: 0,
-        isMuted: false,
-        isSoloed: false,
-        isArmed: false,
-        instrument: 'drums',
-        viPresetId: 'kick-808',
-        clips: [
-          { id: 'clip-1', trackId: 'track-drums', name: '808 Groove Beat', startTime: 0, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
-          { id: 'clip-2', trackId: 'track-drums', name: '808 Groove Beat (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
-        ],
-        plugins: {
-          eq: { enabled: true, lowGain: 3, lowFreq: 60, midGain: -2, midFreq: 500, midQ: 1, highGain: 2, highFreq: 9000 },
-          compressor: { enabled: true, threshold: -16, ratio: 4, attack: 0.005, release: 0.15, knee: 10 },
-          delayReverb: { enabled: false, delayTime: 0.2, feedback: 0.2, reverbDecay: 1.5, mix: 0.1 },
-          delay: { enabled: false, delayMs: 250, feedback: 0.2, cutoff: 4000, mix: 0.1, syncToBpm: true },
-          distortion: { enabled: false, drive: 20, tone: 3000, mode: 'soft' },
-          flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.2, mix: 0.2 },
-          limiter: { enabled: true, ceiling: -0.5, release: 0.05 },
+    const drumPeaks = audioEngine.extractPeaks(drumBuffer);
+    const bassPeaks = audioEngine.extractPeaks(bassBuffer);
+    const leadPeaks = audioEngine.extractPeaks(leadBuffer);
+    const padPeaks = audioEngine.extractPeaks(padBuffer);
+
+    _cachedDemoProject = {
+      id: 'demo-project-01',
+      name: 'Cybernetic Neon Pulse (Demo)',
+      bpm: 120,
+      timeSignature: '4/4',
+      duration: 32,
+      tracks: [
+        {
+          id: 'track-drums',
+          name: 'Drums 808 Beat',
+          color: '#f59e0b',
+          volume: 0.85,
+          pan: 0,
+          isMuted: false,
+          isSoloed: false,
+          isArmed: false,
+          instrument: 'drums',
+          viPresetId: 'kick-808',
+          clips: [
+            { id: 'clip-1', trackId: 'track-drums', name: '808 Groove Beat', startTime: 0, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
+            { id: 'clip-2', trackId: 'track-drums', name: '808 Groove Beat (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
+          ],
+          plugins: {
+            eq: { enabled: true, lowGain: 3, lowFreq: 60, midGain: -2, midFreq: 500, midQ: 1, highGain: 2, highFreq: 9000 },
+            compressor: { enabled: true, threshold: -16, ratio: 4, attack: 0.005, release: 0.15, knee: 10 },
+            delayReverb: { enabled: false, delayTime: 0.2, feedback: 0.2, reverbDecay: 1.5, mix: 0.1 },
+            delay: { enabled: false, delayMs: 250, feedback: 0.2, cutoff: 4000, mix: 0.1, syncToBpm: true },
+            distortion: { enabled: false, drive: 20, tone: 3000, mode: 'soft' },
+            flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.2, mix: 0.2 },
+            limiter: { enabled: true, ceiling: -0.5, release: 0.05 },
+          },
         },
-      },
-      {
-        id: 'track-1',
-        name: 'Deep Bassline',
-        color: '#10b981',
-        volume: 0.9,
-        pan: 0,
-        isMuted: false,
-        isSoloed: false,
-        isArmed: false,
-        instrument: 'bass',
-        viPresetId: 'sub-bass',
-        clips: [
-          { id: 'clip-3', trackId: 'track-1', name: 'Analog Sub Bass', startTime: 0, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
-          { id: 'clip-4', trackId: 'track-1', name: 'Analog Sub Bass (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
-        ],
-        plugins: {
-          eq: { enabled: true, lowGain: 2, lowFreq: 100, midGain: -1, midFreq: 600, midQ: 1.2, highGain: -4, highFreq: 5000 },
-          compressor: { enabled: true, threshold: -20, ratio: 4, attack: 0.01, release: 0.2, knee: 10 },
-          delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.1, reverbDecay: 1, mix: 0.05 },
-          delay: { enabled: false, delayMs: 300, feedback: 0.2, cutoff: 3000, mix: 0.15, syncToBpm: false },
-          distortion: { enabled: false, drive: 80, tone: 800, mode: 'soft' },
-          flanger: { enabled: false, rate: 0.3, depth: 0.4, feedback: 0.2, mix: 0.3 },
-          limiter: { enabled: false, ceiling: -1, release: 0.08 },
+        {
+          id: 'track-1',
+          name: 'Deep Bassline',
+          color: '#10b981',
+          volume: 0.9,
+          pan: 0,
+          isMuted: false,
+          isSoloed: false,
+          isArmed: false,
+          instrument: 'bass',
+          viPresetId: 'sub-bass',
+          clips: [
+            { id: 'clip-3', trackId: 'track-1', name: 'Analog Sub Bass', startTime: 0, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
+            { id: 'clip-4', trackId: 'track-1', name: 'Analog Sub Bass (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
+          ],
+          plugins: {
+            eq: { enabled: true, lowGain: 2, lowFreq: 100, midGain: -1, midFreq: 600, midQ: 1.2, highGain: -4, highFreq: 5000 },
+            compressor: { enabled: true, threshold: -20, ratio: 4, attack: 0.01, release: 0.2, knee: 10 },
+            delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.1, reverbDecay: 1, mix: 0.05 },
+            delay: { enabled: false, delayMs: 300, feedback: 0.2, cutoff: 3000, mix: 0.15, syncToBpm: false },
+            distortion: { enabled: false, drive: 80, tone: 800, mode: 'soft' },
+            flanger: { enabled: false, rate: 0.3, depth: 0.4, feedback: 0.2, mix: 0.3 },
+            limiter: { enabled: false, ceiling: -1, release: 0.08 },
+          },
         },
-      },
-      {
-        id: 'track-3',
-        name: 'Lead Synth Arp',
-        color: '#06b6d4',
-        volume: 0.75,
-        pan: 0.2,
-        isMuted: false,
-        isSoloed: false,
-        isArmed: false,
-        instrument: 'synth',
-        viPresetId: 'moog-lead',
-        clips: [
-          { id: 'clip-5', trackId: 'track-3', name: 'Arpeggiator Motif', startTime: 4, duration: 8, offset: 0, audioBuffer: leadBuffer, peaks: leadPeaks },
-        ],
-        plugins: {
-          eq: { enabled: true, lowGain: -3, lowFreq: 250, midGain: 1.5, midFreq: 2400, midQ: 1.5, highGain: 2, highFreq: 10000 },
-          compressor: { enabled: false, threshold: -18, ratio: 2.5, attack: 0.02, release: 0.3, knee: 8 },
-          delayReverb: { enabled: true, delayTime: 0.35, feedback: 0.45, reverbDecay: 2.5, mix: 0.3 },
-          delay: { enabled: true, delayMs: 350, feedback: 0.45, cutoff: 5000, mix: 0.3, syncToBpm: true },
-          distortion: { enabled: false, drive: 30, tone: 4000, mode: 'soft' },
-          flanger: { enabled: false, rate: 1.0, depth: 0.6, feedback: 0.4, mix: 0.35 },
-          limiter: { enabled: false, ceiling: -2, release: 0.1 },
+        {
+          id: 'track-3',
+          name: 'Lead Synth Arp',
+          color: '#06b6d4',
+          volume: 0.75,
+          pan: 0.2,
+          isMuted: false,
+          isSoloed: false,
+          isArmed: false,
+          instrument: 'synth',
+          viPresetId: 'moog-lead',
+          clips: [
+            { id: 'clip-5', trackId: 'track-3', name: 'Arpeggiator Motif', startTime: 4, duration: 8, offset: 0, audioBuffer: leadBuffer, peaks: leadPeaks },
+          ],
+          plugins: {
+            eq: { enabled: true, lowGain: -3, lowFreq: 250, midGain: 1.5, midFreq: 2400, midQ: 1.5, highGain: 2, highFreq: 10000 },
+            compressor: { enabled: false, threshold: -18, ratio: 2.5, attack: 0.02, release: 0.3, knee: 8 },
+            delayReverb: { enabled: true, delayTime: 0.35, feedback: 0.45, reverbDecay: 2.5, mix: 0.3 },
+            delay: { enabled: true, delayMs: 350, feedback: 0.45, cutoff: 5000, mix: 0.3, syncToBpm: true },
+            distortion: { enabled: false, drive: 30, tone: 4000, mode: 'soft' },
+            flanger: { enabled: false, rate: 1.0, depth: 0.6, feedback: 0.4, mix: 0.35 },
+            limiter: { enabled: false, ceiling: -2, release: 0.1 },
+          },
         },
-      },
-      {
-        id: 'track-4',
-        name: 'Ambient Warm Pad',
-        color: '#a78bfa',
-        volume: 0.65,
-        pan: -0.25,
-        isMuted: false,
-        isSoloed: false,
-        isArmed: false,
-        instrument: 'pad',
-        viPresetId: 'warm-pad',
-        clips: [
-          { id: 'clip-6', trackId: 'track-4', name: 'Harmonic Texture', startTime: 0, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
-          { id: 'clip-7', trackId: 'track-4', name: 'Harmonic Texture (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
-        ],
-        plugins: {
-          eq: { enabled: true, lowGain: -2, lowFreq: 200, midGain: 0.5, midFreq: 1200, midQ: 0.7, highGain: 1, highFreq: 8000 },
-          compressor: { enabled: false, threshold: -24, ratio: 2, attack: 0.05, release: 0.5, knee: 12 },
-          delayReverb: { enabled: true, delayTime: 0.5, feedback: 0.5, reverbDecay: 3, mix: 0.4 },
-          delay: { enabled: false, delayMs: 500, feedback: 0.5, cutoff: 2000, mix: 0.4, syncToBpm: false },
-          distortion: { enabled: false, drive: 20, tone: 2000, mode: 'soft' },
-          flanger: { enabled: true, rate: 0.2, depth: 0.7, feedback: 0.5, mix: 0.5 },
-          limiter: { enabled: false, ceiling: -3, release: 0.15 },
+        {
+          id: 'track-4',
+          name: 'Ambient Warm Pad',
+          color: '#a78bfa',
+          volume: 0.65,
+          pan: -0.25,
+          isMuted: false,
+          isSoloed: false,
+          isArmed: false,
+          instrument: 'pad',
+          viPresetId: 'warm-pad',
+          clips: [
+            { id: 'clip-6', trackId: 'track-4', name: 'Harmonic Texture', startTime: 0, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
+            { id: 'clip-7', trackId: 'track-4', name: 'Harmonic Texture (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
+          ],
+          plugins: {
+            eq: { enabled: true, lowGain: -2, lowFreq: 200, midGain: 0.5, midFreq: 1200, midQ: 0.7, highGain: 1, highFreq: 8000 },
+            compressor: { enabled: false, threshold: -24, ratio: 2, attack: 0.05, release: 0.5, knee: 12 },
+            delayReverb: { enabled: true, delayTime: 0.5, feedback: 0.5, reverbDecay: 3, mix: 0.4 },
+            delay: { enabled: false, delayMs: 500, feedback: 0.5, cutoff: 2000, mix: 0.4, syncToBpm: false },
+            distortion: { enabled: false, drive: 20, tone: 2000, mode: 'soft' },
+            flanger: { enabled: true, rate: 0.2, depth: 0.7, feedback: 0.5, mix: 0.5 },
+            limiter: { enabled: false, ceiling: -3, release: 0.15 },
+          },
         },
-      },
-    ],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (e) {
+    // Fallback: return empty-buffers project when OfflineAudioContext is unavailable
+    _cachedDemoProject = {
+      id: 'demo-project-01',
+      name: 'Cybernetic Neon Pulse (Demo)',
+      bpm: 120,
+      timeSignature: '4/4',
+      duration: 32,
+      tracks: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  return _cachedDemoProject!;
 }
 
 // ─── Serialization helpers ────────────────────────────────────────────────────
@@ -220,7 +245,11 @@ export function getStoredLocalProjects(): ProjectData[] {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (!raw) return [];
-    return JSON.parse(raw);
+    const list: ProjectData[] = JSON.parse(raw);
+    return (Array.isArray(list) ? list : []).map((p) => ({
+      ...p,
+      tracks: Array.isArray(p?.tracks) ? p.tracks : [],
+    }));
   } catch {
     return [];
   }
@@ -399,8 +428,15 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
           if (!error && data && data.length > 0) {
             hasProjectDataColumn = true;
             const remoteProjects = data
-              .map((row: any) => row.project_data as ProjectData)
-              .filter(Boolean);
+              .map((row: any) => {
+                const p = row.project_data as ProjectData;
+                if (!p) return null;
+                return {
+                  ...p,
+                  tracks: Array.isArray(p.tracks) ? p.tracks : [],
+                };
+              })
+              .filter(Boolean) as ProjectData[];
 
             if (remoteProjects.length > 0) {
               localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));

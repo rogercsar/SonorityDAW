@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 
 interface VSNewProjectWizardProps {
+  initialProject?: VSProject;
   onSave: (project: VSProject, openInDAW?: boolean) => void;
   onCancel: () => void;
 }
@@ -107,9 +108,9 @@ function groupFilesByPrefixPattern(files: File[]): { songName: string; files: Fi
   return [];
 }
 
-export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps) {
-  const [step, setStep] = useState<WizardStep>('name');
-  const [project, setProject] = useState<VSProject>(createBlankVSProject('Novo VS'));
+export function VSNewProjectWizard({ initialProject, onSave, onCancel }: VSNewProjectWizardProps) {
+  const [step, setStep] = useState<WizardStep>(initialProject ? 'upload' : 'name');
+  const [project, setProject] = useState<VSProject>(() => initialProject ? JSON.parse(JSON.stringify(initialProject)) : createBlankVSProject('Novo VS'));
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -632,7 +633,9 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
               <Layers className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h2 className="text-white font-bold text-base">Novo Projeto de VS (Virtual Set)</h2>
+              <h2 className="text-white font-bold text-base">
+                {initialProject ? 'Editar Projeto de VS (Virtual Set)' : 'Novo Projeto de VS (Virtual Set)'}
+              </h2>
               <p className="text-neutral-400 text-xs">{project.name || 'Sem nome'}</p>
             </div>
           </div>
@@ -984,7 +987,19 @@ export function VSNewProjectWizard({ onSave, onCancel }: VSNewProjectWizardProps
                                 </div>
                                 <div className="flex items-center gap-3 text-xs text-neutral-500 mt-0.5 px-1.5">
                                   <span>Duração: {formatDuration(song.duration)}</span>
-                                  {song.bpm && <span>BPM: {song.bpm}</span>}
+                                  {/* BPM por música */}
+                                  <span className="flex items-center gap-1">
+                                    <span className="text-neutral-600">BPM:</span>
+                                    <input
+                                      type="number"
+                                      min={40}
+                                      max={300}
+                                      placeholder="—"
+                                      value={song.bpm ?? ''}
+                                      onChange={(e) => handleUpdateTrackMeta(song.id, 'bpm', e.target.value ? Number(e.target.value) : undefined)}
+                                      className="w-14 bg-white/10 border border-white/15 rounded px-1.5 py-0.5 text-white text-[11px] text-center focus:outline-none focus:border-violet-500 transition-colors"
+                                    />
+                                  </span>
                                 </div>
                               </div>
                             </div>

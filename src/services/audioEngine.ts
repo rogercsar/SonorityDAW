@@ -169,6 +169,23 @@ export class AudioEngine {
     return this.masterVolume;
   }
 
+  public cleanupTrack(trackId: string) {
+    const existing = this.trackNodesMap.get(trackId);
+    if (!existing) return;
+    try {
+      existing.activeSources?.forEach((s) => {
+        try { s.stop(); s.disconnect(); } catch {}
+      });
+      if (existing.flangerLfo) {
+        try { existing.flangerLfo.stop(); existing.flangerLfo.disconnect(); } catch {}
+      }
+      existing.inputNode?.disconnect();
+      existing.gainNode?.disconnect();
+      existing.analyserNode?.disconnect();
+    } catch {}
+    this.trackNodesMap.delete(trackId);
+  }
+
   // --- Track Nodes Setup & Updates ---
   public setupTrack(track: AudioTrack, allTracks?: AudioTrack[]) {
     const ctx = this.getContext();
@@ -178,7 +195,7 @@ export class AudioEngine {
         this.updateTrackParams(track, allTracks);
         return;
       }
-      this.trackNodesMap.delete(track.id);
+      this.cleanupTrack(track.id);
     }
 
     try {
@@ -244,7 +261,7 @@ export class AudioEngine {
         dist.enabled ? (dist.drive ?? 0) : 0,
         dist.mode ?? 'soft'
       );
-      distortionWaveShaper.oversample = '4x';
+      distortionWaveShaper.oversample = dist.enabled ? '2x' : 'none';
       const distortionToneFilter = ctx.createBiquadFilter();
       distortionToneFilter.type = 'lowpass';
       distortionToneFilter.frequency.value = dist.tone ?? 3000;
@@ -270,7 +287,7 @@ export class AudioEngine {
       flangerDry.gain.value = 1;
       flangerLfo.connect(flangerLfoGain);
       flangerLfoGain.connect(flangerDelay.delayTime);
-      flangerLfo.start();
+      try { flangerLfo.start(); } catch {}
 
       // Panner & Volume
       const panner = ctx.createStereoPanner();
@@ -503,12 +520,29 @@ export class AudioEngine {
         console.warn('[AudioEngine] Context resume deferred:', err);
       }
     }
-    if (this.isPlaying) return;
+    if (this.isPlaying) {
+      this.stopSources();
+      this.isPlaying = false;
+    }
+
+    const maxClipEnd = tracks.reduce((max, t) => {
+      return Math.max(max, t.clips.reduce((cMax, c) => Math.max(cMax, (c.startTime || 0) + (c.duration || 0)), 0));
+    }, 0);
+
+    // If playhead was at or past the end of the session, automatically rewind to start
+    if (maxClipEnd > 0 && this.currentTime >= maxClipEnd - 0.05) {
+      this.currentTime = 0;
+    }
 
     this.lastPlayedTracks = tracks;
     const ctx = this.getContext();
     this.playbackStartTime = ctx.currentTime - this.currentTime;
     this.isPlaying = true;
+
+    // Ensure master volume is applied
+    if (this.masterGain) {
+      this.masterGain.gain.setValueAtTime(this.masterVolume ?? 1.0, ctx.currentTime);
+    }
 
     // Apply solo/mute routing IMMEDIATELY before scheduling so non-solo tracks never leak on start/restart
     this.updateSoloMuteRouting(tracks, true);
@@ -534,27 +568,38 @@ export class AudioEngine {
 
           // Check if clip is within current playback window
           if (clipEndOnTimeline > this.currentTime) {
-            const source = ctx.createBufferSource();
-            source.buffer = clip.audioBuffer;
-            source.connect(nodes.inputNode);
+            try {
+              const source = ctx.createBufferSource();
+              source.buffer = clip.audioBuffer;
+              source.connect(nodes.inputNode);
 
-            let when = 0;
-            let offset = clip.offset ?? 0;
-            let duration = clip.duration;
+              let when = 0;
+              let offset = clip.offset ?? 0;
+              let duration = clip.duration;
 
-            if (this.currentTime <= clipStartOnTimeline) {
-              when = ctx.currentTime + (clipStartOnTimeline - this.currentTime);
-            } else {
-              // Already inside the clip
-              when = ctx.currentTime;
-              const diff = this.currentTime - clipStartOnTimeline;
-              offset += diff;
-              duration -= diff;
-            }
+              if (this.currentTime <= clipStartOnTimeline) {
+                when = ctx.currentTime + (clipStartOnTimeline - this.currentTime);
+              } else {
+                // Already inside the clip
+                when = ctx.currentTime;
+                const diff = this.currentTime - clipStartOnTimeline;
+                offset += diff;
+                duration -= diff;
+              }
 
-            if (duration > 0) {
-              source.start(when, offset, duration);
-              nodes.activeSources.push(source);
+              // Safeguard offset and duration against buffer duration bounds
+              const bufDur = clip.audioBuffer.duration;
+              if (offset < 0) offset = 0;
+              if (offset >= bufDur) return;
+              const maxAvail = bufDur - offset;
+              duration = Math.min(duration, maxAvail);
+
+              if (duration > 0.001) {
+                source.start(when, offset, duration);
+                nodes.activeSources.push(source);
+              }
+            } catch (clipErr) {
+              console.warn(`[AudioEngine] Erro ao iniciar clip "${clip.name}":`, clipErr);
             }
           }
         });

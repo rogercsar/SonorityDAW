@@ -51,11 +51,11 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
 
     const midY = height / 2;
 
-    // ── Extract peaks from AudioBuffer at native resolution ──────────────────
-    let resolvedPeaks: number[] = peaks;
+    // ── Use pre-calculated peaks if available (high-performance, zero UI-blocking) ──
+    let resolvedPeaks: number[] = peaks && peaks.length > 0 ? peaks : [];
 
-    if (audioBuffer && audioBuffer.numberOfChannels > 0) {
-      const numChannels = audioBuffer.numberOfChannels;
+    if (resolvedPeaks.length === 0 && audioBuffer && audioBuffer.numberOfChannels > 0) {
+      const numChannels = Math.min(audioBuffer.numberOfChannels, 2);
       const sampleRate = audioBuffer.sampleRate;
       const bufferDuration = audioBuffer.duration;
 
@@ -66,25 +66,24 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
       const endSample = Math.min(audioBuffer.length, Math.ceil(endSec * sampleRate));
       const totalSamples = Math.max(1, endSample - startSample);
 
-      // Number of bars = pixel width (capped for perf but generous for zoom)
-      const numBars = Math.min(Math.max(64, Math.round(width * dpr)), 4096);
+      const numBars = Math.min(Math.max(64, Math.round(width)), 800);
       const samplesPerBar = totalSamples / numBars;
+      const step = Math.max(1, Math.floor(samplesPerBar / 25));
 
-      const channelDatas: Float32Array[] = [];
-      for (let c = 0; c < numChannels; c++) {
-        channelDatas.push(audioBuffer.getChannelData(c));
-      }
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = numChannels > 1 ? audioBuffer.getChannelData(1) : null;
 
       resolvedPeaks = new Array(numBars);
       for (let i = 0; i < numBars; i++) {
         const barStart = Math.floor(startSample + i * samplesPerBar);
-        const barEnd = Math.min(endSample, Math.floor(barStart + samplesPerBar) + 1);
+        const barEnd = Math.min(endSample, Math.floor(barStart + samplesPerBar));
         let maxVal = 0;
-        for (let c = 0; c < numChannels; c++) {
-          const ch = channelDatas[c];
-          for (let s = barStart; s < barEnd; s++) {
-            const abs = Math.abs(ch[s]);
-            if (abs > maxVal) maxVal = abs;
+        for (let s = barStart; s < barEnd; s += step) {
+          const v0 = Math.abs(ch0[s] || 0);
+          if (v0 > maxVal) maxVal = v0;
+          if (ch1) {
+            const v1 = Math.abs(ch1[s] || 0);
+            if (v1 > maxVal) maxVal = v1;
           }
         }
         resolvedPeaks[i] = maxVal;
