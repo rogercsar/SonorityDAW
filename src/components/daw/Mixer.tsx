@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
-import { Sliders, Volume2, ChevronDown, ChevronUp, Circle } from 'lucide-react';
+import { Sliders, Volume2, ChevronDown, ChevronUp, Circle, Link2, Unlink2 } from 'lucide-react';
 
 interface MixerProps {
   tracks: AudioTrack[];
@@ -13,6 +13,8 @@ interface MixerProps {
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
 }
+
+type ViewMode = 'standard' | 'compact';
 
 export const Mixer: React.FC<MixerProps> = ({
   tracks,
@@ -28,46 +30,79 @@ export const Mixer: React.FC<MixerProps> = ({
   const [mixerHeight, setMixerHeight] = useState(280);
   const [trackPeaks, setTrackPeaks] = useState<{ [id: string]: number }>({});
   const [masterPeak, setMasterPeak] = useState<number>(0);
+  const [viewMode, setViewMode] = useState<ViewMode>('standard');
+
+  // Master L/R split state
+  const [masterLinked, setMasterLinked] = useState(true);
+  const [masterL, setMasterL] = useState(masterVolume);
+  const [masterR, setMasterR] = useState(masterVolume);
+
   const isResizingRef = React.useRef(false);
   const startYRef = React.useRef(0);
   const startHeightRef = React.useRef(280);
+
+  const handleMasterVolumeChange = (vol: number) => {
+    onUpdateMasterVolume(vol);
+    if (masterLinked) {
+      setMasterL(vol);
+      setMasterR(vol);
+    }
+  };
+
+  const handleMasterLChange = (vol: number) => {
+    setMasterL(vol);
+    if (masterLinked) {
+      setMasterR(vol);
+      onUpdateMasterVolume(vol);
+    }
+  };
+
+  const handleMasterRChange = (vol: number) => {
+    setMasterR(vol);
+    if (masterLinked) {
+      setMasterL(vol);
+      onUpdateMasterVolume(vol);
+    }
+  };
+
+  const toggleLink = () => {
+    const nextLinked = !masterLinked;
+    setMasterLinked(nextLinked);
+    if (nextLinked) {
+      setMasterL(masterVolume);
+      setMasterR(masterVolume);
+    }
+  };
 
   const handleStartResize = (e: React.MouseEvent) => {
     e.preventDefault();
     isResizingRef.current = true;
     startYRef.current = e.clientY;
     startHeightRef.current = mixerHeight;
-
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!isResizingRef.current) return;
       const deltaY = startYRef.current - moveEvent.clientY;
       const newHeight = Math.max(160, Math.min(520, startHeightRef.current + deltaY));
       setMixerHeight(newHeight);
     };
-
     const handleMouseUp = () => {
       isResizingRef.current = false;
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  // Poll real-time VU meter peaks from audio engine
   useEffect(() => {
     let animId: number;
     const updateMeters = () => {
       const peaks: { [id: string]: number } = {};
-      tracks.forEach((t) => {
-        peaks[t.id] = audioEngine.getTrackPeak(t.id);
-      });
+      tracks.forEach((t) => { peaks[t.id] = audioEngine.getTrackPeak(t.id); });
       setTrackPeaks(peaks);
       setMasterPeak(audioEngine.getMasterPeak());
       animId = requestAnimationFrame(updateMeters);
     };
-
     animId = requestAnimationFrame(updateMeters);
     return () => cancelAnimationFrame(animId);
   }, [tracks]);
@@ -79,11 +114,7 @@ export const Mixer: React.FC<MixerProps> = ({
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
           <span>Console de Mixagem (Oculto)</span>
         </div>
-        <button
-          onClick={() => setIsCollapsed(false)}
-          className="text-neutral-400 hover:text-white p-1"
-          title="Expandir Mixer"
-        >
+        <button onClick={() => setIsCollapsed(false)} className="text-neutral-400 hover:text-white p-1" title="Expandir Mixer">
           <ChevronUp className="w-4 h-4" />
         </button>
       </div>
@@ -91,301 +122,431 @@ export const Mixer: React.FC<MixerProps> = ({
   }
 
   return (
-    <div 
-      style={{ height: `${mixerHeight}px` }} 
+    <div
+      style={{ height: `${mixerHeight}px` }}
       className="bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none flex-shrink-0"
     >
-      {/* Resizer Splitter Bar on top edge */}
+      {/* Resizer */}
       <div
         onMouseDown={handleStartResize}
         onDoubleClick={() => setMixerHeight(280)}
         className="h-1.5 w-full bg-neutral-800 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group z-30 flex-shrink-0"
-        title="Arraste para ajustar a altura da Console de Mixagem (Duplo clique para 280px)"
+        title="Arraste para ajustar a altura (Duplo clique para 280px)"
       >
         <div className="w-12 h-1 rounded-full bg-neutral-600 group-hover:bg-white transition-colors" />
       </div>
 
-      {/* Mixer Header */}
+      {/* Header */}
       <div className="h-7 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-          <span className="text-xs font-bold tracking-wider text-neutral-300 uppercase">
-            Console de Mixagem
-          </span>
-          <span className="text-[10px] font-mono text-neutral-500 hidden sm:inline">
-            {mixerHeight}px
-          </span>
+          <span className="text-xs font-bold tracking-wider text-neutral-300 uppercase">Console de Mixagem</span>
+          <span className="text-[10px] font-mono text-neutral-500 hidden sm:inline">{mixerHeight}px</span>
         </div>
-
         <div className="flex items-center gap-2">
-          {/* Quick Height Presets */}
           <div className="flex items-center bg-neutral-800/80 rounded p-0.5 text-[9px] font-semibold text-neutral-400 border border-neutral-700/50">
             <button
-              onClick={() => setMixerHeight(180)}
-              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 180 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
-              title="Altura Compacta (180px)"
-            >
-              Compacto
-            </button>
+              onClick={() => setViewMode('compact')}
+              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'compact' ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              title="Modo Compacto"
+            >Compacto</button>
             <button
-              onClick={() => setMixerHeight(280)}
-              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 280 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
-              title="Altura Padrão (280px)"
-            >
-              Padrão
-            </button>
-            <button
-              onClick={() => setMixerHeight(400)}
-              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 400 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
-              title="Altura Expandida (400px)"
-            >
-              Amplo
-            </button>
+              onClick={() => setViewMode('standard')}
+              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'standard' ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              title="Modo Padrão"
+            >Padrão</button>
           </div>
-
-          <button
-            onClick={() => setIsCollapsed(true)}
-            className="text-neutral-400 hover:text-white p-1"
-            title="Recolher Mixer"
-          >
+          <button onClick={() => setIsCollapsed(true)} className="text-neutral-400 hover:text-white p-1" title="Recolher Mixer">
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Mixer Strips Container */}
-      <div className="flex-1 flex overflow-x-auto p-2 gap-2">
-        {/* Track Channel Strips */}
-        {tracks.map((track) => {
-          const peak = trackPeaks[track.id] || 0;
-          const peakPercent = Math.min(100, Math.round(peak * 120));
-          const volDb = track.isMuted
-            ? '-inf'
-            : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
-
-          return (
-            <div
-              key={track.id}
-              onClick={() => onSelectTrack(track.id)}
-              className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${track.id === selectedTrackId
-                  ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900'
-                  : 'border-neutral-800 hover:border-neutral-700'
+      {/* STANDARD MODE */}
+      {viewMode === 'standard' ? (
+        <div className="flex-1 flex overflow-x-auto p-2 gap-2">
+          {tracks.map((track) => {
+            const peak = trackPeaks[track.id] || 0;
+            const peakPercent = Math.min(100, Math.round(peak * 120));
+            const volDb = track.isMuted ? '-inf' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
+            return (
+              <div
+                key={track.id}
+                onClick={() => onSelectTrack(track.id)}
+                className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${
+                  track.id === selectedTrackId ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900' : 'border-neutral-800 hover:border-neutral-700'
                 }`}
-            >
-              {/* Channel Strip Header with Color Bar */}
-              <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
-                <div className="flex items-center gap-1.5 overflow-hidden flex-1">
-                  <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
-                  <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>
-                    {track.name}
+              >
+                <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
+                  <div className="flex items-center gap-1.5 overflow-hidden flex-1">
+                    <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
+                    <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
+                  </div>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+                    className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
+                    title="Abrir Rack de Plugins"
+                  >FX</button>
+                </div>
+                <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
+                  <span className="text-[8px] font-bold text-neutral-500">PAN</span>
+                  <input
+                    type="range" min="-1" max="1" step="0.05" value={track.pan}
+                    onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
+                    onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+                    className="w-12 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                    title="Pan (Duplo clique para Centro)"
+                  />
+                  <span
+                    className="font-bold text-neutral-300 w-6 text-right cursor-pointer hover:text-white"
+                    onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+                    title="Duplo clique para Centro"
+                  >
+                    {track.pan === 0 ? 'C' : track.pan > 0 ? `R${Math.round(track.pan * 100)}` : `L${Math.abs(Math.round(track.pan * 100))}`}
                   </span>
                 </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenPlugins(track);
-                  }}
-                  className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 shadow-xs"
-                  title="Abrir Rack de Plugins"
-                >
-                  FX
-                </button>
+                <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/40 rounded-lg border border-neutral-800/60 relative my-0.5">
+                  <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
+                    <span>+6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-∞</span>
+                  </div>
+                  <div
+                    className="relative h-24 flex items-center justify-center cursor-pointer"
+                    onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+                    title="Fader de Volume (Duplo clique para 0dB)"
+                  >
+                    <div className="absolute w-1.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+                    <input
+                      type="range" min="0" max="1.5" step="0.01" value={track.volume}
+                      onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
+                      onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+                      className="studio-fader cursor-pointer"
+                      title={`Volume: ${Math.round(track.volume * 100)}%`}
+                    />
+                  </div>
+                  <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
+                    <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakPercent}%` }} />
+                  </div>
+                </div>
+                <div className="text-center font-mono text-[10px] text-neutral-300 font-bold my-1 flex-shrink-0">
+                  {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
+                </div>
+                <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-neutral-800 flex-shrink-0">
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
+                    className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isMuted ? 'btn-led-red text-white border-red-500 shadow-md' : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'}`}
+                    title="Silenciar Canal (Mute)"
+                  >MUTE</button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
+                    className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isSoloed ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md' : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'}`}
+                    title="Solo Canal"
+                  >SOLO</button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
+                    className={`py-1 rounded text-[9.5px] font-bold transition-all border flex items-center justify-center gap-0.5 ${track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50' : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'}`}
+                    title="Armar Faixa para Gravação (Rec)"
+                  >
+                    <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
+                    REC
+                  </button>
+                </div>
               </div>
-
-              {/* Pan Slider with Center Detent */}
-              <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
-                <span className="text-[8px] font-bold text-neutral-500">PAN</span>
+            );
+          })}
+          <MasterStrip
+            masterVolume={masterVolume} masterPeak={masterPeak}
+            masterLinked={masterLinked} masterL={masterL} masterR={masterR}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            onMasterLChange={handleMasterLChange} onMasterRChange={handleMasterRChange}
+            onToggleLink={toggleLink} onOpenMasterFX={onOpenMasterFX} compact={false}
+          />
+        </div>
+      ) : (
+        /* COMPACT MODE */
+        <div className="flex-1 flex flex-col overflow-y-auto overflow-x-hidden p-1.5 gap-1">
+          {tracks.map((track) => {
+            const peak = trackPeaks[track.id] || 0;
+            const peakPercent = Math.min(100, Math.round(peak * 120));
+            const volDb = track.isMuted ? '-\u221e' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
+            return (
+              <div
+                key={track.id}
+                onClick={() => onSelectTrack(track.id)}
+                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${
+                  track.id === selectedTrackId
+                    ? 'border-indigo-500 bg-neutral-800/80 ring-1 ring-indigo-500/30'
+                    : 'border-neutral-800 bg-neutral-900/70 hover:border-neutral-700 hover:bg-neutral-800/40'
+                }`}
+              >
+                {/* Color + name */}
+                <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
+                  <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
+                  <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
+                </div>
+                {/* FX */}
+                <button
+                  onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
+                  className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0"
+                  title="Abrir Rack de Plugins"
+                >FX</button>
+                {/* PAN */}
+                <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">PAN</span>
                 <input
-                  type="range"
-                  min="-1"
-                  max="1"
-                  step="0.05"
-                  value={track.pan}
+                  type="range" min="-1" max="1" step="0.05" value={track.pan}
+                  onClick={(e) => e.stopPropagation()}
                   onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
                   onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
-                  className="w-12 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400"
-                  title="Pan (Duplo clique para Centro)"
+                  className="w-16 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400 flex-shrink-0"
+                  title="Pan"
                 />
-                <span
-                  className="font-bold text-neutral-300 w-6 text-right cursor-pointer hover:text-white"
-                  onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
-                  title="Duplo clique para Centro"
-                >
+                <span className="text-[9px] font-mono font-bold text-neutral-400 w-8 text-center flex-shrink-0">
                   {track.pan === 0 ? 'C' : track.pan > 0 ? `R${Math.round(track.pan * 100)}` : `L${Math.abs(Math.round(track.pan * 100))}`}
                 </span>
-              </div>
-
-              {/* Fader & Metering Area with dB Scale */}
-              <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/40 rounded-lg border border-neutral-800/60 relative my-0.5">
-                {/* dB Scale Labels */}
-                <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
-                  <span>+6</span>
-                  <span>0</span>
-                  <span>-6</span>
-                  <span>-12</span>
-                  <span>-24</span>
-                  <span>-∞</span>
-                </div>
-
-                {/* Vertical Studio Fader with Realistic Track */}
-                <div
-                  className="relative h-24 flex items-center justify-center cursor-pointer"
+                {/* VOL */}
+                <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">VOL</span>
+                <input
+                  type="range" min="0" max="1.5" step="0.01" value={track.volume}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
                   onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
-                  title="Fader de Volume (Duplo clique para 0dB)"
-                >
-                  {/* Visual Track Slot */}
-                  <div className="absolute w-1.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
-                  <input
-                    type="range"
-                    min="0"
-                    max="1.5"
-                    step="0.01"
-                    value={track.volume}
-                    onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
-                    onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
-                    className="studio-fader cursor-pointer"
-                    title={`Volume: ${Math.round(track.volume * 100)}% (Duplo clique para 0dB)`}
-                  />
-                </div>
-
-                {/* Real-time LED VU Meter */}
-                <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
+                  className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-indigo-400 min-w-0"
+                  title={`Volume: ${Math.round(track.volume * 100)}%`}
+                />
+                <span className="text-[9px] font-mono font-bold text-neutral-300 w-12 text-right flex-shrink-0">
+                  {volDb === '-\u221e' ? 'MUTE' : `${volDb}dB`}
+                </span>
+                {/* Mini VU */}
+                <div className="w-16 h-2 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex-shrink-0">
                   <div
-                    className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
-                    style={{ height: `${peakPercent}%` }}
+                    className="h-full rounded-full transition-all duration-75 bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500"
+                    style={{ width: `${peakPercent}%` }}
                   />
                 </div>
+                {/* M / S / REC */}
+                <div className="flex gap-1 flex-shrink-0">
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
+                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${track.isMuted ? 'btn-led-red text-white border-red-500' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'}`}
+                    title="Mute"
+                  >M</button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
+                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${track.isSoloed ? 'btn-led-amber text-neutral-950 border-amber-400' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'}`}
+                    title="Solo"
+                  >S</button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
+                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all flex items-center justify-center ${track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-zinc-800 text-zinc-400 hover:text-red-400 border-zinc-700/60'}`}
+                    title="Rec"
+                  >
+                    <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
+                  </button>
+                </div>
               </div>
+            );
+          })}
+          <MasterStrip
+            masterVolume={masterVolume} masterPeak={masterPeak}
+            masterLinked={masterLinked} masterL={masterL} masterR={masterR}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            onMasterLChange={handleMasterLChange} onMasterRChange={handleMasterRChange}
+            onToggleLink={toggleLink} onOpenMasterFX={onOpenMasterFX} compact={true}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
 
-              {/* Volume dB Display */}
-              <div className="text-center font-mono text-[10px] text-neutral-300 font-bold my-1 flex-shrink-0">
-                {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
-              </div>
+// ─────────────────────────────────────────────────────────────────────────────
+// Master Strip Sub-component
+// ─────────────────────────────────────────────────────────────────────────────
+interface MasterStripProps {
+  masterVolume: number;
+  masterPeak: number;
+  masterLinked: boolean;
+  masterL: number;
+  masterR: number;
+  onMasterVolumeChange: (v: number) => void;
+  onMasterLChange: (v: number) => void;
+  onMasterRChange: (v: number) => void;
+  onToggleLink: () => void;
+  onOpenMasterFX?: () => void;
+  compact: boolean;
+}
 
-              {/* Studio Mute, Solo and Rec Buttons (REAPER style console LEDs) */}
-              <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-neutral-800 flex-shrink-0">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateTrack({ ...track, isMuted: !track.isMuted });
-                  }}
-                  className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isMuted
-                      ? 'btn-led-red text-white border-red-500 shadow-md'
-                      : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-                    }`}
-                  title="Silenciar Canal (Mute)"
-                >
-                  MUTE
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
-                  }}
-                  className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isSoloed
-                      ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md'
-                      : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-                    }`}
-                  title="Solo Canal"
-                >
-                  SOLO
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateTrack({ ...track, isArmed: !track.isArmed });
-                  }}
-                  className={`py-1 rounded text-[9.5px] font-bold transition-all border flex items-center justify-center gap-0.5 ${track.isArmed
-                      ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50'
-                      : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'
-                    }`}
-                  title="Armar Faixa para Gravação (Rec)"
-                >
-                  <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
-                  REC
-                </button>
-              </div>
-            </div>
-          );
-        })}
+const MasterStrip: React.FC<MasterStripProps> = ({
+  masterVolume, masterPeak, masterLinked, masterL, masterR,
+  onMasterVolumeChange, onMasterLChange, onMasterRChange,
+  onToggleLink, onOpenMasterFX, compact,
+}) => {
+  const fmtDb = (v: number) => v === 0 ? '-\u221e' : (20 * Math.log10(v)).toFixed(1);
+  const masterDbLinked = fmtDb(masterVolume);
+  const masterDbL = fmtDb(masterL);
+  const masterDbR = fmtDb(masterR);
+  const peakL = Math.min(100, Math.round(masterPeak * 125));
+  const peakR = Math.min(100, Math.round(masterPeak * 115));
 
-        {/* Master Bus Channel Strip (Pinned to the right) */}
-        <div className="w-36 flex-shrink-0 bg-neutral-900 border-2 border-indigo-500/50 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative">
-          <div className="border-b border-neutral-800 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
-            <span className="text-[11px] font-black text-indigo-400 tracking-wider">
-              MASTER OUT
-            </span>
-            {onOpenMasterFX && (
-              <button
-                onClick={onOpenMasterFX}
-                className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 shadow-xs"
-                title="Abrir Rack de Efeitos do Master"
-              >
-                FX
-              </button>
-            )}
-          </div>
+  const LinkBtn = () => (
+    <button
+      onClick={onToggleLink}
+      className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
+        masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+      }`}
+      title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
+    >
+      {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
+      {masterLinked ? 'LINK' : 'SPLIT'}
+    </button>
+  );
 
-          {/* Master dB Scale & Dual Faders/Meters */}
-          <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/60 rounded-lg border border-neutral-800/80 relative my-0.5">
-            {/* dB Scale */}
-            <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
-              <span>+6</span>
-              <span>0</span>
-              <span>-6</span>
-              <span>-12</span>
-              <span>-24</span>
-              <span>-∞</span>
-            </div>
-
-            {/* Master Fader with Active Two-Way State */}
-            <div
-              className="relative h-24 flex items-center justify-center cursor-pointer"
-              onDoubleClick={(e) => { e.stopPropagation(); onUpdateMasterVolume(1.0); }}
-              title={`Master Volume: ${Math.round(masterVolume * 100)}% (Duplo clique para 0dB)`}
-            >
-              <div className="absolute w-2 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+  // ── COMPACT MASTER ──────────────────────────────────────────────────────────
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 h-9 px-2 rounded-lg border-2 border-indigo-500/50 bg-neutral-900/90 flex-shrink-0 mt-0.5">
+        <span className="text-[10px] font-black text-indigo-400 tracking-wider w-20 flex-shrink-0">MASTER OUT</span>
+        {onOpenMasterFX && (
+          <button onClick={onOpenMasterFX} className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0" title="Master FX">FX</button>
+        )}
+        <LinkBtn />
+        {masterLinked ? (
+          <>
+            <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">VOL</span>
+            <input
+              type="range" min="0" max="1.5" step="0.01" value={masterVolume}
+              onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
+              onDoubleClick={() => onMasterVolumeChange(1.0)}
+              className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-indigo-400 min-w-0"
+            />
+            <span className="text-[9px] font-mono font-bold text-indigo-300 w-14 text-right flex-shrink-0">{masterDbLinked} dB</span>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-1 flex-1 min-w-0">
+              <span className="text-[8px] font-black text-rose-400 flex-shrink-0">L</span>
               <input
-                type="range"
-                min="0"
-                max="1.5"
-                step="0.01"
-                value={masterVolume}
-                onChange={(e) => onUpdateMasterVolume(parseFloat(e.target.value))}
-                onDoubleClick={(e) => { e.stopPropagation(); onUpdateMasterVolume(1.0); }}
-                className="studio-fader cursor-pointer"
-                title={`Master Volume: ${Math.round(masterVolume * 100)}% (Duplo clique para 0dB)`}
+                type="range" min="0" max="1.5" step="0.01" value={masterL}
+                onChange={(e) => onMasterLChange(parseFloat(e.target.value))}
+                onDoubleClick={() => onMasterLChange(1.0)}
+                className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-rose-400 min-w-0"
               />
+              <span className="text-[9px] font-mono text-rose-300 w-10 text-right flex-shrink-0">{masterDbL}dB</span>
             </div>
-
-            {/* Master Stereo Dual VU Meters (L & R Channels) */}
-            <div className="flex gap-1">
-              <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Left Channel Peak">
-                <div
-                  className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
-                  style={{ height: `${Math.min(100, Math.round(masterPeak * 125))}%` }}
-                />
-              </div>
-              <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5" title="Right Channel Peak">
-                <div
-                  className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
-                  style={{ height: `${Math.min(100, Math.round(masterPeak * 115))}%` }}
-                />
-              </div>
+            <div className="flex items-center gap-1 flex-1 min-w-0">
+              <span className="text-[8px] font-black text-cyan-400 flex-shrink-0">R</span>
+              <input
+                type="range" min="0" max="1.5" step="0.01" value={masterR}
+                onChange={(e) => onMasterRChange(parseFloat(e.target.value))}
+                onDoubleClick={() => onMasterRChange(1.0)}
+                className="flex-1 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400 min-w-0"
+              />
+              <span className="text-[9px] font-mono text-cyan-300 w-10 text-right flex-shrink-0">{masterDbR}dB</span>
             </div>
+          </>
+        )}
+        <div className="flex gap-0.5 flex-shrink-0">
+          <div className="w-2 h-6 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-px" title="L">
+            <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakL}%` }} />
           </div>
-
-          {/* Master dB Display */}
-          <div className="text-center font-mono text-[10px] text-indigo-300 font-bold my-1 flex-shrink-0">
-            {masterVolume === 0 ? '-inf' : `${(20 * Math.log10(masterVolume)).toFixed(1)} dB`}
-          </div>
-
-          {/* Stereo Status */}
-          <div className="text-center text-[9px] font-mono text-emerald-400 pt-1 border-t border-neutral-800 flex items-center justify-center gap-1 font-bold flex-shrink-0">
-            <Volume2 className="w-3 h-3" />
-            <span>STEREO BUS</span>
+          <div className="w-2 h-6 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-px" title="R">
+            <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakR}%` }} />
           </div>
         </div>
+        <Volume2 className="w-3 h-3 text-emerald-400 flex-shrink-0" />
+        <span className="text-[8px] font-mono font-bold text-emerald-500 flex-shrink-0">STEREO BUS</span>
+      </div>
+    );
+  }
+
+  // ── STANDARD MASTER ─────────────────────────────────────────────────────────
+  return (
+    <div className="w-44 flex-shrink-0 bg-neutral-900 border-2 border-indigo-500/50 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative">
+      <div className="border-b border-neutral-800 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
+        <span className="text-[11px] font-black text-indigo-400 tracking-wider">MASTER OUT</span>
+        <div className="flex items-center gap-1">
+          <LinkBtn />
+          {onOpenMasterFX && (
+            <button onClick={onOpenMasterFX} className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60" title="Master FX">FX</button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/60 rounded-lg border border-neutral-800/80 relative my-0.5">
+        <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
+          <span>+6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-\u221e</span>
+        </div>
+
+        {masterLinked ? (
+          <div
+            className="relative h-24 flex items-center justify-center cursor-pointer"
+            onDoubleClick={() => onMasterVolumeChange(1.0)}
+            title={`Master: ${masterDbLinked} dB`}
+          >
+            <div className="absolute w-2 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+            <input
+              type="range" min="0" max="1.5" step="0.01" value={masterVolume}
+              onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
+              onDoubleClick={(e) => { e.stopPropagation(); onMasterVolumeChange(1.0); }}
+              className="studio-fader cursor-pointer"
+            />
+          </div>
+        ) : (
+          <div className="flex gap-3">
+            <div className="flex flex-col items-center gap-0.5">
+              <span className="text-[8px] font-black text-rose-400">L</span>
+              <div className="relative h-20 flex items-center justify-center cursor-pointer" onDoubleClick={() => onMasterLChange(1.0)}>
+                <div className="absolute w-1.5 h-16 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+                <input
+                  type="range" min="0" max="1.5" step="0.01" value={masterL}
+                  onChange={(e) => onMasterLChange(parseFloat(e.target.value))}
+                  onDoubleClick={(e) => { e.stopPropagation(); onMasterLChange(1.0); }}
+                  className="studio-fader cursor-pointer"
+                />
+              </div>
+              <span className="text-[8px] font-mono text-rose-300">{masterDbL}</span>
+            </div>
+            <div className="flex flex-col items-center gap-0.5">
+              <span className="text-[8px] font-black text-cyan-400">R</span>
+              <div className="relative h-20 flex items-center justify-center cursor-pointer" onDoubleClick={() => onMasterRChange(1.0)}>
+                <div className="absolute w-1.5 h-16 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+                <input
+                  type="range" min="0" max="1.5" step="0.01" value={masterR}
+                  onChange={(e) => onMasterRChange(parseFloat(e.target.value))}
+                  onDoubleClick={(e) => { e.stopPropagation(); onMasterRChange(1.0); }}
+                  className="studio-fader cursor-pointer"
+                />
+              </div>
+              <span className="text-[8px] font-mono text-cyan-300">{masterDbR}</span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex gap-1">
+          <div className="flex flex-col items-center gap-0.5">
+            <span className="text-[7px] font-bold text-rose-500">L</span>
+            <div className="w-2.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
+              <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakL}%` }} />
+            </div>
+          </div>
+          <div className="flex flex-col items-center gap-0.5">
+            <span className="text-[7px] font-bold text-cyan-500">R</span>
+            <div className="w-2.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
+              <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakR}%` }} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="text-center font-mono text-[10px] text-indigo-300 font-bold my-1 flex-shrink-0">
+        {masterLinked
+          ? `${masterDbLinked} dB`
+          : <span className="flex items-center justify-center gap-2 text-[9px]"><span className="text-rose-300">L {masterDbL}</span><span className="text-cyan-300">R {masterDbR}</span></span>
+        }
+      </div>
+
+      <div className="text-center text-[9px] font-mono text-emerald-400 pt-1 border-t border-neutral-800 flex items-center justify-center gap-1 font-bold flex-shrink-0">
+        <Volume2 className="w-3 h-3" />
+        <span>STEREO BUS</span>
       </div>
     </div>
   );
