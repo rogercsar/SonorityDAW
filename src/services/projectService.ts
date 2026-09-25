@@ -4,39 +4,34 @@ import { audioEngine } from './audioEngine';
 
 const LOCAL_STORAGE_KEY = 'sonority_web_projects';
 
-// Helper to generate a demo drum/synth sound buffer via Web Audio API
+// ─── Audio Clip Demo Generation ──────────────────────────────────────────────
+
 export function createDemoAudioClip(
   ctx: BaseAudioContext,
   trackType: 'drum' | 'bass' | 'lead' | 'pad'
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
-  const duration = 8; // 8 seconds loop
+  const duration = 8;
   const buffer = ctx.createBuffer(2, sampleRate * duration, sampleRate);
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
 
   if (trackType === 'drum') {
-    // 4 on the floor kick + hihat
     for (let t = 0; t < sampleRate * duration; t++) {
       const sec = t / sampleRate;
-      const beat = (sec * 2) % 1; // 120 bpm = 2 beats per sec
-      // Kick drum simulation
+      const beat = (sec * 2) % 1;
       const kickEnv = Math.max(0, 1 - beat * 5);
       const kickFreq = 120 * Math.max(0.1, 1 - beat * 4);
       const kick = Math.sin(2 * Math.PI * kickFreq * beat) * kickEnv * 0.7;
-
-      // Hi-hat simulation on off-beats
       const hatBeat = (sec * 4) % 1;
       const hatEnv = Math.max(0, 1 - hatBeat * 8);
       const noise = (Math.random() * 2 - 1) * hatEnv * 0.15;
-
       const sample = kick + noise;
       left[t] = sample;
       right[t] = sample;
     }
   } else if (trackType === 'bass') {
-    // Simple groovy bassline (A - C - D - F)
-    const notes = [110, 130.81, 146.83, 174.61]; // A2, C3, D3, F3
+    const notes = [110, 130.81, 146.83, 174.61];
     for (let t = 0; t < sampleRate * duration; t++) {
       const sec = t / sampleRate;
       const noteIdx = Math.floor(sec * 0.5) % notes.length;
@@ -47,8 +42,7 @@ export function createDemoAudioClip(
       right[t] = val;
     }
   } else if (trackType === 'lead') {
-    // Melodic synth arpeggio
-    const arp = [440, 523.25, 659.25, 783.99]; // Am7
+    const arp = [440, 523.25, 659.25, 783.99];
     for (let t = 0; t < sampleRate * duration; t++) {
       const sec = t / sampleRate;
       const arpIdx = Math.floor(sec * 4) % arp.length;
@@ -59,7 +53,6 @@ export function createDemoAudioClip(
       right[t] = val * 0.6;
     }
   } else {
-    // Lush ambient pad
     for (let t = 0; t < sampleRate * duration; t++) {
       const sec = t / sampleRate;
       const val = (
@@ -99,33 +92,15 @@ export function getDefaultDemoProject(): ProjectData {
       {
         id: 'track-drums',
         name: 'Drums 808 Beat',
-        color: '#f59e0b', // Âmbar Profissional
+        color: '#f59e0b',
         volume: 0.85,
         pan: 0,
         isMuted: false,
         isSoloed: false,
         isArmed: false,
         clips: [
-          {
-            id: 'clip-1',
-            trackId: 'track-drums',
-            name: '808 Groove Beat',
-            startTime: 0,
-            duration: 8,
-            offset: 0,
-            audioBuffer: drumBuffer,
-            peaks: drumPeaks
-          },
-          {
-            id: 'clip-2',
-            trackId: 'track-drums',
-            name: '808 Groove Beat (Rep)',
-            startTime: 8,
-            duration: 8,
-            offset: 0,
-            audioBuffer: drumBuffer,
-            peaks: drumPeaks
-          }
+          { id: 'clip-1', trackId: 'track-drums', name: '808 Groove Beat', startTime: 0, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
+          { id: 'clip-2', trackId: 'track-drums', name: '808 Groove Beat (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
         ],
         plugins: {
           eq: { enabled: true, lowGain: 3, lowFreq: 60, midGain: -2, midFreq: 500, midQ: 1, highGain: 2, highFreq: 9000 },
@@ -134,39 +109,21 @@ export function getDefaultDemoProject(): ProjectData {
           delay: { enabled: false, delayMs: 250, feedback: 0.2, cutoff: 4000, mix: 0.1, syncToBpm: true },
           distortion: { enabled: false, drive: 20, tone: 3000, mode: 'soft' },
           flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.2, mix: 0.2 },
-          limiter: { enabled: true, ceiling: -0.5, release: 0.05 }
-        }
+          limiter: { enabled: true, ceiling: -0.5, release: 0.05 },
+        },
       },
       {
         id: 'track-1',
         name: 'Deep Bassline',
-        color: '#10b981', // Verde Esmeralda
+        color: '#10b981',
         volume: 0.9,
         pan: 0,
         isMuted: false,
         isSoloed: false,
         isArmed: false,
         clips: [
-          {
-            id: 'clip-3',
-            trackId: 'track-2',
-            name: 'Analog Sub Bass',
-            startTime: 0,
-            duration: 8,
-            offset: 0,
-            audioBuffer: bassBuffer,
-            peaks: bassPeaks
-          },
-          {
-            id: 'clip-4',
-            trackId: 'track-2',
-            name: 'Analog Sub Bass (Rep)',
-            startTime: 8,
-            duration: 8,
-            offset: 0,
-            audioBuffer: bassBuffer,
-            peaks: bassPeaks
-          }
+          { id: 'clip-3', trackId: 'track-1', name: 'Analog Sub Bass', startTime: 0, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
+          { id: 'clip-4', trackId: 'track-1', name: 'Analog Sub Bass (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
         ],
         plugins: {
           eq: { enabled: true, lowGain: 2, lowFreq: 100, midGain: -1, midFreq: 600, midQ: 1.2, highGain: -4, highFreq: 5000 },
@@ -175,29 +132,20 @@ export function getDefaultDemoProject(): ProjectData {
           delay: { enabled: false, delayMs: 300, feedback: 0.2, cutoff: 3000, mix: 0.15, syncToBpm: false },
           distortion: { enabled: false, drive: 80, tone: 800, mode: 'soft' },
           flanger: { enabled: false, rate: 0.3, depth: 0.4, feedback: 0.2, mix: 0.3 },
-          limiter: { enabled: false, ceiling: -1, release: 0.08 }
-        }
+          limiter: { enabled: false, ceiling: -1, release: 0.08 },
+        },
       },
       {
         id: 'track-3',
         name: 'Lead Synth Arp',
-        color: '#06b6d4', // Cyan
+        color: '#06b6d4',
         volume: 0.75,
         pan: 0.2,
         isMuted: false,
         isSoloed: false,
         isArmed: false,
         clips: [
-          {
-            id: 'clip-5',
-            trackId: 'track-3',
-            name: 'Arpeggiator Motif',
-            startTime: 4,
-            duration: 8,
-            offset: 0,
-            audioBuffer: leadBuffer,
-            peaks: leadPeaks
-          }
+          { id: 'clip-5', trackId: 'track-3', name: 'Arpeggiator Motif', startTime: 4, duration: 8, offset: 0, audioBuffer: leadBuffer, peaks: leadPeaks },
         ],
         plugins: {
           eq: { enabled: true, lowGain: -3, lowFreq: 250, midGain: 1.5, midFreq: 2400, midQ: 1.5, highGain: 2, highFreq: 10000 },
@@ -206,39 +154,21 @@ export function getDefaultDemoProject(): ProjectData {
           delay: { enabled: true, delayMs: 350, feedback: 0.45, cutoff: 5000, mix: 0.3, syncToBpm: true },
           distortion: { enabled: false, drive: 30, tone: 4000, mode: 'soft' },
           flanger: { enabled: false, rate: 1.0, depth: 0.6, feedback: 0.4, mix: 0.35 },
-          limiter: { enabled: false, ceiling: -2, release: 0.1 }
-        }
+          limiter: { enabled: false, ceiling: -2, release: 0.1 },
+        },
       },
       {
         id: 'track-4',
         name: 'Ambient Warm Pad',
-        color: '#10b981', // Emerald
+        color: '#a78bfa',
         volume: 0.65,
         pan: -0.25,
         isMuted: false,
         isSoloed: false,
         isArmed: false,
         clips: [
-          {
-            id: 'clip-6',
-            trackId: 'track-4',
-            name: 'Harmonic Texture',
-            startTime: 0,
-            duration: 8,
-            offset: 0,
-            audioBuffer: padBuffer,
-            peaks: padPeaks
-          },
-          {
-            id: 'clip-7',
-            trackId: 'track-4',
-            name: 'Harmonic Texture (Rep)',
-            startTime: 8,
-            duration: 8,
-            offset: 0,
-            audioBuffer: padBuffer,
-            peaks: padPeaks
-          }
+          { id: 'clip-6', trackId: 'track-4', name: 'Harmonic Texture', startTime: 0, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
+          { id: 'clip-7', trackId: 'track-4', name: 'Harmonic Texture (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
         ],
         plugins: {
           eq: { enabled: true, lowGain: -2, lowFreq: 200, midGain: 0.5, midFreq: 1200, midQ: 0.7, highGain: 1, highFreq: 8000 },
@@ -247,60 +177,36 @@ export function getDefaultDemoProject(): ProjectData {
           delay: { enabled: false, delayMs: 500, feedback: 0.5, cutoff: 2000, mix: 0.4, syncToBpm: false },
           distortion: { enabled: false, drive: 20, tone: 2000, mode: 'soft' },
           flanger: { enabled: true, rate: 0.2, depth: 0.7, feedback: 0.5, mix: 0.5 },
-          limiter: { enabled: false, ceiling: -3, release: 0.15 }
-        }
-      }
+          limiter: { enabled: false, ceiling: -3, release: 0.15 },
+        },
+      },
     ],
     createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
   };
 }
 
-export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string }> {
-  try {
-    // 1. Always save a copy to LocalStorage for immediate persistence & safety
-    const localProjects = getStoredLocalProjects();
-    const existingIdx = localProjects.findIndex(p => p.id === project.id);
-    const serializedProject = {
-      ...project,
-      updatedAt: new Date().toISOString(),
-      // Remove AudioBuffers before serialization to avoid circular/unsupported JSON
-      tracks: project.tracks.map(t => ({
-        ...t,
-        clips: t.clips.map(c => ({
-          ...c,
-          audioBuffer: undefined
-        }))
-      }))
-    };
+// ─── Serialization helpers ────────────────────────────────────────────────────
 
-    if (existingIdx >= 0) {
-      localProjects[existingIdx] = serializedProject;
-    } else {
-      localProjects.unshift(serializedProject);
-    }
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
-
-    // 2. If Supabase is connected, sync to remote database
-    if (isSupabaseConfigured) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        await supabase.from('projects').upsert({
-          id: project.id,
-          user_id: user.id,
-          name: project.name,
-          bpm: project.bpm,
-          duration_seconds: project.duration,
-          updated_at: new Date().toISOString()
-        });
-      }
-    }
-
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
-  }
+/**
+ * Strip AudioBuffer objects (non-serializable) before saving.
+ * AudioUrl references remain so clips can be reloaded on next open.
+ */
+function serializeProject(project: ProjectData): ProjectData {
+  return {
+    ...project,
+    updatedAt: new Date().toISOString(),
+    tracks: project.tracks.map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => ({
+        ...c,
+        audioBuffer: undefined,
+      })),
+    })),
+  };
 }
+
+// ─── Local Storage ────────────────────────────────────────────────────────────
 
 export function getStoredLocalProjects(): ProjectData[] {
   try {
@@ -312,9 +218,134 @@ export function getStoredLocalProjects(): ProjectData[] {
   }
 }
 
+function storeLocalProject(project: ProjectData): void {
+  const serialized = serializeProject(project);
+  const localProjects = getStoredLocalProjects();
+  const existingIdx = localProjects.findIndex((p) => p.id === project.id);
+  if (existingIdx >= 0) {
+    localProjects[existingIdx] = serialized;
+  } else {
+    localProjects.unshift(serialized);
+  }
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
+}
+
+// ─── Supabase – User Profile ──────────────────────────────────────────────────
+
+/** Upsert user profile (full_name) in `user_profiles` table */
+export async function saveUserProfile(userId: string, fullName: string, avatarUrl?: string): Promise<void> {
+  if (!isSupabaseConfigured) return;
+  try {
+    await supabase.from('user_profiles').upsert(
+      {
+        id: userId,
+        full_name: fullName,
+        ...(avatarUrl !== undefined ? { avatar_url: avatarUrl } : {}),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    // Also update auth user metadata so it shows everywhere
+    await supabase.auth.updateUser({ data: { full_name: fullName } });
+  } catch (err) {
+    console.warn('[Supabase] saveUserProfile error:', err);
+  }
+}
+
+/** Fetch user profile from `user_profiles` table */
+export async function fetchUserProfile(userId: string): Promise<{ full_name?: string; avatar_url?: string } | null> {
+  if (!isSupabaseConfigured) return null;
+  try {
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .select('full_name, avatar_url')
+      .eq('id', userId)
+      .single();
+    if (error) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+// ─── Supabase – Projects ──────────────────────────────────────────────────────
+
+/** Save project to both localStorage (immediate) and Supabase JSONB (remote) */
+export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string }> {
+  try {
+    // 1. Always write local copy first (fast, offline-safe)
+    storeLocalProject(project);
+
+    // 2. Sync full project JSON to Supabase
+    if (isSupabaseConfigured) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const serialized = serializeProject(project);
+        const { error } = await supabase.from('projects').upsert(
+          {
+            id: project.id,
+            user_id: user.id,
+            name: project.name,
+            bpm: project.bpm,
+            time_signature: project.timeSignature,
+            duration_seconds: project.duration,
+            project_mode: project.projectMode ?? null,
+            project_data: serialized as any,  // full JSONB snapshot
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+        if (error) {
+          console.warn('[Supabase] saveProject error:', error.message);
+          return { success: true, error: `Local saved. Cloud: ${error.message}` };
+        }
+      }
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Load all projects for the current user from Supabase.
+ * Falls back to localStorage if Supabase is not configured or user not logged in.
+ */
+export async function loadUserProjects(): Promise<ProjectData[]> {
+  if (isSupabaseConfigured) {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data, error } = await supabase
+          .from('projects')
+          .select('project_data, id, name, updated_at')
+          .eq('user_id', user.id)
+          .order('updated_at', { ascending: false });
+
+        if (!error && data && data.length > 0) {
+          const remoteProjects = data
+            .map((row: any) => row.project_data as ProjectData)
+            .filter(Boolean);
+
+          // Merge into localStorage so offline mode is up to date
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
+          return remoteProjects;
+        }
+      }
+    } catch (err) {
+      console.warn('[Supabase] loadUserProjects error:', err);
+    }
+  }
+
+  // Fallback to localStorage
+  return getStoredLocalProjects();
+}
+
+/** Delete project from localStorage and Supabase */
 export async function deleteProject(id: string): Promise<boolean> {
   try {
-    const localProjects = getStoredLocalProjects().filter(p => p.id !== id);
+    const localProjects = getStoredLocalProjects().filter((p) => p.id !== id);
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
 
     if (isSupabaseConfigured) {
@@ -326,19 +357,24 @@ export async function deleteProject(id: string): Promise<boolean> {
   }
 }
 
+/** Upload audio file to Supabase Storage (user-namespaced path for RLS) */
 export async function uploadAudioToStorage(file: Blob, fileName: string): Promise<string | null> {
   if (isSupabaseConfigured) {
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const userPrefix = user ? user.id : 'anonymous';
+      const storagePath = `${userPrefix}/${Date.now()}_${fileName}`;
+
       const { data, error } = await supabase.storage
         .from('project-audio')
-        .upload(`uploads/${Date.now()}_${fileName}`, file, {
+        .upload(storagePath, file, {
           contentType: file.type || 'audio/wav',
-          cacheControl: '31536000', // 1 ano de cache HTTP/CDN para evitar consumo de egress
-          upsert: true
+          cacheControl: '31536000',
+          upsert: true,
         });
 
       if (error) {
-        console.error('Supabase storage upload error:', error);
+        console.error('[Supabase] Storage upload error:', error);
       } else if (data) {
         const { data: publicUrlData } = supabase.storage
           .from('project-audio')
@@ -346,10 +382,10 @@ export async function uploadAudioToStorage(file: Blob, fileName: string): Promis
         return publicUrlData.publicUrl;
       }
     } catch (e) {
-      console.warn('Storage upload fallback:', e);
+      console.warn('[Supabase] Storage upload fallback:', e);
     }
   }
 
-  // Fallback: create object URL
+  // Fallback: local object URL
   return URL.createObjectURL(file);
 }

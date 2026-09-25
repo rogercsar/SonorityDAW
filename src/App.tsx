@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject } from './types/daw';
 import { audioEngine } from './services/audioEngine';
-import { getDefaultDemoProject, saveProject, getStoredLocalProjects, deleteProject } from './services/projectService';
+import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
 import { convertVSProjectToDAW } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
@@ -150,36 +150,71 @@ export function App() {
   }, []);
   const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff);
 
-  // ─── Auth side effects ────────────────────────────────────────────────────────
+  // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────
   useEffect(() => {
+    const syncUserData = async (currentUser: any) => {
+      let finalUser = currentUser;
+      if (isSupabaseConfigured && currentUser?.id) {
+        try {
+          const profile = await fetchUserProfile(currentUser.id);
+          if (profile?.full_name) {
+            finalUser = {
+              ...currentUser,
+              user_metadata: {
+                ...(currentUser.user_metadata || {}),
+                full_name: profile.full_name,
+                name: profile.full_name,
+              },
+            };
+          }
+        } catch (e) {
+          console.warn('[Sync] Erro ao buscar perfil:', e);
+        }
+      }
+      setUser(finalUser);
+      localStorage.setItem('sonority_user', JSON.stringify(finalUser));
+
+      // Carregar projetos sincronizados (Supabase primeiro, depois localStorage)
+      try {
+        const projects = await loadUserProjects();
+        if (projects && projects.length > 0) {
+          setSavedProjectsList(projects);
+        }
+      } catch (e) {
+        console.warn('[Sync] Erro ao carregar projetos:', e);
+      }
+    };
+
     if (isSupabaseConfigured) {
       supabase.auth.getSession().then(({ data: { session } }) => {
         if (session?.user) {
-          setUser(session.user);
-          localStorage.setItem('sonority_user', JSON.stringify(session.user));
+          syncUserData(session.user);
         }
       });
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
         if (session?.user) {
-          setUser(session.user);
-          localStorage.setItem('sonority_user', JSON.stringify(session.user));
+          syncUserData(session.user);
         } else {
           setUser(null);
           localStorage.removeItem('sonority_user');
         }
       });
       return () => subscription.unsubscribe();
+    } else {
+      // Offline / Local fallback inicial
+      const list = getStoredLocalProjects();
+      setSavedProjectsList(list.length > 0 ? list : [project]);
     }
   }, []);
 
-  // ─── Audio engine sync ────────────────────────────────────────────────────────
-  // Note: the Timeline component subscribes directly to audioEngine for 60Hz playhead
-  // updates via DOM refs (no React re-renders). App only needs currentTime for seek/stop.
-
+  // Inicialização única de projetos para modo offline ou fallback
   useEffect(() => {
-    const list = getStoredLocalProjects();
-    setSavedProjectsList(list.length > 0 ? list : [project]);
-  }, [project]);
+    loadUserProjects().then((list) => {
+      if (list && list.length > 0) {
+        setSavedProjectsList(list);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     audioEngine.setBpm(project.bpm);
@@ -393,8 +428,12 @@ export function App() {
 
   // ─── Project Save/Load ────────────────────────────────────────────────────────
   const handleSaveProject = useCallback(async () => {
-    await saveProject(project);
-    setSavedProjectsList(getStoredLocalProjects());
+    const res = await saveProject(project);
+    if (res.error) {
+      console.warn('[Save] Aviso ao salvar:', res.error);
+    }
+    const updated = await loadUserProjects();
+    setSavedProjectsList(updated.length > 0 ? updated : [project]);
   }, [project]);
 
   // ─── Keyboard shortcuts (Spacebar, Ctrl+Z, Ctrl+Y, Ctrl+S, R, M, S, Esc, Home) ──
@@ -506,13 +545,18 @@ export function App() {
 
   const handleDeleteProjectFromList = async (projectId: string) => {
     await deleteProject(projectId);
-    setSavedProjectsList(getStoredLocalProjects());
+    const updated = await loadUserProjects();
+    setSavedProjectsList(updated);
   };
 
-  const handleRenameProjectFromList = (projectId: string, newName: string) => {
-    const list = getStoredLocalProjects().map((p) => (p.id === projectId ? { ...p, name: newName } : p));
+  const handleRenameProjectFromList = async (projectId: string, newName: string) => {
+    const list = getStoredLocalProjects().map((p) => (p.id === projectId ? { ...p, name: newName, updatedAt: new Date().toISOString() } : p));
     localStorage.setItem('sonority_web_projects', JSON.stringify(list));
     setSavedProjectsList(list);
+    const target = list.find((p) => p.id === projectId);
+    if (target) {
+      await saveProject(target);
+    }
     if (project.id === projectId) setProject((prev) => ({ ...prev, name: newName }));
   };
 
@@ -662,7 +706,7 @@ export function App() {
         onRenameProject={handleRenameProjectFromList}
         onBackToStudio={() => setCurrentView('studio')}
         onLogout={handleLogout}
-        onUpdateUserName={(newName) => {
+        onUpdateUserName={async (newName) => {
           // Merge updated name into the user object stored in React state + localStorage
           setUser((prev: any) => {
             if (!prev) return prev;
@@ -677,6 +721,11 @@ export function App() {
             try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch {}
             return updated;
           });
+
+          // Sync to Supabase user_profiles table + auth metadata
+          if (user?.id) {
+            await saveUserProfile(user.id, newName);
+          }
         }}
       />
     );

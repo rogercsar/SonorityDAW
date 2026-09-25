@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ProjectData } from '../../types/daw';
-import { getDefaultDemoProject, saveProject, getStoredLocalProjects, deleteProject } from '../../services/projectService';
+import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, deleteProject } from '../../services/projectService';
 import {
   Plus, Mic2, ChevronLeft, Trash2, Copy, Play,
   Clock, Calendar, MoreVertical, Music2, FileAudio
@@ -15,8 +15,13 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
   const [projects, setProjects] = useState<ProjectData[]>([]);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
 
+  const refreshProjects = async () => {
+    const list = await loadUserProjects();
+    setProjects(list.filter((p) => p.projectMode === 'recording' || !p.projectMode));
+  };
+
   useEffect(() => {
-    setProjects(getStoredLocalProjects().filter((p) => p.projectMode === 'recording' || !p.projectMode));
+    refreshProjects();
   }, []);
 
   const handleCreateNew = () => {
@@ -63,11 +68,11 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
 
   const handleDelete = async (id: string) => {
     await deleteProject(id);
-    setProjects(getStoredLocalProjects().filter((p) => p.projectMode === 'recording' || !p.projectMode));
+    await refreshProjects();
     setMenuOpenId(null);
   };
 
-  const handleDuplicate = (p: ProjectData) => {
+  const handleDuplicate = async (p: ProjectData) => {
     const copy: ProjectData = {
       ...p,
       id: `proj-${Date.now()}`,
@@ -75,8 +80,8 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    saveProject(copy);
-    setProjects(getStoredLocalProjects().filter((p) => p.projectMode === 'recording' || !p.projectMode));
+    await saveProject(copy);
+    await refreshProjects();
     setMenuOpenId(null);
   };
 
