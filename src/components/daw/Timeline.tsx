@@ -31,6 +31,9 @@ import {
   ChevronRight,
   Folder,
   FolderPlus,
+  Pencil,
+  Palette,
+  Check,
   X
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
@@ -614,6 +617,27 @@ export const Timeline: React.FC<TimelineProps> = ({
     dragSrcIdRef.current = null;
   };
 
+  // Track Group Edit & Delete State
+  const [editingGroup, setEditingGroup] = useState<GroupInfo | null>(null);
+  const [editGroupName, setEditGroupName] = useState('');
+  const [editGroupColor, setEditGroupColor] = useState('#8b5cf6');
+  const [groupToDelete, setGroupToDelete] = useState<GroupInfo | null>(null);
+
+  const PRESET_GROUP_COLORS = [
+    '#8b5cf6', // Violeta
+    '#6366f1', // Índigo
+    '#3b82f6', // Azul
+    '#06b6d4', // Ciano
+    '#14b8a6', // Teal
+    '#10b981', // Esmeralda
+    '#84cc16', // Lima
+    '#eab308', // Âmbar
+    '#f97316', // Laranja
+    '#ef4444', // Vermelho
+    '#ec4899', // Rosa
+    '#d946ef', // Fúcsia
+  ];
+
   // --- Track Group Handlers ---
   const handleGroupMute = useCallback((groupTrackIds: string[]) => {
     const groupTracks = tracks.filter((t) => groupTrackIds.includes(t.id));
@@ -631,39 +655,121 @@ export const Timeline: React.FC<TimelineProps> = ({
     });
   }, [tracks, onUpdateTrack]);
 
-  const handleUngroup = useCallback((groupId: string) => {
-    showConfirm(
-      'Desagrupar Faixas',
-      'Deseja remover as faixas deste grupo mantendo todas as gravações e áudios intactos?',
-      () => {
-        tracks.filter((t) => t.groupId === groupId).forEach((t) => {
-          onUpdateTrack({
-            ...t,
-            groupId: undefined,
-            groupName: undefined,
-            groupColor: undefined,
-          });
-        });
+  const handleOpenEditGroup = useCallback((group: GroupInfo) => {
+    setEditingGroup(group);
+    setEditGroupName(group.name);
+    setEditGroupColor(group.color || '#8b5cf6');
+  }, []);
+
+  const handleSaveGroupEdit = useCallback(() => {
+    if (!editingGroup) return;
+    const trimmed = editGroupName.trim();
+    if (!trimmed) {
+      showAlert('Nome Obrigatório', 'Por favor, informe um nome para o grupo.', 'warning');
+      return;
+    }
+
+    // 1. Atualizar faixas que pertencem ao grupo
+    tracks.filter((t) => t.groupId === editingGroup.id).forEach((t) => {
+      onUpdateTrack({
+        ...t,
+        groupName: trimmed,
+        groupColor: editGroupColor,
+      });
+    });
+
+    // 2. Atualizar trackGroups
+    if (onUpdateTrackGroups) {
+      const currentGroups = trackGroups || [];
+      const exists = currentGroups.some((g) => g.id === editingGroup.id);
+      let updated: TrackGroup[];
+      if (exists) {
+        updated = currentGroups.map((g) =>
+          g.id === editingGroup.id ? { ...g, name: trimmed, color: editGroupColor } : g
+        );
+      } else {
+        updated = [...currentGroups, { id: editingGroup.id, name: trimmed, color: editGroupColor }];
       }
-    );
-  }, [tracks, showConfirm, onUpdateTrack]);
+      onUpdateTrackGroups(updated);
+    }
+
+    setEditingGroup(null);
+    showAlert('Grupo Atualizado', `O grupo foi atualizado para "${trimmed}".`, 'success');
+  }, [editingGroup, editGroupName, editGroupColor, tracks, trackGroups, onUpdateTrack, onUpdateTrackGroups, showAlert]);
+
+  const handleExecuteUngroup = useCallback((groupId: string) => {
+    tracks.filter((t) => t.groupId === groupId).forEach((t) => {
+      onUpdateTrack({
+        ...t,
+        groupId: undefined,
+        groupName: undefined,
+        groupColor: undefined,
+      });
+    });
+
+    if (onUpdateTrackGroups) {
+      const currentGroups = trackGroups || [];
+      onUpdateTrackGroups(currentGroups.filter((g) => g.id !== groupId));
+    }
+
+    setGroupToDelete(null);
+    setEditingGroup(null);
+    showAlert('Grupo Desagrupado', 'As faixas foram desagrupadas mantendo todas as gravações.', 'info');
+  }, [tracks, onUpdateTrack, onUpdateTrackGroups, trackGroups, showAlert]);
+
+  const handleExecuteDeleteGroupAndTracks = useCallback((groupId: string) => {
+    const groupTracks = tracks.filter((t) => t.groupId === groupId);
+    const trackIds = groupTracks.map((t) => t.id);
+
+    if (trackIds.length > 0) {
+      if (onDeleteTracks) {
+        onDeleteTracks(trackIds);
+      } else {
+        trackIds.forEach((id) => onDeleteTrack(id));
+      }
+    }
+
+    if (onUpdateTrackGroups) {
+      const currentGroups = trackGroups || [];
+      onUpdateTrackGroups(currentGroups.filter((g) => g.id !== groupId));
+    }
+
+    setGroupToDelete(null);
+    setEditingGroup(null);
+    showAlert('Grupo Excluído', 'O grupo e suas faixas foram removidos da sessão.', 'info');
+  }, [tracks, onDeleteTracks, onDeleteTrack, onUpdateTrackGroups, trackGroups, showAlert]);
+
+  const handlePromptDeleteGroup = useCallback((group: GroupInfo) => {
+    const groupTracks = tracks.filter((t) => t.groupId === group.id);
+    if (groupTracks.length === 0) {
+      // Se não tem faixas, remove diretamente de trackGroups
+      if (onUpdateTrackGroups) {
+        const currentGroups = trackGroups || [];
+        onUpdateTrackGroups(currentGroups.filter((g) => g.id !== group.id));
+      }
+      showAlert('Grupo Removido', `O grupo vazio "${group.name}" foi removido com sucesso.`, 'info');
+    } else {
+      setGroupToDelete(group);
+    }
+  }, [tracks, trackGroups, onUpdateTrackGroups, showAlert]);
 
   const handleRenameGroup = useCallback((group: GroupInfo) => {
-    showPrompt(
-      'Renomear Grupo',
-      'Novo nome do grupo:',
-      group.name,
-      (newName: string) => {
-        if (!newName || !newName.trim()) return;
-        tracks.filter((t) => t.groupId === group.id).forEach((t) => {
-          onUpdateTrack({
-            ...t,
-            groupName: newName.trim(),
-          });
-        });
-      }
-    );
-  }, [tracks, showPrompt, onUpdateTrack]);
+    handleOpenEditGroup(group);
+  }, [handleOpenEditGroup]);
+
+  const handleUngroup = useCallback((groupId: string) => {
+    const gInfo = existingGroups.find((g) => g.id === groupId);
+    if (gInfo) {
+      handlePromptDeleteGroup({
+        id: gInfo.id,
+        name: gInfo.name,
+        color: gInfo.color,
+        trackIds: tracks.filter((t) => t.groupId === groupId).map((t) => t.id),
+      });
+    } else {
+      handleExecuteUngroup(groupId);
+    }
+  }, [existingGroups, tracks, handlePromptDeleteGroup, handleExecuteUngroup]);
 
   const handleCreateGroup = useCallback(() => {
     showPrompt(
@@ -1930,17 +2036,27 @@ function sliceAudioBuffer(
                           <ChevronDown size={14} className="text-violet-400" />
                         )}
                       </button>
-                      <div
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+
+                      {/* Cor do grupo - Clicável para abrir edição de cor e nome */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenEditGroup(item.group);
+                        }}
+                        className="w-3 h-3 rounded-xs shrink-0 hover:scale-125 transition-transform cursor-pointer border border-white/20"
                         style={{ backgroundColor: item.group.color }}
+                        title="Clique para editar cor e nome do grupo"
                       />
+
+                      {/* Nome do grupo - Duplo clique para editar */}
                       <span
                         onDoubleClick={(e) => {
                           e.stopPropagation();
-                          handleRenameGroup(item.group);
+                          handleOpenEditGroup(item.group);
                         }}
-                        className="text-xs font-bold text-white truncate max-w-[130px]"
-                        title={`${item.group.name} (Duplo clique para renomear)`}
+                        className="text-xs font-bold text-white truncate max-w-[110px] cursor-pointer hover:text-violet-300 transition-colors"
+                        title={`${item.group.name} (Duplo clique para editar)`}
                       >
                         {item.group.name}
                       </span>
@@ -1951,6 +2067,7 @@ function sliceAudioBuffer(
 
                     {/* Group quick actions */}
                     <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {/* Adicionar faixa ao grupo */}
                       <button
                         onClick={() => {
                           setAddTrackTargetGroupId(item.group.id);
@@ -1961,6 +2078,17 @@ function sliceAudioBuffer(
                       >
                         <Plus size={11} />
                       </button>
+
+                      {/* Editar nome e cor do grupo */}
+                      <button
+                        onClick={() => handleOpenEditGroup(item.group)}
+                        className="w-4 h-4 flex items-center justify-center rounded text-[8px] bg-zinc-800 text-zinc-400 hover:text-violet-300 hover:bg-violet-600/30 border border-zinc-700/60 transition-colors"
+                        title="Editar nome e cor do grupo"
+                      >
+                        <Pencil size={9} />
+                      </button>
+
+                      {/* Mute em todas as faixas do grupo */}
                       <button
                         onClick={() => handleGroupMute(item.group.trackIds)}
                         className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-zinc-400 hover:text-rose-400 border border-zinc-700/60 transition-colors"
@@ -1968,6 +2096,8 @@ function sliceAudioBuffer(
                       >
                         M
                       </button>
+
+                      {/* Solo em todas as faixas do grupo */}
                       <button
                         onClick={() => handleGroupSolo(item.group.trackIds)}
                         className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-zinc-400 hover:text-amber-400 border border-zinc-700/60 transition-colors"
@@ -1975,12 +2105,14 @@ function sliceAudioBuffer(
                       >
                         S
                       </button>
+
+                      {/* Excluir/Desagrupar Grupo */}
                       <button
-                        onClick={() => handleUngroup(item.group.id)}
-                        className="p-0.5 text-zinc-500 hover:text-rose-400 rounded transition-colors"
-                        title="Desagrupar faixas"
+                        onClick={() => handlePromptDeleteGroup(item.group)}
+                        className="w-4 h-4 flex items-center justify-center rounded text-[8px] bg-zinc-800 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/20 border border-zinc-700/60 transition-colors"
+                        title="Opções de exclusão do grupo"
                       >
-                        <X size={12} />
+                        <Trash2 size={10} />
                       </button>
                     </div>
                   </div>
@@ -2643,6 +2775,218 @@ function sliceAudioBuffer(
           }
         }}
       />
+
+      {/* Modal de Edição de Nome e Cor do Grupo */}
+      {editingGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+          <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="w-7 h-7 rounded-lg flex items-center justify-center shadow-md transition-colors"
+                  style={{ backgroundColor: editGroupColor }}
+                >
+                  <Palette size={15} className="text-white" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Editar Grupo de Faixas</h3>
+                  <p className="text-[11px] text-neutral-400">Personalize o nome e a cor do grupo</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setEditingGroup(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="p-5 space-y-4">
+              {/* Nome do grupo */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                  Nome do Grupo
+                </label>
+                <input
+                  type="text"
+                  value={editGroupName}
+                  onChange={(e) => setEditGroupName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSaveGroupEdit();
+                    if (e.key === 'Escape') setEditingGroup(null);
+                  }}
+                  autoFocus
+                  placeholder="Ex: Guitarras, Bateria, Vozes..."
+                  className="w-full px-3 py-2 bg-neutral-800 border border-neutral-700 rounded-xl text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-violet-500 transition-colors"
+                />
+              </div>
+
+              {/* Seletor de Cores */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                  Cor do Grupo
+                </label>
+                <div className="grid grid-cols-6 gap-2">
+                  {PRESET_GROUP_COLORS.map((c) => {
+                    const isSelected = editGroupColor.toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setEditGroupColor(c)}
+                        className={`h-9 rounded-xl flex items-center justify-center transition-all ${
+                          isSelected
+                            ? 'ring-2 ring-white scale-105 shadow-lg'
+                            : 'hover:scale-105 opacity-80 hover:opacity-100'
+                        }`}
+                        style={{ backgroundColor: c }}
+                        title={c}
+                      >
+                        {isSelected && <Check size={14} className="text-white drop-shadow-md" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Prévia do cabeçalho */}
+              <div>
+                <span className="block text-[11px] font-semibold text-neutral-400 mb-1.5">Prévia</span>
+                <div
+                  className="px-3 py-2 rounded-xl border border-white/10 flex items-center gap-2"
+                  style={{ backgroundColor: `${editGroupColor}18` }}
+                >
+                  <div className="w-3 h-3 rounded-xs" style={{ backgroundColor: editGroupColor }} />
+                  <span className="text-xs font-bold text-white truncate">
+                    {editGroupName.trim() || 'Nome do Grupo'}
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-400 bg-neutral-800/80 px-1.5 py-0.5 rounded ml-auto">
+                    {editingGroup.trackIds.length} faixas
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 border-t border-neutral-800 bg-neutral-950 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  const g = editingGroup;
+                  setEditingGroup(null);
+                  handlePromptDeleteGroup(g);
+                }}
+                className="text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
+              >
+                <Trash2 size={13} />
+                Excluir Grupo
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingGroup(null)}
+                  className="px-3 py-1.5 text-xs text-neutral-400 hover:text-white rounded-lg transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveGroupEdit}
+                  className="px-4 py-1.5 text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-xl shadow-lg shadow-violet-600/30 transition-all flex items-center gap-1.5"
+                >
+                  <Check size={13} />
+                  Salvar Alterações
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Exclusão / Desagrupamento do Grupo */}
+      {groupToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+          <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+                  <Trash2 size={15} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Gerenciar Exclusão de Grupo</h3>
+                  <p className="text-[11px] text-neutral-400">Grupo "{groupToDelete.name}"</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setGroupToDelete(null)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-neutral-300 leading-relaxed">
+                Este grupo possui <strong className="text-white">{groupToDelete.trackIds.length} faixa(s)</strong> vinculadas. Escolha a ação desejada:
+              </p>
+
+              {/* Opção 1: Desagrupar mantendo faixas */}
+              <button
+                type="button"
+                onClick={() => handleExecuteUngroup(groupToDelete.id)}
+                className="w-full p-3 rounded-xl border border-neutral-700 hover:border-violet-500/50 bg-neutral-800/60 hover:bg-neutral-800 transition-all text-left flex items-start gap-3 group"
+              >
+                <div className="w-8 h-8 rounded-lg bg-violet-600/20 border border-violet-500/30 flex items-center justify-center shrink-0 mt-0.5 text-violet-400">
+                  <Folder size={16} />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-white group-hover:text-violet-300 transition-colors">
+                    Apenas Desagrupar Faixas
+                  </div>
+                  <div className="text-[11px] text-neutral-400 mt-0.5 leading-tight">
+                    Remove o grupo da sessão, mantendo todas as {groupToDelete.trackIds.length} faixas e gravações intactas na timeline.
+                  </div>
+                </div>
+              </button>
+
+              {/* Opção 2: Excluir grupo e todas as faixas */}
+              <button
+                type="button"
+                onClick={() => handleExecuteDeleteGroupAndTracks(groupToDelete.id)}
+                className="w-full p-3 rounded-xl border border-rose-900/40 hover:border-rose-500/60 bg-rose-950/20 hover:bg-rose-950/40 transition-all text-left flex items-start gap-3 group"
+              >
+                <div className="w-8 h-8 rounded-lg bg-rose-600/20 border border-rose-500/30 flex items-center justify-center shrink-0 mt-0.5 text-rose-400">
+                  <Trash2 size={16} />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-rose-300 group-hover:text-rose-200 transition-colors">
+                    Excluir Grupo e TODAS as Faixas
+                  </div>
+                  <div className="text-[11px] text-neutral-400 mt-0.5 leading-tight">
+                    Apaga permanentemente o grupo e remove todas as suas {groupToDelete.trackIds.length} faixas e áudios da sessão.
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3 border-t border-neutral-800 bg-neutral-950 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGroupToDelete(null)}
+                className="px-4 py-1.5 text-xs text-neutral-400 hover:text-white rounded-lg transition-colors"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

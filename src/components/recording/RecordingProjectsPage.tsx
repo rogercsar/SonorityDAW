@@ -16,8 +16,16 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
 
   const refreshProjects = async () => {
-    const list = await loadUserProjects();
-    setProjects(list.filter((p) => p.projectMode === 'recording' || !p.projectMode));
+    try {
+      const list = await loadUserProjects();
+      const valid = (Array.isArray(list) ? list : []).filter(
+        (p): p is ProjectData => Boolean(p && typeof p === 'object' && p.id)
+      );
+      setProjects(valid.filter((p) => p.projectMode === 'recording' || !p.projectMode));
+    } catch (e) {
+      console.warn('[RecordingProjectsPage] Erro ao carregar projetos:', e);
+      setProjects([]);
+    }
   };
 
   useEffect(() => {
@@ -27,7 +35,7 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
   const handleCreateNew = () => {
     const newProj: ProjectData = {
       id: `proj-${Date.now()}`,
-      name: `Projeto ${new Date().toLocaleDateString('pt-BR')} ${projects.length + 1}`,
+      name: `Projeto ${new Date().toLocaleDateString('pt-BR')} ${(projects?.length ?? 0) + 1}`,
       bpm: 120,
       timeSignature: '4/4',
       duration: 32,
@@ -134,21 +142,21 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
           </button>
 
           {/* Saved projects */}
-          {projects.map((p) => (
-            <div key={p.id} className="vs-project-card group relative">
+          {(projects || []).filter(Boolean).map((p, idx) => (
+            <div key={p.id || `proj-${idx}`} className="vs-project-card group relative">
               <div className="h-20 rounded-xl bg-gradient-to-br from-cyan-600/20 to-teal-800/20 border border-cyan-500/20 flex items-center justify-center mb-3">
                 <Mic2 size={28} className="text-cyan-400" />
               </div>
 
-              <h3 className="text-white font-semibold text-sm mb-1 truncate">{p.name}</h3>
+              <h3 className="text-white font-semibold text-sm mb-1 truncate">{p.name || 'Projeto Sem Título'}</h3>
               <div className="flex items-center gap-3 text-xs text-neutral-500 mb-3">
                 <span className="flex items-center gap-1">
-                  <Music2 size={11} /> {p.tracks?.length ?? 0} pistas
+                  <Music2 size={11} /> {Array.isArray(p.tracks) ? p.tracks.length : 0} pistas
                 </span>
-                <span>{p.bpm} BPM</span>
+                <span>{p.bpm ?? 120} BPM</span>
               </div>
               <div className="flex items-center gap-1 text-xs text-neutral-600 mb-4">
-                <Calendar size={10} /> {formatDate(p.updatedAt)}
+                <Calendar size={10} /> {formatDate(p.updatedAt || p.createdAt || '')}
               </div>
 
               <div className="flex items-center gap-2">
