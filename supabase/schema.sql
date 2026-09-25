@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS public.projects (
 );
 
 -- Compatibilidade: adicionar coluna caso tabela já exista
-ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB;
+ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB DEFAULT '{}'::jsonb;
+NOTIFY pgrst, 'reload schema';
 CREATE OR REPLACE VIEW public.user_profiles AS SELECT * FROM public.profiles;
 
 -- ---------------------------------------------------------
