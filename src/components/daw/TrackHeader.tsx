@@ -10,7 +10,7 @@ interface TrackHeaderProps {
   onOpenPlugins: (track: AudioTrack) => void;
   onContextMenu?: (e: React.MouseEvent, track: AudioTrack) => void;
   isSelected: boolean;
-  onSelect: () => void;
+  onSelect: (e: React.MouseEvent) => void;
   isDragging?: boolean;
   onDragStart?: (e: React.DragEvent, trackId: string) => void;
   height?: number;
@@ -108,7 +108,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
   return (
     <div
-      onClick={onSelect}
+      onClick={(e) => onSelect(e)}
       onContextMenu={(e) => { if (onContextMenu) { e.preventDefault(); onContextMenu(e, track); } }}
       className={`w-full h-full flex-shrink-0 border-b border-neutral-800 flex transition-colors select-none overflow-hidden ${
         isDragging ? 'opacity-40' :

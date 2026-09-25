@@ -367,6 +367,24 @@ export function App() {
     if (activePluginTrack?.id === trackId) setActivePluginTrack(null);
   };
 
+  const handleDeleteTracks = (trackIds: string[]) => {
+    if (project.tracks.length <= 1) return;
+    commitToHistory();
+    const idSet = new Set(trackIds);
+    let updated = project.tracks.filter((t) => !idSet.has(t.id));
+    if (updated.length === 0) {
+      // Keep at least one track if all were selected
+      updated = [project.tracks[0]];
+    }
+    setProject((prev) => ({ ...prev, tracks: updated }));
+    if (selectedTrackId && idSet.has(selectedTrackId)) {
+      setSelectedTrackId(updated[0]?.id || null);
+    }
+    if (activePluginTrack && idSet.has(activePluginTrack.id)) {
+      setActivePluginTrack(null);
+    }
+  };
+
   const handleReorderTracks = (reorderedIds: string[]) => {
     commitToHistory();
     const trackMap = new Map(project.tracks.map(t => [t.id, t]));
@@ -685,6 +703,7 @@ export function App() {
         onSelectTrack={(id) => setSelectedTrackId(id)}
         onUpdateTrack={handleUpdateTrack}
         onDeleteTrack={handleDeleteTrack}
+        onDeleteTracks={handleDeleteTracks}
         onDuplicateTrack={handleDuplicateTrack}
         onAddTrackWithPreset={handleAddTrack}
         onReorderTracks={handleReorderTracks}

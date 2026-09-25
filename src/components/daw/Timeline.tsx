@@ -39,6 +39,7 @@ interface TimelineProps {
   onSelectTrack: (trackId: string) => void;
   onUpdateTrack: (updated: AudioTrack) => void;
   onDeleteTrack: (trackId: string) => void;
+  onDeleteTracks?: (trackIds: string[]) => void;
   onDuplicateTrack: (track: AudioTrack) => void;
   onAddTrackWithPreset: (config: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => void;
   onReorderTracks: (reorderedIds: string[]) => void;
@@ -70,6 +71,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onSelectTrack,
   onUpdateTrack,
   onDeleteTrack,
+  onDeleteTracks,
   onDuplicateTrack,
   onAddTrackWithPreset,
   onReorderTracks,
@@ -213,8 +215,61 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
 
-  // Multi-track selection (Ctrl+A selects all)
+  // Multi-track selection (Ctrl+A, Ctrl+Click, Shift+Click)
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
+  const selectedTrackIdsRef = useRef<Set<string>>(selectedTrackIds);
+  selectedTrackIdsRef.current = selectedTrackIds;
+  const lastSelectedTrackIdRef = useRef<string | null>(null); // âncora para Shift+Click
+
+  // Multi-track selection handler (Windows Explorer style: Click, Ctrl+Click, Shift+Click, Alt+Click)
+  const handleTrackClick = (e: React.MouseEvent, clickedTrackId: string) => {
+    const isModifier = e.ctrlKey || e.metaKey || e.altKey;
+    const isShift = e.shiftKey;
+
+    if (isShift) {
+      // Shift+Click: Seleção de intervalo contínuo a partir da âncora
+      const anchorId = lastSelectedTrackIdRef.current || selectedTrackId || clickedTrackId;
+      const anchorIdx = tracks.findIndex((t) => t.id === anchorId);
+      const clickedIdx = tracks.findIndex((t) => t.id === clickedTrackId);
+
+      if (anchorIdx !== -1 && clickedIdx !== -1) {
+        const start = Math.min(anchorIdx, clickedIdx);
+        const end = Math.max(anchorIdx, clickedIdx);
+        const rangeIds = tracks.slice(start, end + 1).map((t) => t.id);
+
+        if (isModifier) {
+          // Alt/Ctrl + Shift: une com a seleção atual
+          setSelectedTrackIds((prev) => {
+            const next = new Set(prev);
+            rangeIds.forEach((id) => next.add(id));
+            return next;
+          });
+        } else {
+          // Apenas Shift: seleciona o intervalo
+          setSelectedTrackIds(new Set(rangeIds));
+        }
+      }
+      onSelectTrack(clickedTrackId);
+    } else if (isModifier) {
+      // Ctrl+Click / Alt+Click: Toggle individual
+      setSelectedTrackIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(clickedTrackId)) {
+          next.delete(clickedTrackId);
+        } else {
+          next.add(clickedTrackId);
+        }
+        return next;
+      });
+      lastSelectedTrackIdRef.current = clickedTrackId;
+      onSelectTrack(clickedTrackId);
+    } else {
+      // Clique padrão: Seleciona apenas esta faixa
+      setSelectedTrackIds(new Set([clickedTrackId]));
+      lastSelectedTrackIdRef.current = clickedTrackId;
+      onSelectTrack(clickedTrackId);
+    }
+  };
 
   // Clipboard state for copy/paste
   const [clipboardClip, setClipboardClip] = useState<{ clip: AudioClip; trackId: string } | null>(null);
@@ -682,12 +737,53 @@ export const Timeline: React.FC<TimelineProps> = ({
       } else if (ctrl && e.key.toLowerCase() === 'a') {
         // Ctrl+A = Selecionar todas as faixas
         e.preventDefault();
-        setSelectedTrackIds(new Set(tracks.map((t) => t.id)));
-        if (tracks.length > 0) onSelectTrack(tracks[0].id);
-      } else if (!ctrl && e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedClipId && !ctrl) {
+        const allIds = new Set(tracks.map((t) => t.id));
+        setSelectedTrackIds(allIds);
+        if (tracks.length > 0) {
+          onSelectTrack(tracks[0].id);
+          lastSelectedTrackIdRef.current = tracks[0].id;
+        }
+      } else if (!ctrl && (e.key === 'Delete' || e.key === 'Backspace')) {
+        if (selectedClipId) {
           e.preventDefault();
           handleDeleteClip();
+        } else {
+          const currentSelected = selectedTrackIdsRef.current;
+          const idsToDelete = currentSelected.size > 0
+            ? Array.from(currentSelected)
+            : selectedTrackId ? [selectedTrackId] : [];
+
+          if (idsToDelete.length > 0) {
+            e.preventDefault();
+            if (idsToDelete.length === 1) {
+              const track = tracks.find((t) => t.id === idsToDelete[0]);
+              showConfirm(
+                'Excluir Faixa',
+                `Remover a faixa "${track?.name || 'selecionada'}"? Blocos e efeitos serão apagados.`,
+                () => {
+                  if (onDeleteTracks) {
+                    onDeleteTracks(idsToDelete);
+                  } else {
+                    onDeleteTrack(idsToDelete[0]);
+                  }
+                  setSelectedTrackIds(new Set());
+                }
+              );
+            } else {
+              showConfirm(
+                'Excluir Faixas Selecionadas',
+                `Remover as ${idsToDelete.length} faixas selecionadas? Blocos e efeitos serão apagados.`,
+                () => {
+                  if (onDeleteTracks) {
+                    onDeleteTracks(idsToDelete);
+                  } else {
+                    idsToDelete.forEach((id) => onDeleteTrack(id));
+                  }
+                  setSelectedTrackIds(new Set());
+                }
+              );
+            }
+          }
         }
       } else if (!ctrl && e.key.toLowerCase() === 'c') {
         // 'C' alone = Split/Cut at playhead (REAPER convention)
@@ -706,7 +802,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, tracks, onSelectTrack]);
+  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm]);
 
   // --- Audio Upload to Track ---
   const triggerAudioUpload = (trackId: string) => {
@@ -754,6 +850,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   const handleOpenContextMenu = (e: React.MouseEvent, track: AudioTrack) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!selectedTrackIdsRef.current.has(track.id)) {
+      setSelectedTrackIds(new Set([track.id]));
+      lastSelectedTrackIdRef.current = track.id;
+    }
     onSelectTrack(track.id);
     setContextMenuState({
       track,
@@ -1112,6 +1212,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           >
             {tracks.map((track) => {
               const h = getTrackHeight(track.id);
+              const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
                 <div
                   key={track.id}
@@ -1131,13 +1232,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                     <TrackHeader
                       track={track}
                       height={h - 4}
-                      isSelected={selectedTrackIds.has(track.id) || track.id === selectedTrackId}
+                      isSelected={isTrackSelected}
                       isDragging={dragSrcIdRef.current === track.id}
-                      onSelect={() => {
-                        onSelectTrack(track.id);
-                        // Clicar em uma faixa limpa a multi-seleção
-                        setSelectedTrackIds(new Set([track.id]));
-                      }}
+                      onSelect={(e) => handleTrackClick(e, track.id)}
                       onUpdateTrack={onUpdateTrack}
                       onDeleteTrack={onDeleteTrack}
                       onOpenPlugins={onOpenPlugins}
@@ -1290,13 +1387,14 @@ export const Timeline: React.FC<TimelineProps> = ({
             {tracks.map((track) => {
               const h = getTrackHeight(track.id);
               const waveformHeight = Math.max(28, h - 42);
+              const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
                 <div
                   key={track.id}
-                  onClick={() => onSelectTrack(track.id)}
+                  onClick={(e) => handleTrackClick(e, track.id)}
                   onContextMenu={(e) => handleOpenContextMenu(e, track)}
                   className={`border-b border-neutral-800/80 relative transition-colors ${
-                    track.id === selectedTrackId ? 'bg-neutral-900/40' : 'bg-transparent'
+                    isTrackSelected ? 'bg-indigo-950/20' : 'bg-transparent'
                   }`}
                   style={{ height: `${h}px` }}
                 >
@@ -1392,6 +1490,9 @@ export const Timeline: React.FC<TimelineProps> = ({
               { key: 'Home', desc: 'Voltar ao início' },
               { section: 'Faixa Selecionada' },
               { key: 'Ctrl+A', desc: 'Selecionar todas as faixas' },
+              { key: 'Shift+Clique', desc: 'Selecionar intervalo contínuo' },
+              { key: 'Ctrl/Alt+Clique', desc: 'Alternar seleção de faixa' },
+              { key: 'Del / Backspace', desc: 'Excluir faixa(s) selecionada(s)' },
               { key: 'R', desc: 'Armar gravação (Rec)' },
               { key: 'M', desc: 'Silenciar (Mute)' },
               { key: 'S', desc: 'Solo' },
@@ -1462,12 +1563,41 @@ export const Timeline: React.FC<TimelineProps> = ({
           onToggleArm={(track) => onUpdateTrack({ ...track, isArmed: !track.isArmed })}
           onImportAudio={() => triggerAudioUpload(contextMenuState.track.id)}
           onDelete={(track) => {
-            showConfirm(
-              'Excluir Faixa',
-              `Tem certeza de que deseja excluir a faixa "${track.name}"?`,
-              () => onDeleteTrack(track.id)
-            );
+            const isMulti = selectedTrackIds.has(track.id) && selectedTrackIds.size > 1;
+            const idsToDelete = isMulti ? Array.from(selectedTrackIds) : [track.id];
+            if (idsToDelete.length > 1) {
+              showConfirm(
+                'Excluir Faixas Selecionadas',
+                `Tem certeza de que deseja excluir as ${idsToDelete.length} faixas selecionadas?`,
+                () => {
+                  if (onDeleteTracks) {
+                    onDeleteTracks(idsToDelete);
+                  } else {
+                    idsToDelete.forEach((id) => onDeleteTrack(id));
+                  }
+                  setSelectedTrackIds(new Set());
+                }
+              );
+            } else {
+              showConfirm(
+                'Excluir Faixa',
+                `Tem certeza de que deseja excluir a faixa "${track.name}"?`,
+                () => {
+                  if (onDeleteTracks) {
+                    onDeleteTracks([track.id]);
+                  } else {
+                    onDeleteTrack(track.id);
+                  }
+                  setSelectedTrackIds((prev) => {
+                    const next = new Set(prev);
+                    next.delete(track.id);
+                    return next;
+                  });
+                }
+              );
+            }
           }}
+          selectedCount={selectedTrackIds.has(contextMenuState.track.id) ? selectedTrackIds.size : 1}
         />
       )}
 

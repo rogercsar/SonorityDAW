@@ -33,6 +33,7 @@ interface TrackContextMenuProps {
   onToggleArm: (track: AudioTrack) => void;
   onImportAudio: () => void;
   onDelete: (track: AudioTrack) => void;
+  selectedCount?: number;
 }
 
 const COLOR_OPTIONS = [
@@ -58,6 +59,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   onToggleArm,
   onImportAudio,
   onDelete,
+  selectedCount = 1,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -90,7 +92,9 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
     >
       {/* Header with track name */}
       <div className="px-3 py-2 border-b border-neutral-800 flex items-center justify-between">
-        <span className="font-bold text-white truncate max-w-[150px]">{track.name}</span>
+        <span className="font-bold text-white truncate max-w-[150px]">
+          {selectedCount > 1 ? `${track.name} (+${selectedCount - 1})` : track.name}
+        </span>
         <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: track.color }} />
       </div>
 
@@ -196,7 +200,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
           className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-rose-950/40 text-rose-400 text-left transition-colors"
         >
           <Trash2 className="w-3.5 h-3.5" />
-          <span>Excluir Faixa</span>
+          <span>{selectedCount > 1 ? `Excluir ${selectedCount} Faixas` : 'Excluir Faixa'}</span>
         </button>
       </div>
     </div>
