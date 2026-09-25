@@ -83,6 +83,8 @@ export class AudioEngine {
   private metronomePanner: StereoPannerNode | null = null;
   private metronomeVolume: number = 0.8;
   private metronomePan: number = 0;
+  private isMetronomeMuted: boolean = false;
+  private isMetronomeSoloed: boolean = false;
 
   private onTimeUpdateCallback: ((time: number) => void) | null = null;
   private timeUpdateListeners: Set<(time: number) => void> = new Set();
@@ -720,12 +722,33 @@ export class AudioEngine {
   public setMetronomeVolume(volume: number) {
     this.metronomeVolume = Math.max(0, Math.min(2, volume));
     if (this.metronomeGain && this.ctx) {
-      this.metronomeGain.gain.setTargetAtTime(this.metronomeVolume, this.ctx.currentTime, 0.02);
+      const target = this.isMetronomeMuted ? 0 : this.metronomeVolume;
+      this.metronomeGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
     }
   }
 
   public getMetronomeVolume(): number {
     return this.metronomeVolume;
+  }
+
+  public setMetronomeMute(muted: boolean) {
+    this.isMetronomeMuted = muted;
+    if (this.metronomeGain && this.ctx) {
+      const target = this.isMetronomeMuted ? 0 : this.metronomeVolume;
+      this.metronomeGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getIsMetronomeMuted(): boolean {
+    return this.isMetronomeMuted;
+  }
+
+  public setMetronomeSolo(soloed: boolean) {
+    this.isMetronomeSoloed = soloed;
+  }
+
+  public getIsMetronomeSoloed(): boolean {
+    return this.isMetronomeSoloed;
   }
 
   public setMetronomePan(pan: number) {
@@ -776,7 +799,7 @@ export class AudioEngine {
   };
 
   private playMetronomeClick(time: number, isAccent: boolean) {
-    if (!this.ctx) return;
+    if (!this.ctx || this.isMetronomeMuted) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
 

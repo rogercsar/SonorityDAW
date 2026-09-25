@@ -24,7 +24,9 @@ import {
   Circle,
   Keyboard,
   Copy,
-  Clipboard
+  Clipboard,
+  SkipBack,
+  SkipForward
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
@@ -137,6 +139,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(256); // Largura da coluna de faixas (180–480px)
 
+  // Metronome Mute & Solo state
+  const [isMetronomeMuted, setIsMetronomeMuted] = useState(audioEngine.getIsMetronomeMuted());
+  const [isMetronomeSoloed, setIsMetronomeSoloed] = useState(audioEngine.getIsMetronomeSoloed());
+
   const getTrackHeight = useCallback((trackId: string) => {
     return trackHeights[trackId] ?? defaultTrackHeight;
   }, [trackHeights, defaultTrackHeight]);
@@ -208,10 +214,37 @@ export const Timeline: React.FC<TimelineProps> = ({
   const totalDuration = Math.max(180, Math.ceil(maxClipEndTime + 60));
   const timelineWidth = Math.max(1200, totalDuration * pixelsPerSecond);
 
-  // Horizontal Zoom Handlers
-  const handleZoomIn = () => setPixelsPerSecond((prev) => Math.min(350, Math.round(prev * 1.3)));
-  const handleZoomOut = () => setPixelsPerSecond((prev) => Math.max(8, Math.round(prev / 1.3)));
-  const handleResetZoom = () => setPixelsPerSecond(40);
+  // Transport Navigation Handlers
+  const handleGoToStart = useCallback(() => {
+    onSeek(0);
+    if (timelineContainerRef.current) {
+      timelineContainerRef.current.scrollLeft = 0;
+    }
+  }, [onSeek]);
+
+  const handleGoToEnd = useCallback(() => {
+    const target = maxClipEndTime > 0 ? maxClipEndTime : totalDuration;
+    onSeek(target);
+    if (timelineContainerRef.current) {
+      const targetPx = target * pixelsPerSecond;
+      const clientWidth = timelineContainerRef.current.clientWidth;
+      timelineContainerRef.current.scrollLeft = Math.max(0, targetPx - clientWidth / 2);
+    }
+  }, [maxClipEndTime, totalDuration, onSeek, pixelsPerSecond]);
+
+  // Horizontal Zoom Handlers (focados no marcador de reprodução)
+  const handleZoomIn = () => applyZoomFocusPlayhead(true);
+  const handleZoomOut = () => applyZoomFocusPlayhead(false);
+  const handleResetZoom = () => {
+    setPixelsPerSecond(40);
+    pixelsPerSecondRef.current = 40;
+    const container = timelineContainerRef.current;
+    if (container) {
+      const curTime = audioEngine.getCurrentTime() || currentTime;
+      const clientWidth = container.clientWidth;
+      container.scrollLeft = Math.max(0, curTime * 40 - clientWidth / 2);
+    }
+  };
 
   // Vertical Track Height Zoom Handlers
   const handleTrackHeightZoomIn = () => setDefaultTrackHeight((prev) => Math.min(180, prev + 20));
@@ -491,49 +524,55 @@ export const Timeline: React.FC<TimelineProps> = ({
     isSyncingScrollRef.current = false;
   };
 
-  // --- Wheel Zoom Ancorado no Cursor do Mouse ---
-  const applyZoomAtClientX = useCallback((clientX: number, isZoomIn: boolean) => {
+  // --- Zoom com Foco no Marcador de Posição (Playhead) ---
+  const applyZoomFocusPlayhead = useCallback((isZoomIn: boolean) => {
     const container = timelineContainerRef.current;
     if (!container) return;
 
-    const rect = container.getBoundingClientRect();
-    const mouseViewportX = clientX - rect.left;
-    const currentScrollLeft = container.scrollLeft;
-    const contentX = mouseViewportX + currentScrollLeft;
-
     const prevPps = pixelsPerSecondRef.current;
-    const timeUnderCursor = contentX / prevPps;
-
-    const factor = isZoomIn ? 1.2 : 0.83;
+    const factor = isZoomIn ? 1.25 : 0.8;
     const nextPps = Math.min(350, Math.max(8, Math.round(prevPps * factor)));
 
     if (nextPps !== prevPps) {
       setPixelsPerSecond(nextPps);
       pixelsPerSecondRef.current = nextPps;
 
-      // Ancoragem temporal: mantém o ponto sob o cursor na mesma posição horizontal do viewport
-      const targetScrollLeft = Math.max(0, timeUnderCursor * nextPps - mouseViewportX);
+      const containerWidth = container.clientWidth;
+      const currentScrollLeft = container.scrollLeft;
+      const playheadTime = audioEngine.getCurrentTime() || currentTime;
+      const playheadPx = playheadTime * prevPps;
+      const playheadViewportX = playheadPx - currentScrollLeft;
+
+      let targetScrollLeft: number;
+      // Se o marcador estiver visível no viewport, mantém o marcador exatamente na mesma posição na tela
+      if (playheadViewportX >= 0 && playheadViewportX <= containerWidth) {
+        targetScrollLeft = playheadTime * nextPps - playheadViewportX;
+      } else {
+        // Se estiver fora da tela, centraliza o marcador no viewport
+        targetScrollLeft = playheadTime * nextPps - containerWidth / 2;
+      }
+
       requestAnimationFrame(() => {
         if (container) {
-          container.scrollLeft = targetScrollLeft;
+          container.scrollLeft = Math.max(0, targetScrollLeft);
         }
       });
     }
-  }, []);
+  }, [currentTime]);
 
   useEffect(() => {
     const container = timelineContainerRef.current;
     const ruler = rulerRef.current;
     const headers = trackHeadersRef.current;
 
-    // 1. Zoom direto pelo scroll na Régua de Tempo (sem precisar de teclas)
+    // 1. Zoom direto pelo scroll na Régua de Tempo (focado no marcador)
     const handleRulerWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      applyZoomAtClientX(e.clientX, e.deltaY < 0);
+      applyZoomFocusPlayhead(e.deltaY < 0);
     };
 
-    // 2. Zoom na Timeline Grid — mouse wheel direto zooma; Ctrl+Shift ajusta altura das faixas
+    // 2. Zoom na Timeline Grid — mouse wheel direto zooma focado no marcador; Ctrl+Shift ajusta altura das faixas
     const handleTimelineWheel = (e: WheelEvent) => {
       // Shift+Ctrl — zoom vertical das faixas
       if (e.ctrlKey && e.shiftKey) {
@@ -546,9 +585,9 @@ export const Timeline: React.FC<TimelineProps> = ({
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !e.ctrlKey && !e.altKey) {
         return;
       }
-      // Mouse wheel vertical — ZOOM IN/OUT direto na timeline
+      // Mouse wheel vertical — ZOOM IN/OUT com foco onde está o marcador de posição
       e.preventDefault();
-      applyZoomAtClientX(e.clientX, e.deltaY < 0);
+      applyZoomFocusPlayhead(e.deltaY < 0);
     };
 
     // 3. Zoom vertical na coluna de faixas à esquerda com Ctrl + Scroll
@@ -575,7 +614,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       if (container) container.removeEventListener('wheel', handleTimelineWheel);
       if (headers) headers.removeEventListener('wheel', handleHeadersWheel);
     };
-  }, [applyZoomAtClientX]);
+  }, [applyZoomFocusPlayhead]);
 
   // --- Smooth Scrubbing / Playhead Dragging ---
   const calculateTimeFromX = (clientX: number): number => {
@@ -1207,12 +1246,20 @@ function sliceAudioBuffer(
               {formatTime(currentTime)}
             </div>
 
-            {/* Play / Stop / Record */}
+            {/* Play / Stop / Record / Navigation */}
             <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 shadow-inner gap-0.5">
+              <button
+                onClick={handleGoToStart}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+                title="Voltar ao Início da Timeline (Home)"
+              >
+                <SkipBack className="w-3.5 h-3.5" />
+              </button>
+
               <button
                 onClick={onStop}
                 className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
-                title="Parar (Stop)"
+                title="Parar (Stop / Esc)"
               >
                 <Square className="w-3.5 h-3.5" />
               </button>
@@ -1229,7 +1276,7 @@ function sliceAudioBuffer(
                 <button
                   onClick={onPlay}
                   className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-md hover:bg-emerald-500 transition-all shadow-emerald-950/40"
-                  title="Reproduzir (Play)"
+                  title="Reproduzir (Play / Espaço)"
                 >
                   <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                 </button>
@@ -1245,6 +1292,14 @@ function sliceAudioBuffer(
                 title="Gravar Microfone na Faixa Armada"
               >
                 <Circle className={`w-3.5 h-3.5 ${isRecording ? 'fill-current' : ''}`} />
+              </button>
+
+              <button
+                onClick={handleGoToEnd}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+                title="Ir ao Final da Timeline (End)"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -1557,9 +1612,33 @@ function sliceAudioBuffer(
                     <MetronomeIcon className="w-3.5 h-3.5 text-cyan-400 animate-pulse flex-shrink-0" />
                     <span className="text-xs font-bold text-cyan-300 truncate">Metrônomo</span>
                   </div>
-                  <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase tracking-widest font-black">
-                    Click 4/4
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => {
+                        const next = !isMetronomeMuted;
+                        setIsMetronomeMuted(next);
+                        audioEngine.setMetronomeMute(next);
+                      }}
+                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
+                        isMetronomeMuted ? 'bg-rose-600 text-white border-rose-500 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                      }`}
+                      title="Mute do Metrônomo"
+                    >M</button>
+                    <button
+                      onClick={() => {
+                        const next = !isMetronomeSoloed;
+                        setIsMetronomeSoloed(next);
+                        audioEngine.setMetronomeSolo(next);
+                      }}
+                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
+                        isMetronomeSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                      }`}
+                      title="Solo do Metrônomo"
+                    >S</button>
+                    <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase tracking-widest font-black">
+                      4/4
+                    </span>
+                  </div>
                 </div>
 
                 {/* Controles exclusivos: Volume e Pan */}
@@ -1635,10 +1714,10 @@ function sliceAudioBuffer(
                   {dragOverTrackId === track.id && (
                     <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
                   )}
-                  <div className="flex-1 min-h-0 overflow-hidden">
+                  <div className="w-full h-full min-h-0 overflow-hidden">
                     <TrackHeader
                       track={track}
-                      height={h - 4}
+                      height={h}
                       isSelected={isTrackSelected}
                       isDragging={dragSrcIdRef.current === track.id}
                       onSelect={(e) => handleTrackClick(e, track.id)}
@@ -1658,10 +1737,10 @@ function sliceAudioBuffer(
                       delete next[track.id];
                       return next;
                     })}
-                    className="h-1 w-full bg-neutral-800/80 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group flex-shrink-0 z-10"
+                    className="absolute -bottom-1 left-0 right-0 h-2 cursor-row-resize flex items-center justify-center transition-colors group z-20 hover:bg-indigo-500/40"
                     title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
                   >
-                    <div className="w-8 h-px rounded-full bg-neutral-600 group-hover:bg-white/80 transition-colors" />
+                    <div className="w-10 h-0.5 rounded-full bg-transparent group-hover:bg-indigo-400 transition-colors" />
                   </div>
                 </div>
               );
@@ -1785,7 +1864,7 @@ function sliceAudioBuffer(
           {/* Track Lanes Container — Full height grid background */}
           <div
             onClick={handleTimelineLaneClick}
-            className="flex-1 relative cursor-crosshair min-h-full"
+            className="flex-1 relative cursor-crosshair min-h-[calc(100%-2rem)]"
             style={{ width: `${timelineWidth}px` }}
           >
             {/* Grid beat & bar lines background (Subtle dark gray vertical guide lines) */}
@@ -2038,6 +2117,13 @@ function sliceAudioBuffer(
                 </div>
               );
             })}
+            {/* Empty zone spacer to match trackHeadersRef empty zone */}
+            {tracks.length > 0 && (
+              <div
+                className="h-8 pointer-events-none"
+                style={{ width: `${timelineWidth}px` }}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -2058,6 +2144,7 @@ function sliceAudioBuffer(
               { key: 'Espaço', desc: 'Play / Pause' },
               { key: 'Esc', desc: 'Parar (Stop)' },
               { key: 'Home', desc: 'Voltar ao início' },
+              { key: 'End', desc: 'Ir ao final da timeline' },
               { section: 'Faixa Selecionada' },
               { key: 'Ctrl+A', desc: 'Selecionar todas as faixas' },
               { key: 'Shift+Clique', desc: 'Selecionar intervalo contínuo' },

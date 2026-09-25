@@ -414,6 +414,8 @@ interface MetronomeStripProps {
 const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
   const [vol, setVol] = useState(audioEngine.getMetronomeVolume());
   const [pan, setPan] = useState(audioEngine.getMetronomePan());
+  const [isMuted, setIsMuted] = useState(audioEngine.getIsMetronomeMuted());
+  const [isSoloed, setIsSoloed] = useState(audioEngine.getIsMetronomeSoloed());
 
   const handleVolChange = (v: number) => {
     setVol(v);
@@ -425,14 +427,43 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
     audioEngine.setMetronomePan(p);
   };
 
-  const volDb = vol === 0 ? '-∞' : (20 * Math.log10(vol || 0.0001)).toFixed(1);
+  const handleToggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    audioEngine.setMetronomeMute(next);
+  };
+
+  const handleToggleSolo = () => {
+    const next = !isSoloed;
+    setIsSoloed(next);
+    audioEngine.setMetronomeSolo(next);
+  };
+
+  const volDb = isMuted ? '-∞' : vol === 0 ? '-∞' : (20 * Math.log10(vol || 0.0001)).toFixed(1);
 
   if (compact) {
     return (
       <div className="flex items-center gap-2 h-9 px-2 rounded-lg border border-cyan-800/80 bg-cyan-950/40 flex-shrink-0 transition-all shadow-xs">
-        <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
+        <div className="flex items-center gap-1.5 w-24 flex-shrink-0 overflow-hidden">
           <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
           <span className="text-[11px] font-bold text-cyan-200 truncate">Metrônomo</span>
+        </div>
+        {/* M / S */}
+        <div className="flex items-center gap-1 flex-shrink-0">
+          <button
+            onClick={handleToggleMute}
+            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
+              isMuted ? 'bg-rose-600 text-white border-rose-500 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+            }`}
+            title="Mute do Metrônomo"
+          >M</button>
+          <button
+            onClick={handleToggleSolo}
+            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
+              isSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+            }`}
+            title="Solo do Metrônomo"
+          >S</button>
         </div>
         {/* PAN */}
         <div className="flex items-center gap-1 text-[9px] font-mono text-zinc-400">
@@ -474,6 +505,24 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
         <span className="text-[7.5px] font-mono font-black px-1 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
           CLICK
         </span>
+      </div>
+
+      {/* Mute / Solo Buttons */}
+      <div className="flex items-center justify-center gap-1.5 mb-1.5 flex-shrink-0">
+        <button
+          onClick={handleToggleMute}
+          className={`flex-1 py-1 rounded text-[9px] font-black border transition-all ${
+            isMuted ? 'bg-rose-600 text-white border-rose-500 shadow-md shadow-rose-900/40' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+          }`}
+          title="Mute do Metrônomo"
+        >M</button>
+        <button
+          onClick={handleToggleSolo}
+          className={`flex-1 py-1 rounded text-[9px] font-black border transition-all ${
+            isSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-md shadow-amber-900/40' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+          }`}
+          title="Solo do Metrônomo"
+        >S</button>
       </div>
 
       {/* PAN */}

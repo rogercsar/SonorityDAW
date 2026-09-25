@@ -631,6 +631,17 @@ export function App() {
         // Home = Return to start (time = 0)
         e.preventDefault();
         handleSeek(0);
+      } else if (e.key === 'End') {
+        // End = Go to end of timeline / last clip
+        e.preventDefault();
+        const maxEnd = project.tracks.reduce((max, track) => {
+          const trackMax = track.clips.reduce(
+            (tMax, c) => Math.max(tMax, (c.startTime || 0) + (c.duration || 0)),
+            0
+          );
+          return Math.max(max, trackMax);
+        }, 0);
+        handleSeek(maxEnd);
       } else if (ctrl && e.key.toLowerCase() === 'm') {
         // Ctrl+M = Toggle Mixer Panel
         e.preventDefault();
