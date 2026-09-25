@@ -173,9 +173,8 @@ export function App() {
   }, []);
 
   // ─── Audio engine sync ────────────────────────────────────────────────────────
-  useEffect(() => {
-    audioEngine.setTimeUpdateListener((time) => setCurrentTime(time));
-  }, []);
+  // Note: the Timeline component subscribes directly to audioEngine for 60Hz playhead
+  // updates via DOM refs (no React re-renders). App only needs currentTime for seek/stop.
 
   useEffect(() => {
     const list = getStoredLocalProjects();
@@ -663,6 +662,22 @@ export function App() {
         onRenameProject={handleRenameProjectFromList}
         onBackToStudio={() => setCurrentView('studio')}
         onLogout={handleLogout}
+        onUpdateUserName={(newName) => {
+          // Merge updated name into the user object stored in React state + localStorage
+          setUser((prev: any) => {
+            if (!prev) return prev;
+            const updated = {
+              ...prev,
+              user_metadata: {
+                ...(prev.user_metadata || {}),
+                full_name: newName,
+                name: newName,
+              },
+            };
+            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch {}
+            return updated;
+          });
+        }}
       />
     );
   }

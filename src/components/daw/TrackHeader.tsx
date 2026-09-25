@@ -110,17 +110,20 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     <div
       onClick={(e) => onSelect(e)}
       onContextMenu={(e) => { if (onContextMenu) { e.preventDefault(); onContextMenu(e, track); } }}
-      className={`w-full h-full flex-shrink-0 border-b border-neutral-800 flex transition-colors select-none overflow-hidden ${
+      className={`w-full h-full flex-shrink-0 border-b flex transition-all duration-150 select-none overflow-hidden ${
         isDragging ? 'opacity-40' :
-        isSelected ? 'bg-neutral-900 border-l-4' : 'bg-neutral-950/80 hover:bg-neutral-900/60'
+        isSelected
+          ? 'bg-zinc-900 border-l-4 border-b-zinc-700/80 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]'
+          : 'bg-zinc-950/80 hover:bg-zinc-900/60 border-b-zinc-800/80'
       }`}
       style={{
         borderLeftColor: track.color,
+        background: isSelected ? `linear-gradient(90deg, ${track.color}1c 0%, rgba(24,24,27,0.96) 100%)` : undefined,
         height: height ? `${height}px` : '100%',
       }}
     >
       {/* ══ LEFT COLUMN: drag handle + M/S/REC stacked ══ */}
-      <div className="flex flex-col items-center justify-between py-1.5 px-1 gap-0.5 border-r border-neutral-800/60 bg-neutral-950/40 flex-shrink-0">
+      <div className="flex flex-col items-center justify-between py-1.5 px-1 gap-0.5 border-r border-zinc-800/70 bg-zinc-950/60 flex-shrink-0">
         {/* Dedicated Drag handle */}
         <div
           draggable
@@ -128,7 +131,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             e.stopPropagation();
             if (onDragStart) onDragStart(e, track.id);
           }}
-          className="p-1 rounded cursor-grab active:cursor-grabbing hover:bg-neutral-800 text-neutral-600 hover:text-neutral-200 transition-colors"
+          className="p-1 rounded cursor-grab active:cursor-grabbing hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors"
           title="Arraste para mover e reordenar a faixa"
         >
           <GripVertical className="w-3.5 h-3.5" />
@@ -139,21 +142,21 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           <button
             onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
             className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${
-              track.isMuted ? 'bg-rose-600 text-white border-rose-500' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+              track.isMuted ? 'bg-rose-600 text-white border-rose-500' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
             }`}
             title="Mute"
           >M</button>
           <button
             onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
             className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${
-              track.isSoloed ? 'bg-amber-400 text-neutral-900 border-amber-300' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+              track.isSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
             }`}
             title="Solo"
           >S</button>
           <button
             onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
             className={`w-7 flex items-center justify-center gap-px py-px rounded text-[8px] font-black border transition-all ${
-              track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-neutral-800 text-neutral-500 hover:text-white border-neutral-700/60'
+              track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
             }`}
             title="Armar para Gravação"
           >
@@ -164,7 +167,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         {/* FX button */}
         <button
           onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-          className="w-7 text-center py-px rounded text-[8px] font-black bg-neutral-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-neutral-700/60 transition-all shadow-xs"
+          className="w-7 text-center py-px rounded text-[8px] font-black bg-zinc-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-zinc-700/60 transition-all shadow-xs"
           title="Plugins FX"
         >FX</button>
       </div>
@@ -212,14 +215,14 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           {/* VOL slider */}
           <div className="flex items-center gap-1.5">
             <span
-              className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
+              className="text-[9px] font-black text-zinc-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
               title="Clique duplo para 0dB (100%)"
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
             >
               VOL
             </span>
             <div
-              className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner"
+              className="relative flex-1 h-3.5 bg-zinc-800 rounded border border-zinc-700/60 overflow-hidden cursor-pointer shadow-inner"
               title={`Volume: ${volPct}% (Clique duplo para 0dB / 100%)`}
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
             >
@@ -228,10 +231,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 style={{
                   width: `${Math.min(100, (track.volume / 1.5) * 100)}%`,
                   background: track.isMuted
-                    ? '#4b5563'
+                    ? '#52525b'
                     : track.volume > 1.1
-                    ? 'linear-gradient(to right,#4f46e5,#f59e0b)'
-                    : 'linear-gradient(to right,#4338ca,#6366f1)',
+                    ? 'linear-gradient(to right,#06b6d4,#f59e0b)'
+                    : `linear-gradient(to right,${track.color}aa,${track.color})`,
                 }}
               />
               {/* 0dB marker at 66.6% */}
@@ -256,7 +259,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               />
             </div>
             <span
-              className="text-[9px] font-mono text-neutral-300 w-10 text-right flex-shrink-0 tabular-nums font-semibold cursor-pointer hover:text-white"
+              className="text-[9px] font-mono text-zinc-300 w-10 text-right flex-shrink-0 tabular-nums font-semibold cursor-pointer hover:text-white"
               title={`Volume: ${volDb === '-inf' ? '-inf' : `${volDb} dB`} (${volPct}%) - Duplo clique para 0dB`}
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
             >
@@ -267,14 +270,14 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           {/* PAN slider */}
           <div className="flex items-center gap-1.5">
             <span
-              className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
+              className="text-[9px] font-black text-zinc-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
               title="Clique duplo para Centro"
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
             >
               PAN
             </span>
             <div
-              className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner"
+              className="relative flex-1 h-3.5 bg-zinc-800 rounded border border-zinc-700/60 overflow-hidden cursor-pointer shadow-inner"
               title={`Pan: ${panLabel} (Clique duplo para Centro)`}
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
             >
@@ -340,29 +343,29 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             <div className="relative" ref={pickerRef}>
               <button
                 onClick={() => setShowInstrumentPicker(p => !p)}
-                className="w-full flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700/60 text-[9.5px] text-neutral-300 hover:text-white transition-colors shadow-sm"
+                className="w-full flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-zinc-800/80 hover:bg-zinc-800 border border-zinc-700/60 text-[9.5px] text-zinc-300 hover:text-white transition-colors shadow-sm"
                 title="Selecionar Instrumento Virtual"
               >
                 <span className="truncate">{preset ? `${preset.icon} ${preset.name}` : '🎵 Instrumento…'}</span>
-                <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-neutral-400" />
+                <ChevronDown className="w-2.5 h-2.5 flex-shrink-0 text-zinc-400" />
               </button>
               {showInstrumentPicker && (
-                <div className="absolute bottom-full left-0 mb-1 w-56 bg-neutral-900 border border-neutral-700 rounded-lg shadow-2xl z-[100] py-1 max-h-44 overflow-y-auto">
+                <div className="absolute bottom-full left-0 mb-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl z-[100] py-1 max-h-44 overflow-y-auto">
                   <button onClick={() => { onUpdateTrack({ ...track, instrument: undefined }); setShowInstrumentPicker(false); }}
-                    className="w-full text-left px-2.5 py-1 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-white transition-colors">
+                    className="w-full text-left px-2.5 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors">
                     🎵 Sem Instrumento
                   </button>
-                  <div className="border-t border-neutral-800 my-0.5" />
+                  <div className="border-t border-zinc-800 my-0.5" />
                   {(Object.keys(INSTRUMENT_PRESETS) as InstrumentType[]).map(key => (
                     <button key={key}
                       onClick={() => { onUpdateTrack({ ...track, instrument: key }); setShowInstrumentPicker(false); }}
                       className={`w-full text-left px-2.5 py-1 text-[10px] flex items-center gap-1.5 transition-colors ${
-                        track.instrument === key ? 'bg-indigo-500/15 text-indigo-300 font-bold' : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
+                        track.instrument === key ? 'bg-cyan-500/20 text-cyan-300 font-bold' : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
                       }`}
                     >
                       <span>{INSTRUMENT_PRESETS[key].icon}</span>
                       <span className="truncate">{INSTRUMENT_PRESETS[key].name}</span>
-                      <span className="ml-auto text-[8px] text-neutral-500">{INSTRUMENT_PRESETS[key].category}</span>
+                      <span className="ml-auto text-[8px] text-zinc-500">{INSTRUMENT_PRESETS[key].category}</span>
                     </button>
                   ))}
                 </div>

@@ -202,6 +202,49 @@ export const Timeline: React.FC<TimelineProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const targetUploadTrackIdRef = useRef<string | null>(null);
 
+  // ── Playhead & time-display: updated via direct DOM to avoid React re-renders on every RAF tick ──
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const timeDisplayRef = useRef<HTMLDivElement | null>(null);
+  // Keep a local ref to pixelsPerSecond so the RAF callback always sees the latest zoom level
+  const pixelsPerSecondRef = useRef(pixelsPerSecond);
+  useEffect(() => { pixelsPerSecondRef.current = pixelsPerSecond; }, [pixelsPerSecond]);
+
+  // Subscribe directly to audio engine — move DOM nodes without triggering React renders
+  useEffect(() => {
+    const formatTimeLocal = (seconds: number) => {
+      const mins = Math.floor(seconds / 60);
+      const secs = Math.floor(seconds % 60);
+      const ms = Math.floor((seconds % 1) * 100);
+      return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
+    };
+    audioEngine.setTimeUpdateListener((time) => {
+      // Update playhead position via CSS transform (GPU-composited, zero layout cost)
+      if (playheadRef.current) {
+        playheadRef.current.style.left = `${time * pixelsPerSecondRef.current}px`;
+      }
+      // Update time counter text directly
+      if (timeDisplayRef.current) {
+        timeDisplayRef.current.textContent = formatTimeLocal(time);
+      }
+    });
+    // Cleanup: remove listener on unmount
+    return () => { audioEngine.setTimeUpdateListener(() => {}); };
+  }, []);
+
+  // Sync playhead DOM when currentTime prop changes (seek, stop, ruler scrub)
+  useEffect(() => {
+    if (playheadRef.current) {
+      playheadRef.current.style.left = `${currentTime * pixelsPerSecondRef.current}px`;
+    }
+    if (timeDisplayRef.current) {
+      const mins = Math.floor(currentTime / 60);
+      const secs = Math.floor(currentTime % 60);
+      const ms = Math.floor((currentTime % 1) * 100);
+      timeDisplayRef.current.textContent =
+        `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
+    }
+  }, [currentTime]);
+
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
   // Dragging Clips State
@@ -580,6 +623,34 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
+function sliceAudioBuffer(
+  buffer: AudioBuffer,
+  startOffsetSec: number,
+  durationSec: number
+): AudioBuffer {
+  const sampleRate = buffer.sampleRate;
+  const numChannels = buffer.numberOfChannels;
+  const startSample = Math.max(0, Math.floor(startOffsetSec * sampleRate));
+  const maxAvailable = Math.max(0, buffer.length - startSample);
+  const requestedSamples = Math.floor(durationSec * sampleRate);
+  const sampleCount = Math.max(1, Math.min(requestedSamples, maxAvailable));
+
+  const offlineCtx = new (window.OfflineAudioContext || (window as any).webkitOfflineAudioContext)(
+    numChannels,
+    sampleCount,
+    sampleRate
+  );
+  const newBuffer = offlineCtx.createBuffer(numChannels, sampleCount, sampleRate);
+
+  for (let ch = 0; ch < numChannels; ch++) {
+    const src = buffer.getChannelData(ch);
+    const dest = newBuffer.getChannelData(ch);
+    dest.set(src.subarray(startSample, startSample + sampleCount));
+  }
+
+  return newBuffer;
+}
+
   // --- Tool: Split Clip at Playhead ---
   const handleSplitClip = () => {
     if (!selectedClipId) return;
@@ -590,22 +661,55 @@ export const Timeline: React.FC<TimelineProps> = ({
         const clip = track.clips[clipIndex];
         const splitPoint = currentTime - clip.startTime;
 
-        if (splitPoint > 0.2 && splitPoint < clip.duration - 0.2) {
+        if (splitPoint > 0.1 && splitPoint < clip.duration - 0.1) {
           onCommitHistory?.();
+
+          // 1. Divide os peaks proporcionalmente para que cada bloco exiba unicamente a sua forma de onda
+          let firstPeaks: number[] | undefined;
+          let secondPeaks: number[] | undefined;
+          if (clip.peaks && clip.peaks.length > 1) {
+            const ratio = splitPoint / clip.duration;
+            const splitIdx = Math.max(1, Math.min(clip.peaks.length - 1, Math.round(clip.peaks.length * ratio)));
+            firstPeaks = clip.peaks.slice(0, splitIdx);
+            secondPeaks = clip.peaks.slice(splitIdx);
+          }
+
+          // 2. Divide fisicamente o AudioBuffer para isolar completamente o áudio de cada bloco
+          let firstBuffer: AudioBuffer | undefined = clip.audioBuffer;
+          let secondBuffer: AudioBuffer | undefined = clip.audioBuffer;
+          let firstOffset = clip.offset;
+          let secondOffset = clip.offset + splitPoint;
+
+          if (clip.audioBuffer) {
+            try {
+              firstBuffer = sliceAudioBuffer(clip.audioBuffer, clip.offset, splitPoint);
+              secondBuffer = sliceAudioBuffer(clip.audioBuffer, clip.offset + splitPoint, clip.duration - splitPoint);
+              firstOffset = 0;
+              secondOffset = 0;
+            } catch (err) {
+              console.warn('Erro ao particionar AudioBuffer, fallback para offset', err);
+            }
+          }
+
           const firstPart: AudioClip = {
             ...clip,
             id: `${clip.id}-part1-${Date.now()}`,
             name: `${clip.name} (A)`,
-            duration: splitPoint,
+            duration: Number(splitPoint.toFixed(3)),
+            offset: firstOffset,
+            audioBuffer: firstBuffer,
+            peaks: firstPeaks,
           };
 
           const secondPart: AudioClip = {
             ...clip,
             id: `${clip.id}-part2-${Date.now()}`,
             name: `${clip.name} (B)`,
-            startTime: currentTime,
-            duration: clip.duration - splitPoint,
-            offset: clip.offset + splitPoint,
+            startTime: Number(currentTime.toFixed(3)),
+            duration: Number((clip.duration - splitPoint).toFixed(3)),
+            offset: secondOffset,
+            audioBuffer: secondBuffer,
+            peaks: secondPeaks,
           };
 
           const newClips = [...track.clips];
@@ -870,7 +974,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   return (
     <div
-      className="flex-1 flex flex-col bg-neutral-950 overflow-hidden relative select-none"
+      className="flex-1 flex flex-col bg-zinc-950 overflow-hidden relative select-none"
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
     >
@@ -884,22 +988,25 @@ export const Timeline: React.FC<TimelineProps> = ({
       />
 
       {/* ─── Unified DAW Toolbar: Transport + Edit Controls ─── */}
-      <div className="h-11 bg-[#0b0c10]/95 backdrop-blur-md border-b border-neutral-800/80 px-3 flex items-center justify-between z-20 text-neutral-300">
+      <div className="h-11 bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800/80 px-3 flex items-center justify-between z-20 text-zinc-300">
         {/* Left Section: Transport + History + Edit Tools + Anchors */}
         <div className="flex items-center gap-1.5 sm:gap-2">
 
           {/* ── Transport Group ── */}
           <div className="flex items-center gap-1.5">
-            {/* Time display */}
-            <div className="bg-neutral-900 border border-neutral-800 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-emerald-400 tracking-wider shadow-inner">
+            {/* Time display — updated via DOM ref to avoid React re-renders on every RAF tick */}
+            <div
+              ref={timeDisplayRef}
+              className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-emerald-400 tracking-wider shadow-inner"
+            >
               {formatTime(currentTime)}
             </div>
 
             {/* Play / Stop / Record */}
-            <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-0.5 shadow-inner gap-0.5">
+            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 shadow-inner gap-0.5">
               <button
                 onClick={onStop}
-                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
                 title="Parar (Stop)"
               >
                 <Square className="w-3.5 h-3.5" />
@@ -928,7 +1035,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 className={`p-1.5 rounded-lg transition-all ${
                   isRecording
                     ? 'bg-rose-600 text-white animate-pulse shadow-lg shadow-rose-600/30'
-                    : 'text-neutral-300 hover:text-rose-400 hover:bg-neutral-800'
+                    : 'text-zinc-300 hover:text-rose-400 hover:bg-zinc-800'
                 }`}
                 title="Gravar Microfone na Faixa Armada"
               >
@@ -937,8 +1044,8 @@ export const Timeline: React.FC<TimelineProps> = ({
             </div>
 
             {/* BPM */}
-            <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-lg px-2 py-1 gap-1">
-              <span className="text-[9px] font-black text-neutral-300 uppercase tracking-wider">BPM</span>
+            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 gap-1">
+              <span className="text-[9px] font-black text-zinc-400 uppercase tracking-wider">BPM</span>
               <input
                 type="number"
                 min="40"
@@ -956,8 +1063,8 @@ export const Timeline: React.FC<TimelineProps> = ({
               onClick={onToggleMetronome}
               className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all ${
                 isMetronomeActive
-                  ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
-                  : 'bg-neutral-900 text-neutral-300 border-neutral-700/80 hover:text-white hover:bg-neutral-800'
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm shadow-cyan-950/40'
+                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white hover:bg-zinc-800'
               }`}
               title="Ligar/Desligar Metrônomo"
             >
@@ -965,13 +1072,13 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           </div>
 
-          <div className="h-4 w-px bg-neutral-800 mx-0.5" />
+          <div className="h-4 w-px bg-zinc-800 mx-0.5" />
           {/* History Group: Undo / Redo / Save */}
-          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
             <button
               onClick={onUndo}
               disabled={!canUndo}
-              className="p-1.5 rounded-md text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              className="p-1.5 rounded-md text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
               title="Desfazer (Ctrl+Z)"
             >
               <Undo2 className="w-3.5 h-3.5" />
@@ -979,37 +1086,37 @@ export const Timeline: React.FC<TimelineProps> = ({
             <button
               onClick={onRedo}
               disabled={!canRedo}
-              className="p-1.5 rounded-md text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              className="p-1.5 rounded-md text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
               title="Refazer (Ctrl+Y)"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
-            <div className="h-3 w-px bg-neutral-800 mx-0.5" />
+            <div className="h-3 w-px bg-zinc-800 mx-0.5" />
             <button
               onClick={onSave}
-              className="px-2 py-1 rounded-md text-xs font-semibold text-neutral-200 hover:text-white hover:bg-neutral-800 flex items-center gap-1.5 transition-colors"
+              className="px-2 py-1 rounded-md text-xs font-semibold text-zinc-200 hover:text-white hover:bg-zinc-800 flex items-center gap-1.5 transition-colors"
               title="Salvar Projeto (Ctrl+S)"
             >
-              <Save className="w-3.5 h-3.5 text-indigo-400" />
+              <Save className="w-3.5 h-3.5 text-cyan-400" />
               <span className="hidden md:inline">Salvar</span>
             </button>
           </div>
 
-          <div className="h-4 w-px bg-neutral-800/80 mx-0.5 hidden sm:block" />
+          <div className="h-4 w-px bg-zinc-800/80 mx-0.5 hidden sm:block" />
 
           {/* Edit Tools Group: Split / Delete */}
-          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
             <button
               onClick={handleSplitClip}
               disabled={!selectedClipId}
               className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
                 selectedClipId
-                  ? 'text-neutral-100 hover:text-white hover:bg-neutral-800'
-                  : 'text-neutral-400/50 cursor-not-allowed'
+                  ? 'text-zinc-100 hover:text-white hover:bg-zinc-800'
+                  : 'text-zinc-500/50 cursor-not-allowed'
               }`}
               title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
             >
-              <Scissors className="w-3.5 h-3.5 text-indigo-400" />
+              <Scissors className="w-3.5 h-3.5 text-cyan-400" />
               <span>Cortar</span>
             </button>
 
@@ -1019,7 +1126,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
                 selectedClipId
                   ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-950/30'
-                  : 'text-neutral-400/50 cursor-not-allowed'
+                  : 'text-zinc-500/50 cursor-not-allowed'
               }`}
               title="Excluir Bloco Selecionado (Del)"
             >
@@ -1029,14 +1136,14 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           {/* Alignment & Anchors Group */}
-          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
             <button
               onClick={handleSnapToPreviousClip}
               disabled={!selectedClipId}
               className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
                 selectedClipId
-                  ? 'text-cyan-300 hover:text-white hover:bg-neutral-800'
-                  : 'text-neutral-400/50 cursor-not-allowed'
+                  ? 'text-cyan-300 hover:text-white hover:bg-zinc-800'
+                  : 'text-zinc-500/50 cursor-not-allowed'
               }`}
               title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
             >
@@ -1185,15 +1292,15 @@ export const Timeline: React.FC<TimelineProps> = ({
         {/* Left: Track Headers Column */}
         <div
           style={{ width: `${trackHeaderWidth}px` }}
-          className="flex flex-col flex-shrink-0 bg-neutral-950 z-20 shadow-lg border-r border-neutral-800"
+          className="flex flex-col flex-shrink-0 bg-zinc-950 z-20 shadow-lg border-r border-zinc-800"
         >
-          <div className="h-8 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between px-3">
-            <span className="text-[10px] font-bold tracking-wider text-neutral-400 uppercase">
+          <div className="h-8 bg-zinc-900/90 border-b border-zinc-800 flex items-center justify-between px-3">
+            <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
               Faixas / Canais
             </span>
             <button
               onClick={() => setIsAddTrackOpen(true)}
-              className="text-neutral-400 hover:text-white p-0.5"
+              className="text-zinc-400 hover:text-white p-0.5 transition-colors"
               title="Adicionar Faixa"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1277,7 +1384,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         <div
           onMouseDown={handleWidthResizeMouseDown}
           onDoubleClick={() => setTrackHeaderWidth(256)}
-          className="w-1 hover:w-1.5 bg-neutral-800 hover:bg-indigo-500/80 cursor-col-resize flex-shrink-0 transition-all z-20"
+          className="w-1 hover:w-1.5 bg-zinc-800 hover:bg-cyan-500/80 cursor-col-resize flex-shrink-0 transition-all z-20"
           title="Arraste para ajustar largura da coluna de faixas (duplo clique para 256px)"
         />
 
@@ -1286,13 +1393,13 @@ export const Timeline: React.FC<TimelineProps> = ({
           ref={timelineContainerRef}
           onScroll={handleTimelineScroll}
           onContextMenu={handleTimelineContextMenu}
-          className="flex-1 flex flex-col overflow-auto relative bg-[#0c0d12]"
+          className="flex-1 flex flex-col overflow-auto relative bg-zinc-950"
         >
           {/* Time Ruler with Drag Scrubbing */}
           <div
             ref={rulerRef}
             onMouseDown={handleRulerMouseDown}
-            className="h-8 bg-neutral-900/90 border-b border-neutral-800 sticky top-0 z-20 cursor-ew-resize relative select-none shadow-sm flex-shrink-0"
+            className="h-8 bg-zinc-900/95 border-b border-zinc-800 sticky top-0 z-20 cursor-ew-resize relative select-none shadow-sm flex-shrink-0"
             style={{ width: `${timelineWidth}px` }}
             title="Arraste ou clique para mover o marcador de reprodução"
           >
@@ -1302,11 +1409,11 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={barIdx}
-                  className="absolute top-0 bottom-0 border-l border-neutral-700/80 pl-1 flex items-center text-[10px] font-mono text-neutral-400 pointer-events-none"
+                  className="absolute top-0 bottom-0 border-l border-zinc-800/90 pl-1 flex items-center text-[10px] font-mono text-zinc-400 pointer-events-none"
                   style={{ left: `${xPos}px` }}
                 >
-                  <span className="font-bold text-neutral-200">{barIdx + 1}</span>
-                  <span className="text-[8px] text-neutral-500 ml-1.5">
+                  <span className="font-bold text-zinc-300">{barIdx + 1}</span>
+                  <span className="text-[8px] text-zinc-500 ml-1.5">
                     {(barIdx * secondsPerBar).toFixed(0)}s
                   </span>
                 </div>
@@ -1320,7 +1427,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="flex-1 relative cursor-crosshair min-h-full"
             style={{ width: `${timelineWidth}px` }}
           >
-            {/* Grid beat & bar lines background (Always Visible & Highly Distinct) */}
+            {/* Grid beat & bar lines background (Subtle dark gray vertical guide lines) */}
             <div className="absolute inset-0 pointer-events-none min-h-full flex overflow-hidden">
               {Array.from({ length: totalBars }).map((_, barIdx) => {
                 const xPos = barIdx * secondsPerBar * pixelsPerSecond;
@@ -1330,25 +1437,25 @@ export const Timeline: React.FC<TimelineProps> = ({
                     {/* Alternate Bar Column Subtle Tint for visual depth */}
                     {isEvenBar && (
                       <div
-                        className="absolute top-0 bottom-0 bg-white/[0.015] pointer-events-none"
+                        className="absolute top-0 bottom-0 bg-zinc-900/[0.22] pointer-events-none"
                         style={{
                           left: `${xPos}px`,
                           width: `${secondsPerBar * pixelsPerSecond}px`,
                         }}
                       />
                     )}
-                    {/* Major Bar Line */}
+                    {/* Major Bar Line (cinza escuro sutil) */}
                     <div
-                      className="absolute top-0 bottom-0 border-l border-neutral-700/60 pointer-events-none z-0"
+                      className="absolute top-0 bottom-0 border-l border-zinc-800/80 pointer-events-none z-0"
                       style={{ left: `${xPos}px` }}
                     />
-                    {/* Beat subdivisions within bar */}
+                    {/* Beat subdivisions within bar (cinza escuro suave) */}
                     {Array.from({ length: beatsPerBar - 1 }).map((_, beatIdx) => {
                       const beatX = xPos + (beatIdx + 1) * secondsPerBeat * pixelsPerSecond;
                       return (
                         <div
                           key={`beat-${barIdx}-${beatIdx}`}
-                          className="absolute top-0 bottom-0 border-l border-neutral-800/40 pointer-events-none z-0"
+                          className="absolute top-0 bottom-0 border-l border-zinc-900/80 pointer-events-none z-0"
                           style={{ left: `${beatX}px` }}
                         />
                       );
@@ -1370,8 +1477,9 @@ export const Timeline: React.FC<TimelineProps> = ({
               </div>
             )}
 
-            {/* Playhead Vertical Line with Interactive Head */}
+            {/* Playhead Vertical Line — position driven by DOM ref (zero React re-renders during playback) */}
             <div
+              ref={playheadRef}
               onMouseDown={handleRulerMouseDown}
               className="absolute top-0 bottom-0 w-0.5 bg-rose-500 z-30 cursor-ew-resize shadow-[0_0_10px_rgba(244,63,94,0.9)]"
               style={{ left: `${currentTime * pixelsPerSecond}px` }}
@@ -1379,32 +1487,45 @@ export const Timeline: React.FC<TimelineProps> = ({
               {/* Playhead Top Knob Indicator */}
               <div
                 className="w-4 h-4 bg-rose-500 rotate-45 -ml-[7px] -mt-2 shadow-lg rounded-xs cursor-ew-resize transition-transform hover:scale-125 border border-white/50"
-                title={`Marcador em: ${currentTime.toFixed(2)}s`}
+                title="Marcador de reprodução"
               />
             </div>
 
             {/* Track Rows */}
             {tracks.map((track) => {
               const h = getTrackHeight(track.id);
-              const waveformHeight = Math.max(28, h - 42);
+              const waveformHeight = Math.max(20, h - 36);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
                 <div
                   key={track.id}
                   onClick={(e) => handleTrackClick(e, track.id)}
                   onContextMenu={(e) => handleOpenContextMenu(e, track)}
-                  className={`border-b border-neutral-800/80 relative transition-colors ${
-                    isTrackSelected ? 'bg-indigo-950/20' : 'bg-transparent'
+                  className={`border-b relative transition-all duration-150 ${
+                    isTrackSelected
+                      ? 'border-zinc-700/80'
+                      : 'border-zinc-800/60 hover:bg-zinc-900/10'
                   }`}
-                  style={{ height: `${h}px` }}
+                  style={{
+                    height: `${h}px`,
+                    backgroundColor: isTrackSelected ? `${track.color}14` : undefined,
+                  }}
                 >
+                  {/* Selected Track subtle left accent indicator stripe */}
+                  {isTrackSelected && (
+                    <div
+                      className="absolute left-0 top-0 bottom-0 w-1 pointer-events-none z-10"
+                      style={{ backgroundColor: track.color }}
+                    />
+                  )}
+
                   {/* Audio Upload Drop/Click Overlay if track has no clips */}
                   {track.clips.length === 0 && (
                     <button
                       onClick={() => triggerAudioUpload(track.id)}
-                      className="absolute inset-3 border-2 border-dashed border-neutral-800 hover:border-neutral-600 rounded-xl flex items-center justify-center gap-2 text-xs text-neutral-500 hover:text-neutral-300 transition-all bg-neutral-950/20 group"
+                      className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
                     >
-                      <Upload className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
+                      <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
                       <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
                     </button>
                   )}
@@ -1412,59 +1533,82 @@ export const Timeline: React.FC<TimelineProps> = ({
                   {/* Audio Clips */}
                   {track.clips.map((clip) => {
                     const clipLeft = clip.startTime * pixelsPerSecond;
-                    const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
+                    const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
                     const isClipSelected = clip.id === selectedClipId;
 
-                  return (
-                    <div
-                      key={clip.id}
-                      onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
-                      className={`audio-clip-block group absolute top-2 bottom-2 rounded-lg overflow-hidden cursor-move border transition-all shadow-md ${
-                        isClipSelected
-                          ? 'border-white ring-2 ring-indigo-400 shadow-xl z-10'
-                          : 'border-neutral-700/80 hover:border-neutral-500'
-                      }`}
-                      style={{
-                        left: `${clipLeft}px`,
-                        width: `${clipWidth}px`,
-                        backgroundColor: `${track.color}24`,
-                      }}
-                    >
-                      {/* Left & Right Magnetic Anchor Edge Indicators */}
+                    return (
                       <div
-                        className="absolute left-0 top-0 bottom-0 w-1.5 bg-cyan-400/0 group-hover:bg-cyan-400/80 transition-colors pointer-events-none z-20 flex items-center justify-center"
-                        title="Ponto de Âncora (Início)"
+                        key={clip.id}
+                        onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
+                        className={`audio-clip-block group absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden cursor-grab active:cursor-grabbing border border-white/10 bg-zinc-900/80 backdrop-blur-md shadow-lg shadow-black/40 transition-all duration-150 select-none flex flex-col justify-between ${
+                          isClipSelected
+                            ? 'ring-2 ring-cyan-400 border-cyan-300 shadow-md shadow-black/70 brightness-105 z-20'
+                            : 'hover:border-white/20 hover:shadow-xl hover:shadow-black/60'
+                        }`}
+                        style={{
+                          left: `${clipLeft}px`,
+                          width: `${clipWidth}px`,
+                          background: `linear-gradient(180deg, ${track.color}24 0%, rgba(24, 24, 27, 0.90) 100%)`,
+                        }}
                       >
-                        <div className="w-1 h-3 rounded-full bg-cyan-200 opacity-0 group-hover:opacity-100" />
-                      </div>
-                      <div
-                        className="absolute right-0 top-0 bottom-0 w-1.5 bg-cyan-400/0 group-hover:bg-cyan-400/80 transition-colors pointer-events-none z-20 flex items-center justify-center"
-                        title="Ponto de Âncora (Fim)"
-                      >
-                        <div className="w-1 h-3 rounded-full bg-cyan-200 opacity-0 group-hover:opacity-100" />
-                      </div>
-
-                      {/* Clip Header Label */}
-                      <div
-                        className="px-2 py-0.5 text-[10px] font-mono font-bold truncate text-white border-b border-white/10 flex items-center justify-between"
-                        style={{ backgroundColor: `${track.color}aa` }}
-                      >
-                        <span className="truncate">{clip.name}</span>
-                        <span className="text-[9px] opacity-90">{clip.duration.toFixed(1)}s</span>
-                      </div>
-
-                      {/* Waveform Canvas */}
-                      <div className="h-full flex items-center justify-center p-1">
-                        <WaveformViewer
-                          peaks={clip.peaks}
-                          color={track.color}
-                          width={clipWidth - 8}
-                          height={waveformHeight}
+                        {/* ── Borda Superior Fina e Nítida (Sem borrão) ── */}
+                        <div
+                          className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-white/20"
                         />
+
+                        {/* ── Alças de Seleção / Manipulação Orgânicas Arredondadas ── */}
+                        {/* Alça Esquerda */}
+                        <div
+                          className="absolute left-1 top-1/2 -translate-y-1/2 w-1.5 h-7 rounded-full bg-white/20 group-hover:bg-cyan-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                          title="Alça de início da faixa"
+                        >
+                          <div className="w-0.5 h-3 rounded-full bg-white/80" />
+                        </div>
+
+                        {/* Alça Direita */}
+                        <div
+                          className="absolute right-1 top-1/2 -translate-y-1/2 w-1.5 h-7 rounded-full bg-white/20 group-hover:bg-cyan-400 group-hover:shadow-[0_0_8px_rgba(6,182,212,0.8)] transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                          title="Alça de fim da faixa"
+                        >
+                          <div className="w-0.5 h-3 rounded-full bg-white/80" />
+                        </div>
+
+                        {/* ── Barra de Título Superior Minimalista ── */}
+                        <div
+                          className="h-5 px-2.5 flex items-center justify-between text-[10px] font-medium tracking-wide border-b border-white/[0.08] select-none z-10 transition-colors flex-shrink-0 bg-white/[0.03]"
+                          style={{
+                            backdropFilter: 'blur(8px)',
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1 pr-1">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full flex-shrink-0 shadow-[0_0_6px_currentColor]"
+                              style={{ backgroundColor: track.color, color: track.color }}
+                            />
+                            <span className="truncate font-semibold text-zinc-200 group-hover:text-white transition-colors">
+                              {clip.name}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[9px] text-zinc-400 flex-shrink-0 bg-black/40 px-1.5 py-0.2 rounded-full border border-white/[0.08]">
+                            {clip.duration.toFixed(1)}s
+                          </span>
+                        </div>
+
+                        {/* ── Waveform Canvas Area com Padding Interno Sutil ── */}
+                        <div className="flex-1 min-h-0 flex items-center justify-center px-2 py-1 relative">
+                          <WaveformViewer
+                            peaks={clip.peaks}
+                            audioBuffer={clip.audioBuffer}
+                            offset={clip.offset ?? 0}
+                            duration={clip.duration}
+                            color={track.color}
+                            width={Math.max(20, clipWidth - 16)}
+                            height={waveformHeight}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
                 </div>
               );
             })}

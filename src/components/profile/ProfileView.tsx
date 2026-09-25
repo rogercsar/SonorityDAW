@@ -25,6 +25,7 @@ interface ProfileViewProps {
   onRenameProject: (projectId: string, newName: string) => void;
   onBackToStudio: () => void;
   onLogout: () => void;
+  onUpdateUserName?: (newName: string) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -36,6 +37,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRenameProject,
   onBackToStudio,
   onLogout,
+  onUpdateUserName,
 }) => {
   const { showConfirm } = useDialog();
   const [userName, setUserName] = useState(
@@ -48,11 +50,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleSaveProfile = async () => {
     setIsEditingProfile(false);
+    // Persist to Supabase if configured
     if (isSupabaseConfigured) {
       await supabase.auth.updateUser({
         data: { full_name: userName },
       });
     }
+    // Always persist locally so name survives page reloads
+    try {
+      const stored = localStorage.getItem('sonority_user');
+      const parsed = stored ? JSON.parse(stored) : {};
+      // Support both flat and user_metadata structures
+      if (parsed.user_metadata) {
+        parsed.user_metadata.full_name = userName;
+        parsed.user_metadata.name = userName;
+      } else {
+        parsed.user_metadata = { full_name: userName, name: userName };
+      }
+      localStorage.setItem('sonority_user', JSON.stringify(parsed));
+    } catch {}
+    // Notify parent so React state also updates
+    onUpdateUserName?.(userName);
     setSavedAlert(true);
     setTimeout(() => setSavedAlert(false), 2000);
   };
