@@ -1,7 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { AudioTrack } from '../../types/daw';
-import { audioEngine } from '../../services/audioEngine';
-import { Mic, Radio } from 'lucide-react';
+import { audioEngine, AudioEngine } from '../../services/audioEngine';
 
 interface LiveRecordingClipProps {
   track: AudioTrack;
@@ -34,18 +33,20 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
   useEffect(() => {
     let animId: number;
     const waveBuffer = new Uint8Array(256);
+    let lastAllocatedWidth = 0;
+    let lastAllocatedHeight = 0;
 
     const updateLiveView = () => {
       const currentNow = audioEngine.getCurrentTime();
-      const elapsed = Math.max(0.05, currentNow - recStartRef.current);
-      const width = Math.max(48, elapsed * ppsRef.current);
+      const elapsed = Math.max(0, currentNow - recStartRef.current);
+      const width = Math.max(36, elapsed * ppsRef.current);
 
-      // 1. Update container width directly on DOM for 60fps smoothness without React re-renders
+      // 1. Atualiza a largura do container diretamente no DOM sem reflow/re-render do React
       if (containerRef.current) {
         containerRef.current.style.width = `${width}px`;
       }
 
-      // 2. Update timer label
+      // 2. Atualiza o cronômetro da gravação
       if (timerRef.current) {
         const mins = Math.floor(elapsed / 60);
         const secs = Math.floor(elapsed % 60);
@@ -53,7 +54,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
         timerRef.current.textContent = `${mins > 0 ? `${mins}:` : ''}${secs.toString().padStart(2, '0')}.${ms}s`;
       }
 
-      // 3. Draw live waveform on canvas
+      // 3. Renderização no Canvas sincronizada milissegundo a milissegundo
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -63,31 +64,34 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
         const physW = Math.min(Math.round(w * dpr), 4096);
         const physH = Math.round(h * dpr);
 
-        if (canvas.width !== physW || canvas.height !== physH) {
-          canvas.width = physW;
+        // Só redimensiona o buffer de memória do canvas se a largura aumentar em blocos de 64px
+        // para NÃO destruir e recriar texturas da GPU a cada 16ms
+        if (physW > lastAllocatedWidth || Math.abs(physH - lastAllocatedHeight) > 8) {
+          const nextW = Math.min(Math.ceil(physW / 64) * 64, 4096);
+          canvas.width = nextW;
           canvas.height = physH;
+          lastAllocatedWidth = nextW;
+          lastAllocatedHeight = physH;
         }
 
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { alpha: true });
         if (ctx) {
           ctx.save();
-          ctx.scale(physW / w, physH / h);
+          ctx.scale(dpr, dpr);
           ctx.clearRect(0, 0, w, h);
 
           const midY = h / 2;
 
-          // Background center guide line
-          ctx.strokeStyle = 'rgba(244, 63, 94, 0.25)';
+          // Linha de centro / referência
+          ctx.strokeStyle = 'rgba(244, 63, 94, 0.3)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, midY);
           ctx.lineTo(w, midY);
           ctx.stroke();
 
-          // Get accumulated peaks & live analyser
-          const peaks = audioEngine.getLiveRecordingPeaks();
+          // Analyser instantâneo para medidor VU e vibração da agulha
           const analyser = audioEngine.getRecordingAnalyser();
-
           let instantLevel = 0;
           if (analyser) {
             analyser.getByteTimeDomainData(waveBuffer);
@@ -100,44 +104,39 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           }
 
           if (meterRef.current) {
-            meterRef.current.style.transform = `scaleY(${Math.max(0.1, instantLevel)})`;
+            meterRef.current.style.transform = `scaleY(${Math.max(0.08, instantLevel)})`;
           }
 
-          // Draw accumulated peak bars across the recording width
-          const totalBars = Math.max(1, Math.min(peaks.length, Math.floor(w / 4)));
-          const barWidth = Math.max(2, (w - 12) / Math.max(1, totalBars));
+          // ── DESENHO TEMPORAL EXATO DOS PICOS ACUMULADOS (1:1 COM A TIMELINE) ──
+          // Cada amostra de pico foi capturada no intervalo fixo RECORDING_PEAK_INTERVAL (0.05s = 50ms)
+          const peaks = audioEngine.getLiveRecordingPeaks();
+          const peakInterval = AudioEngine.RECORDING_PEAK_INTERVAL;
+          const pps = ppsRef.current;
+          const barWidth = Math.max(1.8, peakInterval * pps - 0.8);
 
-          for (let i = 0; i < totalBars; i++) {
-            const peakIdx = Math.floor((i / totalBars) * peaks.length);
-            const peak = Math.max(0.04, peaks[peakIdx] || 0.04);
-            const barH = Math.max(3, peak * (h * 0.85));
-            const x = 6 + i * barWidth;
+          ctx.fillStyle = '#f43f5e';
 
-            // Gradient per bar (bright rose to glowing red)
-            const grad = ctx.createLinearGradient(0, midY - barH / 2, 0, midY + barH / 2);
-            grad.addColorStop(0, '#fb7185');
-            grad.addColorStop(0.5, '#f43f5e');
-            grad.addColorStop(1, '#e11d48');
+          for (let i = 0; i < peaks.length; i++) {
+            const peak = Math.max(0.03, peaks[i]);
+            const peakTimeSec = i * peakInterval;
+            const barX = peakTimeSec * pps;
 
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            if (ctx.roundRect) {
-              ctx.roundRect(x, midY - barH / 2, Math.max(1.5, barWidth - 1), barH, 2);
-            } else {
-              ctx.rect(x, midY - barH / 2, Math.max(1.5, barWidth - 1), barH);
-            }
-            ctx.fill();
+            // Se o pico estiver além da largura atual visível, interrompe
+            if (barX > w) break;
+
+            const barH = Math.max(3, peak * (h * 0.88));
+            const barY = midY - barH / 2;
+
+            ctx.fillRect(barX, barY, barWidth, barH);
           }
 
-          // Draw real-time vibrating tip at the rightmost edge
-          if (instantLevel > 0.05) {
-            const tipX = w - 4;
-            const tipH = Math.max(6, instantLevel * (h * 0.9));
-            ctx.fillStyle = '#ffe4e6';
-            ctx.shadowColor = '#f43f5e';
-            ctx.shadowBlur = 8;
-            ctx.fillRect(tipX - 2, midY - tipH / 2, 3, tipH);
-          }
+          // Agulha vibrante em tempo real na cabeça de gravação (ponta direita)
+          const needleX = Math.max(0, w - 2);
+          const needleH = Math.max(6, Math.max(instantLevel, 0.1) * (h * 0.92));
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = '#f43f5e';
+          ctx.shadowBlur = 6;
+          ctx.fillRect(needleX, midY - needleH / 2, 2, needleH);
 
           ctx.restore();
         }
@@ -155,10 +154,10 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
   return (
     <div
       ref={containerRef}
-      className="absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden border-2 border-rose-500 bg-rose-950/85 backdrop-blur-md shadow-[0_0_20px_rgba(244,63,94,0.4)] select-none flex flex-col justify-between z-20 pointer-events-none transition-all duration-75"
+      className="absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden border-2 border-rose-500 bg-rose-950/85 backdrop-blur-md shadow-[0_0_20px_rgba(244,63,94,0.4)] select-none flex flex-col justify-between z-20 pointer-events-none transition-none"
       style={{
         left: `${leftPx}px`,
-        width: '48px',
+        width: '36px',
         background: 'linear-gradient(180deg, rgba(244, 63, 94, 0.28) 0%, rgba(18, 12, 16, 0.94) 100%)',
       }}
     >
@@ -169,7 +168,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
             <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
           </span>
-          <span className="text-rose-200 tracking-wider font-mono text-[9px] uppercase">
+          <span className="text-rose-200 tracking-wider font-mono text-[9px] uppercase truncate">
             REC: {track.name}
           </span>
         </div>
@@ -180,7 +179,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
             <div
               ref={meterRef}
               className="w-full h-full bg-gradient-to-t from-emerald-400 via-amber-300 to-rose-400 transition-transform origin-bottom"
-              style={{ transform: 'scaleY(0.2)' }}
+              style={{ transform: 'scaleY(0.1)' }}
             />
           </div>
           <span
@@ -193,7 +192,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
       </div>
 
       {/* Live Waveform Canvas */}
-      <div className="flex-1 min-h-0 flex items-center justify-center px-1 py-0.5 relative overflow-hidden">
+      <div className="flex-1 min-h-0 flex items-center justify-center px-0.5 py-0.5 relative overflow-hidden">
         <canvas
           ref={canvasRef}
           className="w-full h-full block"

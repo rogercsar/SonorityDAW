@@ -36,17 +36,33 @@ interface TrackAudioNodes {
   activeSources: AudioBufferSourceNode[];
 }
 
+interface ActiveMidiVoice {
+  gain: GainNode;
+  stopNodes: Array<{ stop?: (time?: number) => void }>;
+  disconnectNodes: AudioNode[];
+  releaseTime: number;
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
-  private activeMidiVoices: Map<number, { osc: OscillatorNode; oscSub: OscillatorNode; filter: BiquadFilterNode; gain: GainNode }> = new Map();
+  private activeMidiVoices: Map<number, ActiveMidiVoice> = new Map();
+  private noiseBuffer: AudioBuffer | null = null;
   
   private isPlaying: boolean = false;
   private isRecording: boolean = false;
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
+
+  // Gravação isolada de instrumento virtual (sem abrir microfone acústico)
+  private isInstrumentRecording: boolean = false;
+  private instrumentRecordingTrackId: string | null = null;
+  private instrumentRecordingBus: GainNode | null = null;
+  private instrumentStreamDestination: MediaStreamAudioDestinationNode | null = null;
+
+  public static readonly RECORDING_PEAK_INTERVAL = 0.05; // 50ms por amostra (20 amostras por segundo)
   
   private currentTime: number = 0;
   private playbackStartTime: number = 0;
@@ -714,90 +730,125 @@ export class AudioEngine {
   private virtualLfoNode: AudioNode | null = null;
   private virtualStreamDestination: MediaStreamAudioDestinationNode | null = null;
 
-  // --- Audio Recording via Microphone or Synthetic Fallback ---
-  public async startRecording(inputDeviceId?: string): Promise<{ isVirtual: boolean; error?: string }> {
+  private getNoiseBuffer(): AudioBuffer {
+    const ctx = this.getContext();
+    if (!this.noiseBuffer) {
+      const sampleRate = ctx.sampleRate;
+      const buffer = ctx.createBuffer(1, sampleRate * 2, sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    }
+    return this.noiseBuffer;
+  }
+
+  // --- Audio Recording via Microphone or Isolated Virtual Instrument ---
+  public async startRecording(
+    inputDeviceId?: string,
+    targetTrackId?: string,
+    isInstrumentTrack?: boolean
+  ): Promise<{ isVirtual: boolean; error?: string }> {
+    const ctx = this.getContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
     let stream: MediaStream | null = null;
     let isVirtual = false;
     let capturedError: string | undefined;
 
-    // 1. Try physical hardware microphone (unless user explicitly selected 'virtual')
-    if (inputDeviceId !== 'virtual' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      if (inputDeviceId) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: { deviceId: { exact: inputDeviceId } },
-          });
-        } catch (e: any) {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          } catch (e2: any) {
-            capturedError = e2?.message || e?.message || 'Requested device not found';
-          }
-        }
-      } else {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        } catch (e: any) {
-          capturedError = e?.message || 'Requested device not found';
-        }
-      }
-    }
-
-    // 2. If no physical microphone stream could be obtained, use a virtual synthesizer audio stream
-    if (!stream) {
-      isVirtual = true;
-      const ctx = this.getContext();
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-      const dest = ctx.createMediaStreamDestination();
-      this.virtualStreamDestination = dest;
-
-      // Create an audible musical test signal with gentle LFO rhythm (visible waveform peaks)
-      const osc = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const mainGain = ctx.createGain();
-
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(329.63, ctx.currentTime); // E4 tone
-
-      lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(3.0, ctx.currentTime); // 3 Hz rhythmic pulse
-      lfoGain.gain.setValueAtTime(0.08, ctx.currentTime);
-      mainGain.gain.setValueAtTime(0.12, ctx.currentTime);
-
-      lfo.connect(mainGain.gain);
-      osc.connect(mainGain);
-      mainGain.connect(dest);
-
-      osc.start();
-      lfo.start();
-
-      this.virtualSourceNode = osc;
-      this.virtualLfoNode = lfo;
-      stream = dest.stream;
-    }
-
-    // Connect stream to Web Audio Analyser for live waveform visualization on timeline
-    try {
-      const ctx = this.getContext();
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-      this.recordingSourceNode = ctx.createMediaStreamSource(stream);
-      this.recordingAnalyser = ctx.createAnalyser();
-      this.recordingAnalyser.fftSize = 512;
-      this.recordingAnalyser.smoothingTimeConstant = 0.3;
-      this.recordingSourceNode.connect(this.recordingAnalyser);
-    } catch (e) {
-      console.warn('Could not initialize recording analyser:', e);
-    }
-
     this.liveRecordingPeaks = [];
     if (this.liveRecordingTimer) {
       clearInterval(this.liveRecordingTimer);
+      this.liveRecordingTimer = null;
     }
+
+    if (isInstrumentTrack) {
+      // ── GRAVAÇÃO ISOLADA DE INSTRUMENTO VIRTUAL ──
+      // Nunca abre o microfone físico para evitar capturar os alto-falantes e as outras pistas já gravadas.
+      // Grava diretamente as vozes sintetizadas acionadas via MIDI/teclado.
+      this.isInstrumentRecording = true;
+      this.instrumentRecordingTrackId = targetTrackId || null;
+
+      const bus = ctx.createGain();
+      bus.gain.value = 1.0;
+      this.instrumentRecordingBus = bus;
+
+      const dest = ctx.createMediaStreamDestination();
+      this.instrumentStreamDestination = dest;
+      bus.connect(dest);
+
+      // Conecta o bus do instrumento diretamente ao Analyser da gravação ao vivo
+      this.recordingAnalyser = ctx.createAnalyser();
+      this.recordingAnalyser.fftSize = 512;
+      this.recordingAnalyser.smoothingTimeConstant = 0.2;
+      bus.connect(this.recordingAnalyser);
+
+      stream = dest.stream;
+    } else {
+      // ── GRAVAÇÃO DE MICROFONE / ENTRADA FÍSICA DE ÁUDIO ──
+      this.isInstrumentRecording = false;
+      this.instrumentRecordingTrackId = null;
+
+      // 1. Tentar microfone físico do computador/interface
+      if (inputDeviceId !== 'virtual' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+        if (inputDeviceId) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: { deviceId: { exact: inputDeviceId }, echoCancellation: false, noiseSuppression: false },
+            });
+          } catch (e: any) {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (e2: any) {
+              capturedError = e2?.message || e?.message || 'Requested device not found';
+            }
+          }
+        } else {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } catch (e: any) {
+            capturedError = e?.message || 'Requested device not found';
+          }
+        }
+      }
+
+      // 2. Fallback virtual caso nenhum microfone esteja disponível
+      if (!stream) {
+        isVirtual = true;
+        const dest = ctx.createMediaStreamDestination();
+        this.virtualStreamDestination = dest;
+
+        const osc = ctx.createOscillator();
+        const mainGain = ctx.createGain();
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(329.63, ctx.currentTime);
+        mainGain.gain.setValueAtTime(0.08, ctx.currentTime);
+
+        osc.connect(mainGain);
+        mainGain.connect(dest);
+        osc.start();
+
+        this.virtualSourceNode = osc;
+        stream = dest.stream;
+      }
+
+      try {
+        this.recordingSourceNode = ctx.createMediaStreamSource(stream);
+        this.recordingAnalyser = ctx.createAnalyser();
+        this.recordingAnalyser.fftSize = 512;
+        this.recordingAnalyser.smoothingTimeConstant = 0.25;
+        this.recordingSourceNode.connect(this.recordingAnalyser);
+      } catch (e) {
+        console.warn('Could not initialize recording analyser:', e);
+      }
+    }
+
+    // Amostragem constante de picos com taxa fixa de 20 amostras por segundo (a cada 50ms)
+    // Cada amostra corresponde a exatamente 0.05 segundos de gravação
     const sampleBuffer = new Uint8Array(256);
     this.liveRecordingTimer = window.setInterval(() => {
       if (this.recordingAnalyser) {
@@ -807,14 +858,13 @@ export class AudioEngine {
           const val = Math.abs(sampleBuffer[i] - 128) / 128;
           if (val > peak) peak = val;
         }
-        // Apply responsive gain boost so speech is visually clear on timeline
-        const boosted = Math.min(1, peak * 1.6);
+        const boosted = Math.min(1, peak * 1.8);
         this.liveRecordingPeaks.push(boosted);
         if (this.onRecordingPeakCallback) {
           this.onRecordingPeakCallback(this.liveRecordingPeaks, boosted);
         }
       }
-    }, 60);
+    }, 50);
 
     this.recordedChunks = [];
     this.mediaRecorder = new MediaRecorder(stream);
@@ -831,7 +881,7 @@ export class AudioEngine {
     return { isVirtual, error: capturedError };
   }
 
-  public async stopRecording(): Promise<{ blob: Blob; buffer: AudioBuffer }> {
+  public async stopRecording(): Promise<{ blob: Blob; buffer: AudioBuffer; wasInstrument: boolean }> {
     return new Promise((resolve, reject) => {
       if (!this.mediaRecorder) {
         reject(new Error('MediaRecorder not initialized'));
@@ -848,16 +898,42 @@ export class AudioEngine {
       }
       this.recordingAnalyser = null;
 
+      const wasInstrument = this.isInstrumentRecording;
+
       this.mediaRecorder.onstop = async () => {
         try {
           const audioBlob = new Blob(this.recordedChunks, { type: 'audio/webm' });
           const arrayBuffer = await audioBlob.arrayBuffer();
           const ctx = this.getContext();
-          const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+          const rawBuffer = await ctx.decodeAudioData(arrayBuffer);
           this.isRecording = false;
-          resolve({ blob: audioBlob, buffer: audioBuffer });
+
+          let finalBuffer = rawBuffer;
+
+          // Compensação de latência de hardware no microfone físico (~45ms)
+          // Alinha os vocais e instrumentos acústicos perfeitamente no grid de tempo da DAW
+          if (!wasInstrument && rawBuffer.duration > 0.15) {
+            const latencyTrimSeconds = 0.045; // 45ms latency trim
+            const trimSamples = Math.floor(latencyTrimSeconds * rawBuffer.sampleRate);
+            if (trimSamples < rawBuffer.length - 1000) {
+              const trimmedLength = rawBuffer.length - trimSamples;
+              const trimmedBuffer = ctx.createBuffer(
+                rawBuffer.numberOfChannels,
+                trimmedLength,
+                rawBuffer.sampleRate
+              );
+              for (let ch = 0; ch < rawBuffer.numberOfChannels; ch++) {
+                const srcData = rawBuffer.getChannelData(ch);
+                const dstData = trimmedBuffer.getChannelData(ch);
+                dstData.set(srcData.subarray(trimSamples));
+              }
+              finalBuffer = trimmedBuffer;
+            }
+          }
+
+          resolve({ blob: audioBlob, buffer: finalBuffer, wasInstrument });
         } catch {
-          // Fallback if browser codec decoding fails for synthetic stream
+          // Fallback if browser codec decoding fails
           const ctx = this.getContext();
           const sampleRate = ctx.sampleRate;
           const duration = Math.max(1, (this.recordedChunks.length * 0.1) || 2);
@@ -865,16 +941,26 @@ export class AudioEngine {
           const audioBuffer = ctx.createBuffer(1, numSamples, sampleRate);
           const channelData = audioBuffer.getChannelData(0);
           for (let i = 0; i < numSamples; i++) {
-            channelData[i] = Math.sin((i / sampleRate) * 329.63 * 2 * Math.PI) * 0.2;
+            channelData[i] = Math.sin((i / sampleRate) * 329.63 * 2 * Math.PI) * 0.15;
           }
           const audioBlob = new Blob(this.recordedChunks, { type: 'audio/webm' });
           this.isRecording = false;
-          resolve({ blob: audioBlob, buffer: audioBuffer });
+          resolve({ blob: audioBlob, buffer: audioBuffer, wasInstrument });
         }
       };
 
       this.mediaRecorder.stop();
-      this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
+      try {
+        this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
+      } catch {}
+
+      if (this.instrumentRecordingBus) {
+        try { this.instrumentRecordingBus.disconnect(); } catch {}
+        this.instrumentRecordingBus = null;
+      }
+      this.instrumentStreamDestination = null;
+      this.isInstrumentRecording = false;
+      this.instrumentRecordingTrackId = null;
 
       if (this.virtualSourceNode) {
         try {
@@ -1122,210 +1208,508 @@ export class AudioEngine {
     }
 
     const now = ctx.currentTime;
-
-    // ===== INSTRUMENT-SPECIFIC SYNTHESIS =====
-    const osc = ctx.createOscillator();
-    const oscSub = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
     const voiceGain = ctx.createGain();
+    const stopNodes: Array<{ stop?: (time?: number) => void }> = [];
+    const disconnectNodes: AudioNode[] = [voiceGain];
 
-    // Defaults (sawtooth synth)
-    let oscType: OscillatorType = 'sawtooth';
-    let oscSubType: OscillatorType = 'sine';
-    let oscSubFreqMult = 0.5; // sub 1 octave below
-    let filterType: BiquadFilterType = 'lowpass';
-    let filterFreq = Math.min(18000, freq * 4 + velFactor * 4000);
-    let filterQ = 3.0;
-    let attackTime = 0.015;
-    let decayTime = 0.3;
-    let sustainLevel = 0.6;
+    // ===== TIMBRES DISTINTOS POR TIPO DE INSTRUMENTO =====
     let releaseTime = 0.15;
-    let peakVol = 0.25 * velFactor;
-    let useSubOsc = true;
-    let subGainFactor = 0.3;
 
     switch (instrument) {
       case 'piano': {
-        // Triangle wave for a softer piano-like tone, fast attack, quick decay
-        oscType = 'triangle';
-        oscSubType = 'sine';
-        oscSubFreqMult = 2.0; // 1 octave UP for brightness (harmonic)
-        subGainFactor = 0.15;
-        filterFreq = Math.min(16000, freq * 6);
-        filterQ = 1.0;
-        attackTime = 0.003;
-        decayTime = 0.8 + (1 - velFactor) * 0.5;
-        sustainLevel = 0.2;
-        releaseTime = 0.4;
-        peakVol = 0.3 * velFactor;
-        break;
-      }
-      case 'bass': {
-        // Deep sawtooth, aggressive lowpass
-        oscType = 'sawtooth';
-        oscSubType = 'sine';
-        oscSubFreqMult = 0.5;
-        subGainFactor = 0.5;
-        filterFreq = Math.min(1200, freq * 2.5 + velFactor * 800);
-        filterQ = 6.0;
-        attackTime = 0.005;
-        decayTime = 0.15;
-        sustainLevel = 0.7;
-        releaseTime = 0.12;
-        peakVol = 0.35 * velFactor;
-        break;
-      }
-      case 'pad': {
-        // Slow attack, warm square wave, long release
-        oscType = 'square';
-        oscSubType = 'sine';
-        oscSubFreqMult = 1.5; // fifth above
-        subGainFactor = 0.2;
-        filterFreq = Math.min(4000, freq * 3);
-        filterQ = 2.0;
-        attackTime = 0.6;
-        decayTime = 0.5;
-        sustainLevel = 0.8;
-        releaseTime = 1.2;
-        peakVol = 0.2 * velFactor;
-        break;
-      }
-      case 'organ': {
-        // Hammond-style: multiple sine harmonics
-        oscType = 'sine';
-        oscSubType = 'sine';
-        oscSubFreqMult = 2.0; // 2nd harmonic
-        subGainFactor = 0.6;
-        filterFreq = 16000;
-        filterQ = 0.5;
-        attackTime = 0.008;
-        decayTime = 0.05;
-        sustainLevel = 1.0; // organ is sustained
-        releaseTime = 0.05;
-        peakVol = 0.22 * velFactor;
-        break;
-      }
-      case 'strings': {
-        // Slow attack, bright sawtooth, slight vibrato feel via filter
-        oscType = 'sawtooth';
-        oscSubType = 'sine';
-        oscSubFreqMult = 0.998; // slight detune for ensemble feel
-        subGainFactor = 0.45;
-        filterFreq = Math.min(8000, freq * 5);
-        filterQ = 2.5;
-        attackTime = 0.35;
-        decayTime = 0.3;
-        sustainLevel = 0.85;
-        releaseTime = 0.6;
-        peakVol = 0.22 * velFactor;
-        break;
-      }
-      case 'guitar': {
-        // Triangle pluck: fast attack, exponential decay, no sustain
-        oscType = 'triangle';
-        oscSubType = 'sawtooth';
-        oscSubFreqMult = 0.5;
-        subGainFactor = 0.1;
-        filterFreq = Math.min(6000, freq * 4);
-        filterQ = 4.0;
-        attackTime = 0.003;
-        decayTime = 0.6 + (1 - velFactor) * 0.3;
-        sustainLevel = 0.0; // plucked – no sustain
+        // ── PIANO ACÚSTICO DE CAUDA (GRAND PIANO) ──
+        // Espectro harmônico acústico rico (madeira de abeto + cordas de aço)
+        const real = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        const imag = new Float32Array([0, 1.0, 0.58, 0.35, 0.20, 0.12, 0.08, 0.05, 0.03, 0.02]);
+        const pianoWave = ctx.createPeriodicWave(real, imag);
+
+        const osc = ctx.createOscillator();
+        osc.setPeriodicWave(pianoWave);
+        osc.frequency.setValueAtTime(freq, now);
+
+        // Harmônico superior de ressonância natural (oitava acima)
+        const oscBright = ctx.createOscillator();
+        oscBright.type = 'sine';
+        oscBright.frequency.setValueAtTime(freq * 2, now);
+        const brightGain = ctx.createGain();
+        brightGain.gain.setValueAtTime(0.18 * velFactor, now);
+        brightGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        oscBright.connect(brightGain);
+
+        // Martelo de feltro acústico: transiente de impacto (hammer felt click)
+        const hammer = ctx.createOscillator();
+        hammer.type = 'triangle';
+        hammer.frequency.setValueAtTime(1400, now);
+        const hammerGain = ctx.createGain();
+        hammerGain.gain.setValueAtTime(0.22 * velFactor, now);
+        hammerGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.008);
+        hammer.connect(hammerGain);
+
+        // Filtro passa-baixas dinâmico sensível à intensidade do toque
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        const cutoff = Math.min(15000, 1200 + freq * 3.5 + velFactor * 6000);
+        filter.frequency.setValueAtTime(cutoff, now);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(200, freq * 1.8), now + 2.5);
+        filter.Q.setValueAtTime(1.2, now);
+
+        osc.connect(filter);
+        brightGain.connect(filter);
+        hammerGain.connect(filter);
+        filter.connect(voiceGain);
+
+        const peakVol = 0.32 * velFactor;
+        const decayTime = 1.8 + (1 - velFactor) * 1.0;
+        const sustainLevel = 0.16;
         releaseTime = 0.3;
-        peakVol = 0.28 * velFactor;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.003); // ataque de martelo rápido
+        voiceGain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peakVol * sustainLevel), now + decayTime);
+
+        osc.start(now);
+        oscBright.start(now);
+        hammer.start(now);
+
+        stopNodes.push(osc, oscBright, hammer);
+        disconnectNodes.push(osc, oscBright, hammer, brightGain, hammerGain, filter);
         break;
       }
+
+      case 'guitar': {
+        // ── GUITARRA / VIOLÃO DEDILHADO (PLUCKED STRING) ──
+        // Onda harmônica de corda dedilhada com ressonância de corpo acústico
+        const real = new Float32Array([0, 0, 0, 0, 0, 0, 0]);
+        const imag = new Float32Array([0, 1.0, 0.72, 0.44, 0.28, 0.16, 0.08]);
+        const guitarWave = ctx.createPeriodicWave(real, imag);
+
+        const osc = ctx.createOscillator();
+        osc.setPeriodicWave(guitarWave);
+        osc.frequency.setValueAtTime(freq, now);
+
+        // Simulação da ressonância de madeira do corpo do violão
+        const bodyFilter = ctx.createBiquadFilter();
+        bodyFilter.type = 'peaking';
+        bodyFilter.frequency.setValueAtTime(280, now);
+        bodyFilter.gain.setValueAtTime(5, now);
+        bodyFilter.Q.setValueAtTime(1.5, now);
+
+        // Decaimento rápido das frequências altas por amortecimento da corda
+        const dampFilter = ctx.createBiquadFilter();
+        dampFilter.type = 'lowpass';
+        dampFilter.frequency.setValueAtTime(Math.min(10000, 3000 + velFactor * 4000), now);
+        dampFilter.frequency.exponentialRampToValueAtTime(Math.max(150, freq * 1.2), now + 0.8);
+        dampFilter.Q.setValueAtTime(2.0, now);
+
+        // Transiente de palheta/dedo atacando a corda
+        const pick = ctx.createOscillator();
+        pick.type = 'sine';
+        pick.frequency.setValueAtTime(2800, now);
+        const pickGain = ctx.createGain();
+        pickGain.gain.setValueAtTime(0.18 * velFactor, now);
+        pickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
+        pick.connect(pickGain);
+
+        osc.connect(bodyFilter);
+        pickGain.connect(bodyFilter);
+        bodyFilter.connect(dampFilter);
+        dampFilter.connect(voiceGain);
+
+        const peakVol = 0.3 * velFactor;
+        const decayTime = 1.1 + (1 - velFactor) * 0.4;
+        releaseTime = 0.22;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.002);
+        voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime); // Corda dedilhada não tem sustain mecânico
+
+        osc.start(now);
+        pick.start(now);
+
+        stopNodes.push(osc, pick);
+        disconnectNodes.push(osc, pick, pickGain, bodyFilter, dampFilter);
+        break;
+      }
+
+      case 'bass': {
+        // ── BAIXO ELÉTRICO ENCORPADO (SUB-BASS & PUNCH) ──
+        // Osc 1: Senóide profunda na fundamental (graves sólidos de 40-250Hz)
+        const subOsc = ctx.createOscillator();
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(freq, now);
+
+        // Osc 2: Onda dente-de-serra passando por filtro com envelope de 'growl/slap'
+        const gritOsc = ctx.createOscillator();
+        gritOsc.type = 'sawtooth';
+        gritOsc.frequency.setValueAtTime(freq, now);
+
+        const gritFilter = ctx.createBiquadFilter();
+        gritFilter.type = 'lowpass';
+        gritFilter.Q.setValueAtTime(4.5, now);
+        // O filtro abre no ataque da palheta/dedo e fecha rápido para o grave
+        gritFilter.frequency.setValueAtTime(Math.min(2200, freq * 4 + 600 * velFactor), now);
+        gritFilter.frequency.exponentialRampToValueAtTime(Math.max(70, freq * 1.4), now + 0.1);
+
+        const subGain = ctx.createGain();
+        subGain.gain.setValueAtTime(0.7, now);
+        const gritGain = ctx.createGain();
+        gritGain.gain.setValueAtTime(0.35, now);
+
+        subOsc.connect(subGain);
+        gritOsc.connect(gritFilter);
+        gritFilter.connect(gritGain);
+
+        subGain.connect(voiceGain);
+        gritGain.connect(voiceGain);
+
+        const peakVol = 0.38 * velFactor;
+        const decayTime = 0.7;
+        const sustainLevel = 0.65;
+        releaseTime = 0.12;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.004);
+        voiceGain.gain.setTargetAtTime(peakVol * sustainLevel, now + 0.004, decayTime * 0.15);
+
+        subOsc.start(now);
+        gritOsc.start(now);
+
+        stopNodes.push(subOsc, gritOsc);
+        disconnectNodes.push(subOsc, gritOsc, subGain, gritGain, gritFilter);
+        break;
+      }
+
       case 'drums': {
-        // 808-style: sine pitch sweep for kick, noise for snare/hat depending on note
-        // C1=36 kick, D1=38 snare, F#1=42 hat
-        useSubOsc = false;
-        filterType = 'lowpass';
-        attackTime = 0.001;
-        decayTime = 0.3;
-        sustainLevel = 0.0;
+        // ── BATERIA ELETRÔNICA 808 & KIT DE PERCUSSÃO ──
         releaseTime = 0.05;
+
         if (note <= 38) {
-          // Kick: sine sweep
-          oscType = 'sine';
-          osc.frequency.setValueAtTime(freq * 3, now);
-          osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq * 0.5), now + 0.3);
-          filterFreq = 200;
-          peakVol = 0.5 * velFactor;
-          decayTime = 0.5;
+          // BUMBO 808 (KICK): Queda rápida de afinação + transiente de clique
+          const kickOsc = ctx.createOscillator();
+          kickOsc.type = 'sine';
+          kickOsc.frequency.setValueAtTime(160, now);
+          kickOsc.frequency.exponentialRampToValueAtTime(42, now + 0.08);
+
+          // Transiente de clique na cabeça do bumbo
+          const click = ctx.createOscillator();
+          click.type = 'triangle';
+          click.frequency.setValueAtTime(800, now);
+          const clickGain = ctx.createGain();
+          clickGain.gain.setValueAtTime(0.4 * velFactor, now);
+          clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.006);
+          click.connect(clickGain);
+          clickGain.connect(voiceGain);
+
+          kickOsc.connect(voiceGain);
+
+          const peakVol = 0.5 * velFactor;
+          voiceGain.gain.setValueAtTime(0.0001, now);
+          voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.002);
+          voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+
+          kickOsc.start(now);
+          click.start(now);
+          kickOsc.stop(now + 0.46);
+          click.stop(now + 0.02);
+
+          stopNodes.push(kickOsc, click);
+          disconnectNodes.push(kickOsc, click, clickGain);
         } else if (note <= 42) {
-          // Snare: mix of sine + slight detune
-          oscType = 'triangle';
-          filterFreq = 2500;
-          peakVol = 0.3 * velFactor;
-          decayTime = 0.2;
+          // CAIXA (SNARE): Corpo de tambor senoidal + burst de ruído branco filtrado
+          const bodyOsc = ctx.createOscillator();
+          bodyOsc.type = 'triangle';
+          bodyOsc.frequency.setValueAtTime(185, now);
+          bodyOsc.frequency.exponentialRampToValueAtTime(110, now + 0.07);
+
+          const bodyGain = ctx.createGain();
+          bodyGain.gain.setValueAtTime(0.3 * velFactor, now);
+          bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+          bodyOsc.connect(bodyGain);
+          bodyGain.connect(voiceGain);
+
+          // Ruído de esteira da caixa
+          const noiseSrc = ctx.createBufferSource();
+          noiseSrc.buffer = this.getNoiseBuffer();
+          const noiseFilter = ctx.createBiquadFilter();
+          noiseFilter.type = 'bandpass';
+          noiseFilter.frequency.setValueAtTime(1900, now);
+          noiseFilter.Q.setValueAtTime(1.2, now);
+
+          const noiseGain = ctx.createGain();
+          noiseGain.gain.setValueAtTime(0.35 * velFactor, now);
+          noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+          noiseSrc.connect(noiseFilter);
+          noiseFilter.connect(noiseGain);
+          noiseGain.connect(voiceGain);
+
+          voiceGain.gain.setValueAtTime(1.0, now);
+
+          bodyOsc.start(now);
+          noiseSrc.start(now);
+          bodyOsc.stop(now + 0.14);
+          noiseSrc.stop(now + 0.2);
+
+          stopNodes.push(bodyOsc, noiseSrc);
+          disconnectNodes.push(bodyOsc, noiseSrc, bodyGain, noiseFilter, noiseGain);
+        } else if (note <= 46) {
+          // HI-HAT FECHADO: Burst ultra-rápido de ruído metálico passa-altas
+          const noiseSrc = ctx.createBufferSource();
+          noiseSrc.buffer = this.getNoiseBuffer();
+          const hatFilter = ctx.createBiquadFilter();
+          hatFilter.type = 'highpass';
+          hatFilter.frequency.setValueAtTime(8200, now);
+
+          const hatGain = ctx.createGain();
+          hatGain.gain.setValueAtTime(0.24 * velFactor, now);
+          hatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+
+          noiseSrc.connect(hatFilter);
+          hatFilter.connect(hatGain);
+          hatGain.connect(voiceGain);
+
+          voiceGain.gain.setValueAtTime(1.0, now);
+
+          noiseSrc.start(now);
+          noiseSrc.stop(now + 0.05);
+
+          stopNodes.push(noiseSrc);
+          disconnectNodes.push(noiseSrc, hatFilter, hatGain);
+        } else if (note <= 50) {
+          // HI-HAT ABERTO: Ruído metálico passa-altas com decaimento longo
+          const noiseSrc = ctx.createBufferSource();
+          noiseSrc.buffer = this.getNoiseBuffer();
+          const hatFilter = ctx.createBiquadFilter();
+          hatFilter.type = 'highpass';
+          hatFilter.frequency.setValueAtTime(7500, now);
+
+          const hatGain = ctx.createGain();
+          hatGain.gain.setValueAtTime(0.22 * velFactor, now);
+          hatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+
+          noiseSrc.connect(hatFilter);
+          hatFilter.connect(hatGain);
+          hatGain.connect(voiceGain);
+
+          voiceGain.gain.setValueAtTime(1.0, now);
+
+          noiseSrc.start(now);
+          noiseSrc.stop(now + 0.35);
+
+          stopNodes.push(noiseSrc);
+          disconnectNodes.push(noiseSrc, hatFilter, hatGain);
         } else {
-          // Hi-hat: square wave, very short decay
-          oscType = 'square';
-          filterType = 'highpass';
-          filterFreq = 8000;
-          peakVol = 0.15 * velFactor;
-          decayTime = 0.05;
-          releaseTime = 0.02;
+          // TOMS / PERCUSSÃO AFINADA
+          const tomOsc = ctx.createOscillator();
+          tomOsc.type = 'sine';
+          tomOsc.frequency.setValueAtTime(freq * 1.5, now);
+          tomOsc.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.7), now + 0.15);
+
+          const peakVol = 0.35 * velFactor;
+          voiceGain.gain.setValueAtTime(0.0001, now);
+          voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.003);
+          voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+          tomOsc.connect(voiceGain);
+          tomOsc.start(now);
+          tomOsc.stop(now + 0.3);
+
+          stopNodes.push(tomOsc);
+          disconnectNodes.push(tomOsc);
         }
         break;
       }
+
+      case 'organ': {
+        // ── ÓRGÃO HAMMOND B3 (DRAWBARS ADITIVOS CLÁSSICOS + ROTOR LESLIE) ──
+        // 4 Drawbars clássicos: 16' (0.5x), 8' (1.0x), 4' (2.0x), 2' (4.0x)
+        const subOsc = ctx.createOscillator(); // 16'
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(freq * 0.5, now);
+
+        const fundOsc = ctx.createOscillator(); // 8'
+        fundOsc.type = 'sine';
+        fundOsc.frequency.setValueAtTime(freq, now);
+
+        const fourthOsc = ctx.createOscillator(); // 4'
+        fourthOsc.type = 'sine';
+        fourthOsc.frequency.setValueAtTime(freq * 2.0, now);
+
+        const secOsc = ctx.createOscillator(); // 2'
+        secOsc.type = 'sine';
+        secOsc.frequency.setValueAtTime(freq * 4.0, now);
+
+        // Leslie Vibrato sutil (5.5Hz)
+        const leslieLfo = ctx.createOscillator();
+        leslieLfo.type = 'sine';
+        leslieLfo.frequency.setValueAtTime(5.5, now);
+        const leslieGain = ctx.createGain();
+        leslieGain.gain.setValueAtTime(3.5, now); // +/- 3.5 Hz pitch modulation
+        leslieLfo.connect(leslieGain);
+        leslieGain.connect(fundOsc.frequency);
+        leslieGain.connect(fourthOsc.frequency);
+
+        const organMix = ctx.createGain();
+        organMix.gain.setValueAtTime(0.24 * velFactor, now);
+
+        subOsc.connect(organMix);
+        fundOsc.connect(organMix);
+        fourthOsc.connect(organMix);
+        secOsc.connect(organMix);
+        organMix.connect(voiceGain);
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(1.0, now + 0.006); // Órgão tem sustain 100%
+        releaseTime = 0.04; // Release rápido de teclas de órgão
+
+        subOsc.start(now);
+        fundOsc.start(now);
+        fourthOsc.start(now);
+        secOsc.start(now);
+        leslieLfo.start(now);
+
+        stopNodes.push(subOsc, fundOsc, fourthOsc, secOsc, leslieLfo);
+        disconnectNodes.push(subOsc, fundOsc, fourthOsc, secOsc, leslieLfo, leslieGain, organMix);
+        break;
+      }
+
+      case 'strings': {
+        // ── CORDAS ORQUESTRAIS (ENSEMBLE SINFÔNICO ESTÉREO) ──
+        // Duas vozes dente-de-serra levemente desafinadas para naturalidade orquestral
+        const oscL = ctx.createOscillator();
+        oscL.type = 'sawtooth';
+        oscL.frequency.setValueAtTime(freq * 0.996, now); // -7 cents
+
+        const oscR = ctx.createOscillator();
+        oscR.type = 'sawtooth';
+        oscR.frequency.setValueAtTime(freq * 1.004, now); // +7 cents
+
+        const stringFilter = ctx.createBiquadFilter();
+        stringFilter.type = 'lowpass';
+        stringFilter.frequency.setValueAtTime(Math.min(6500, freq * 4.5), now);
+        stringFilter.Q.setValueAtTime(1.8, now);
+
+        const mixGain = ctx.createGain();
+        mixGain.gain.setValueAtTime(0.2 * velFactor, now);
+
+        oscL.connect(stringFilter);
+        oscR.connect(stringFilter);
+        stringFilter.connect(mixGain);
+        mixGain.connect(voiceGain);
+
+        const attackTime = 0.14; // Ataque orquestral suave de arco
+        releaseTime = 0.55; // Release orquestral caloroso
+        const peakVol = 1.0;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + attackTime);
+        voiceGain.gain.setTargetAtTime(peakVol * 0.85, now + attackTime, 0.4);
+
+        oscL.start(now);
+        oscR.start(now);
+
+        stopNodes.push(oscL, oscR);
+        disconnectNodes.push(oscL, oscR, stringFilter, mixGain);
+        break;
+      }
+
+      case 'pad': {
+        // ── LUSH WARM PAD (ATMOSFERA SUAVE & CORPO) ──
+        const osc1 = ctx.createOscillator();
+        osc1.type = 'triangle';
+        osc1.frequency.setValueAtTime(freq, now);
+
+        const osc2 = ctx.createOscillator();
+        osc2.type = 'sawtooth';
+        osc2.frequency.setValueAtTime(freq * 1.502, now); // Quinta levemente aberta
+
+        const padFilter = ctx.createBiquadFilter();
+        padFilter.type = 'lowpass';
+        padFilter.frequency.setValueAtTime(Math.min(4000, freq * 2.8), now);
+        padFilter.Q.setValueAtTime(2.2, now);
+
+        const mixGain = ctx.createGain();
+        mixGain.gain.setValueAtTime(0.22 * velFactor, now);
+
+        osc1.connect(padFilter);
+        osc2.connect(padFilter);
+        padFilter.connect(mixGain);
+        mixGain.connect(voiceGain);
+
+        const attackTime = 0.45;
+        releaseTime = 1.2;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(1.0, now + attackTime);
+        voiceGain.gain.setTargetAtTime(0.75, now + attackTime, 0.5);
+
+        osc1.start(now);
+        osc2.start(now);
+
+        stopNodes.push(osc1, osc2);
+        disconnectNodes.push(osc1, osc2, padFilter, mixGain);
+        break;
+      }
+
       case 'synth':
       default: {
-        // Default dual-saw synth
-        oscType = 'sawtooth';
-        oscSubType = 'sine';
-        oscSubFreqMult = 0.5;
-        subGainFactor = 0.3;
-        filterFreq = Math.min(18000, freq * 4 + velFactor * 4000);
-        filterQ = 3.0;
-        attackTime = 0.015;
-        decayTime = 0.3;
-        sustainLevel = 0.6;
-        releaseTime = 0.15;
-        peakVol = 0.25 * velFactor;
+        // ── LEAD SYNTH ANALÓGICO MOOG STYLE ──
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now);
+
+        const subOsc = ctx.createOscillator();
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(freq * 0.5, now);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(Math.min(16000, freq * 4 + velFactor * 4000), now);
+        filter.Q.setValueAtTime(3.2, now);
+
+        const subGain = ctx.createGain();
+        subGain.gain.setValueAtTime(0.28, now);
+
+        osc.connect(filter);
+        subOsc.connect(subGain);
+        subGain.connect(filter);
+        filter.connect(voiceGain);
+
+        const peakVol = 0.26 * velFactor;
+        releaseTime = 0.16;
+
+        voiceGain.gain.setValueAtTime(0.0001, now);
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.015);
+        voiceGain.gain.setTargetAtTime(peakVol * 0.6, now + 0.015, 0.25);
+
+        osc.start(now);
+        subOsc.start(now);
+
+        stopNodes.push(osc, subOsc);
+        disconnectNodes.push(osc, subOsc, subGain, filter);
         break;
       }
     }
 
-    // Apply oscillator config
-    osc.type = oscType;
-    if (instrument !== 'drums' || note > 36) {
-      osc.frequency.setValueAtTime(freq, now);
-    }
-
-    // Sub oscillator
-    oscSub.type = oscSubType;
-    oscSub.frequency.setValueAtTime(freq * oscSubFreqMult, now);
-
-    // Sub gain shaper
-    const subGain = ctx.createGain();
-    subGain.gain.value = useSubOsc ? subGainFactor : 0;
-
-    // Filter
-    filter.type = filterType;
-    filter.frequency.setValueAtTime(filterFreq, now);
-    filter.Q.setValueAtTime(filterQ, now);
-
-    // ADSR envelope on voice gain
-    voiceGain.gain.setValueAtTime(0.0001, now);
-    voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + attackTime);
-    voiceGain.gain.setTargetAtTime(peakVol * sustainLevel, now + attackTime + decayTime * 0.1, decayTime);
-
-    // Audio node connections
-    osc.connect(filter);
-    if (useSubOsc) {
-      oscSub.connect(subGain);
-      subGain.connect(filter);
-    }
-    filter.connect(voiceGain);
+    // ── Conexão com o destino da faixa e com o gravador de instrumento ──
     voiceGain.connect(destination);
 
-    osc.start(now);
-    if (useSubOsc) oscSub.start(now);
+    // Se a DAW estiver gravando instrumento virtual, conecta diretamente ao canal gravador isolado
+    if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus) {
+      try {
+        voiceGain.connect(this.instrumentRecordingBus);
+      } catch (err) {
+        console.warn('Erro ao conectar voz de instrumento ao bus de gravação:', err);
+      }
+    }
 
-    // Store voice with releaseTime override for noteOff
-    (voiceGain as any)._releaseTime = releaseTime;
-    this.activeMidiVoices.set(note, { osc, oscSub, filter, gain: voiceGain });
+    // Armazenar voz ativa
+    this.activeMidiVoices.set(note, {
+      gain: voiceGain,
+      stopNodes,
+      disconnectNodes,
+      releaseTime,
+    });
   }
 
   public playMidiNoteOff(note: number) {
@@ -1333,22 +1717,25 @@ export class AudioEngine {
     if (!voice || !this.ctx) return;
 
     const ctx = this.ctx;
-    const releaseTime = (voice.gain as any)._releaseTime ?? 0.15;
+    const releaseTime = voice.releaseTime ?? 0.15;
     voice.gain.gain.cancelScheduledValues(ctx.currentTime);
     voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), ctx.currentTime);
     voice.gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + releaseTime);
 
-    voice.osc.stop(ctx.currentTime + releaseTime + 0.02);
-    try { voice.oscSub.stop(ctx.currentTime + releaseTime + 0.02); } catch {}
+    const stopTime = ctx.currentTime + releaseTime + 0.02;
+    for (const node of voice.stopNodes) {
+      try {
+        node.stop?.(stopTime);
+      } catch {}
+    }
 
     setTimeout(() => {
-      try {
-        voice.osc.disconnect();
-        voice.oscSub.disconnect();
-        voice.filter.disconnect();
-        voice.gain.disconnect();
-      } catch {}
-    }, (releaseTime + 0.05) * 1000);
+      for (const node of voice.disconnectNodes) {
+        try {
+          node.disconnect();
+        } catch {}
+      }
+    }, (releaseTime + 0.08) * 1000);
 
     this.activeMidiVoices.delete(note);
   }

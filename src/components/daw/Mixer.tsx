@@ -112,7 +112,7 @@ export const Mixer: React.FC<MixerProps> = ({
       <div className="h-8 bg-neutral-900 border-t border-neutral-800 px-4 flex items-center justify-between z-20">
         <div className="flex items-center gap-2 text-xs font-bold text-neutral-300">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Console de Mixagem (Oculto)</span>
+          <span>Console de Mixagem</span>
         </div>
         <button onClick={() => setIsCollapsed(false)} className="text-neutral-400 hover:text-white p-1" title="Expandir Mixer">
           <ChevronUp className="w-4 h-4" />
@@ -141,7 +141,6 @@ export const Mixer: React.FC<MixerProps> = ({
         <div className="flex items-center gap-2">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
           <span className="text-xs font-bold tracking-wider text-neutral-300 uppercase">Console de Mixagem</span>
-          <span className="text-[10px] font-mono text-neutral-500 hidden sm:inline">{mixerHeight}px</span>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center bg-neutral-800/80 rounded p-0.5 text-[9px] font-semibold text-neutral-400 border border-neutral-700/50">
@@ -173,9 +172,8 @@ export const Mixer: React.FC<MixerProps> = ({
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${
-                  track.id === selectedTrackId ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900' : 'border-neutral-800 hover:border-neutral-700'
-                }`}
+                className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${track.id === selectedTrackId ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900' : 'border-neutral-800 hover:border-neutral-700'
+                  }`}
               >
                 <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
                   <div className="flex items-center gap-1.5 overflow-hidden flex-1">
@@ -272,11 +270,10 @@ export const Mixer: React.FC<MixerProps> = ({
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${
-                  track.id === selectedTrackId
-                    ? 'border-indigo-500 bg-neutral-800/80 ring-1 ring-indigo-500/30'
-                    : 'border-neutral-800 bg-neutral-900/70 hover:border-neutral-700 hover:bg-neutral-800/40'
-                }`}
+                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${track.id === selectedTrackId
+                  ? 'border-indigo-500 bg-neutral-800/80 ring-1 ring-indigo-500/30'
+                  : 'border-neutral-800 bg-neutral-900/70 hover:border-neutral-700 hover:bg-neutral-800/40'
+                  }`}
               >
                 {/* Color + name */}
                 <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
@@ -398,9 +395,8 @@ const MasterStrip: React.FC<MasterStripProps> = ({
         {/* Link / Split toggle — inlined to avoid React component-type recreation on every render */}
         <button
           onClick={onToggleLink}
-          className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
-            masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
-          }`}
+          className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+            }`}
           title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
         >
           {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
@@ -464,9 +460,8 @@ const MasterStrip: React.FC<MasterStripProps> = ({
           {/* Link / Split toggle — inlined to avoid React component-type recreation on every render */}
           <button
             onClick={onToggleLink}
-            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${
-              masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
-            }`}
+            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+              }`}
             title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
           >
             {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}

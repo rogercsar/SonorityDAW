@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject } from './types/daw';
+import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
 import { convertVSProjectToDAW } from './services/vsProjectService';
@@ -142,11 +142,25 @@ export function App() {
   // ─── MIDI ─────────────────────────────────────────────────────────────────────
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
-      // Find the selected track to use its instrument type
+      // 1. Prioriza a pista armada (alvo de gravação e performance)
+      // 2. Senão, usa a pista selecionada SE ela tiver instrumento virtual atribuído
+      // 3. Senão, encontra a primeira pista com instrumento virtual atribuído
+      // Nunca envia sinal de sintetizador para uma faixa de áudio comum desarmada com REC desabilitado
+      const armedTrack = project.tracks.find(t => t.isArmed);
       const selTrack = project.tracks.find(t => t.id === selectedTrackId);
-      audioEngine.playMidiNoteOn(note, velocity, selectedTrackId || undefined, selTrack?.instrument);
+
+      let targetTrack: AudioTrack | undefined = armedTrack;
+      if (!targetTrack && selTrack?.instrument) {
+        targetTrack = selTrack;
+      }
+      if (!targetTrack) {
+        targetTrack = project.tracks.find(t => Boolean(t.instrument));
+      }
+
+      const instrument = targetTrack?.instrument ?? (targetTrack ? 'piano' : undefined);
+      audioEngine.playMidiNoteOn(note, velocity, targetTrack?.id, instrument);
     },
-    [selectedTrackId, project.tracks]
+    [project.tracks, selectedTrackId]
   );
   const handleMidiNoteOff = useCallback((note: number) => {
     audioEngine.playMidiNoteOff(note);
@@ -289,10 +303,14 @@ export function App() {
         const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
         if (targetTrack) {
           const peaks = audioEngine.extractPeaks(buffer);
+          const clipTitle = targetTrack.instrument
+            ? `Gravação ${INSTRUMENT_PRESETS[targetTrack.instrument]?.name || 'Instrumento'} ${new Date().toLocaleTimeString()}`
+            : `Gravação Áudio ${new Date().toLocaleTimeString()}`;
+
           const newClip = {
             id: `clip-rec-${Date.now()}`,
             trackId: targetTrack.id,
-            name: `Gravação Vocal ${new Date().toLocaleTimeString()}`,
+            name: clipTitle,
             startTime: recStart,
             duration: buffer.duration,
             offset: 0,
@@ -312,10 +330,9 @@ export function App() {
       }
     } else {
       try {
-        // Find the armed track to use its selected audio input device
+        // Encontra a pista armada ou arma a pista selecionada/primeira pista
         let armedTrack = project.tracks.find(t => t.isArmed);
         if (!armedTrack && project.tracks.length > 0) {
-          // Auto-arm the first track or selected track if none armed
           const fallbackTrackId = selectedTrackId || project.tracks[0].id;
           const updatedTracks = project.tracks.map(t => 
             t.id === fallbackTrackId ? { ...t, isArmed: true } : t
@@ -328,11 +345,16 @@ export function App() {
         recordingStartTimeRef.current = recStart;
         setRecordingStartTime(recStart);
 
-        const recResult = await audioEngine.startRecording(armedTrack?.inputDeviceId);
+        const isInstrumentTrack = Boolean(armedTrack?.instrument);
+        const recResult = await audioEngine.startRecording(
+          armedTrack?.inputDeviceId,
+          armedTrack?.id,
+          isInstrumentTrack
+        );
         setIsRecording(true);
         if (!isPlaying) handlePlay();
 
-        if (recResult?.isVirtual) {
+        if (recResult?.isVirtual && !isInstrumentTrack) {
           showAlert(
             'Entrada de Áudio de Teste',
             'Nenhum microfone físico foi encontrado no seu computador (Requested device not found). Uma entrada virtual sintetizada foi iniciada automaticamente para você poder gravar, visualizar as ondas sonoras e testar todas as funções da DAW!',
@@ -372,6 +394,13 @@ export function App() {
     commitToHistory();
     const trackNumber = project.tracks.length + 1;
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
+
+    // Atribui o instrumento adequado baseado no tipo selecionado no modal
+    let defaultInstrument: InstrumentType | undefined;
+    if (config?.type === 'midi') defaultInstrument = 'synth';
+    else if (config?.type === 'drums') defaultInstrument = 'drums';
+    else if (config?.type === 'bass') defaultInstrument = 'bass';
+
     const newTrack: AudioTrack = {
       id: `track-${Date.now()}`,
       name: config?.name ?? `Pista de Áudio ${trackNumber}`,
@@ -381,6 +410,7 @@ export function App() {
       isMuted: false,
       isSoloed: false,
       isArmed: false,
+      instrument: defaultInstrument,
       clips: [],
       plugins: {
         eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
