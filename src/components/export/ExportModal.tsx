@@ -3,6 +3,7 @@ import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { Download, X, CheckCircle2, Loader2, Disc, CloudUpload } from 'lucide-react';
+import { useDialog } from '../../context/DialogContext';
 
 interface ExportModalProps {
   tracks: AudioTrack[];
@@ -17,6 +18,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const { showAlert } = useDialog();
   const [format, setFormat] = useState<'wav' | 'mp3'>('wav');
   const [exportType, setExportType] = useState<'master' | 'stems'>('master');
   const [isExporting, setIsExporting] = useState(false);
@@ -61,7 +63,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setCloudUrl(uploadedCloudUrl);
       }
     } catch (err: any) {
-      alert(`Falha na exportação: ${err.message || err}`);
+      showAlert('Falha na Exportação', `Não foi possível exportar o áudio: ${err.message || err}`, 'error');
     } finally {
       setIsExporting(false);
     }

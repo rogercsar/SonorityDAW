@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
-import { Sliders, Volume2, ChevronDown, ChevronUp } from 'lucide-react';
+import { Sliders, Volume2, ChevronDown, ChevronUp, Circle } from 'lucide-react';
 
 interface MixerProps {
   tracks: AudioTrack[];
@@ -9,6 +9,7 @@ interface MixerProps {
   onUpdateMasterVolume: (volume: number) => void;
   onUpdateTrack: (updated: AudioTrack) => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onOpenMasterFX?: () => void;
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
 }
@@ -19,12 +20,40 @@ export const Mixer: React.FC<MixerProps> = ({
   onUpdateMasterVolume,
   onUpdateTrack,
   onOpenPlugins,
+  onOpenMasterFX,
   selectedTrackId,
   onSelectTrack,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [mixerHeight, setMixerHeight] = useState(280);
   const [trackPeaks, setTrackPeaks] = useState<{ [id: string]: number }>({});
   const [masterPeak, setMasterPeak] = useState<number>(0);
+  const isResizingRef = React.useRef(false);
+  const startYRef = React.useRef(0);
+  const startHeightRef = React.useRef(280);
+
+  const handleStartResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    isResizingRef.current = true;
+    startYRef.current = e.clientY;
+    startHeightRef.current = mixerHeight;
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!isResizingRef.current) return;
+      const deltaY = startYRef.current - moveEvent.clientY;
+      const newHeight = Math.max(160, Math.min(520, startHeightRef.current + deltaY));
+      setMixerHeight(newHeight);
+    };
+
+    const handleMouseUp = () => {
+      isResizingRef.current = false;
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  };
 
   // Poll real-time VU meter peaks from audio engine
   useEffect(() => {
@@ -62,22 +91,66 @@ export const Mixer: React.FC<MixerProps> = ({
   }
 
   return (
-    <div className="h-80 bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none">
+    <div 
+      style={{ height: `${mixerHeight}px` }} 
+      className="bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none flex-shrink-0"
+    >
+      {/* Resizer Splitter Bar on top edge */}
+      <div
+        onMouseDown={handleStartResize}
+        onDoubleClick={() => setMixerHeight(280)}
+        className="h-1.5 w-full bg-neutral-800 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group z-30 flex-shrink-0"
+        title="Arraste para ajustar a altura da Console de Mixagem (Duplo clique para 280px)"
+      >
+        <div className="w-12 h-1 rounded-full bg-neutral-600 group-hover:bg-white transition-colors" />
+      </div>
+
       {/* Mixer Header */}
-      <div className="h-7 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between">
+      <div className="h-7 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
           <span className="text-xs font-bold tracking-wider text-neutral-300 uppercase">
-            Console de Mixagem Profissional Multitrack
+            Console de Mixagem
+          </span>
+          <span className="text-[10px] font-mono text-neutral-500 hidden sm:inline">
+            {mixerHeight}px
           </span>
         </div>
-        <button
-          onClick={() => setIsCollapsed(true)}
-          className="text-neutral-400 hover:text-white p-1"
-          title="Recolher Mixer"
-        >
-          <ChevronDown className="w-4 h-4" />
-        </button>
+
+        <div className="flex items-center gap-2">
+          {/* Quick Height Presets */}
+          <div className="flex items-center bg-neutral-800/80 rounded p-0.5 text-[9px] font-semibold text-neutral-400 border border-neutral-700/50">
+            <button
+              onClick={() => setMixerHeight(180)}
+              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 180 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              title="Altura Compacta (180px)"
+            >
+              Compacto
+            </button>
+            <button
+              onClick={() => setMixerHeight(280)}
+              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 280 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              title="Altura Padrão (280px)"
+            >
+              Padrão
+            </button>
+            <button
+              onClick={() => setMixerHeight(400)}
+              className={`px-1.5 py-0.5 rounded transition-colors ${mixerHeight === 400 ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              title="Altura Expandida (400px)"
+            >
+              Amplo
+            </button>
+          </div>
+
+          <button
+            onClick={() => setIsCollapsed(true)}
+            className="text-neutral-400 hover:text-white p-1"
+            title="Recolher Mixer"
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Mixer Strips Container */}
@@ -94,11 +167,10 @@ export const Mixer: React.FC<MixerProps> = ({
             <div
               key={track.id}
               onClick={() => onSelectTrack(track.id)}
-              className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${
-                track.id === selectedTrackId
+              className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${track.id === selectedTrackId
                   ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900'
                   : 'border-neutral-800 hover:border-neutral-700'
-              }`}
+                }`}
             >
               {/* Channel Strip Header with Color Bar */}
               <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
@@ -113,7 +185,7 @@ export const Mixer: React.FC<MixerProps> = ({
                     e.stopPropagation();
                     onOpenPlugins(track);
                   }}
-                  className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-neutral-800 hover:bg-indigo-600 text-indigo-300 hover:text-white transition-colors border border-neutral-700/60"
+                  className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 shadow-xs"
                   title="Abrir Rack de Plugins"
                 >
                   FX
@@ -130,9 +202,15 @@ export const Mixer: React.FC<MixerProps> = ({
                   step="0.05"
                   value={track.pan}
                   onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
+                  onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
                   className="w-12 h-1 bg-neutral-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                  title="Pan (Duplo clique para Centro)"
                 />
-                <span className="font-bold text-neutral-300 w-6 text-right">
+                <span
+                  className="font-bold text-neutral-300 w-6 text-right cursor-pointer hover:text-white"
+                  onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+                  title="Duplo clique para Centro"
+                >
                   {track.pan === 0 ? 'C' : track.pan > 0 ? `R${Math.round(track.pan * 100)}` : `L${Math.abs(Math.round(track.pan * 100))}`}
                 </span>
               </div>
@@ -150,7 +228,11 @@ export const Mixer: React.FC<MixerProps> = ({
                 </div>
 
                 {/* Vertical Studio Fader with Realistic Track */}
-                <div className="relative h-24 flex items-center justify-center">
+                <div
+                  className="relative h-24 flex items-center justify-center cursor-pointer"
+                  onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+                  title="Fader de Volume (Duplo clique para 0dB)"
+                >
                   {/* Visual Track Slot */}
                   <div className="absolute w-1.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
                   <input
@@ -160,7 +242,9 @@ export const Mixer: React.FC<MixerProps> = ({
                     step="0.01"
                     value={track.volume}
                     onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
-                    className="studio-fader"
+                    onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+                    className="studio-fader cursor-pointer"
+                    title={`Volume: ${Math.round(track.volume * 100)}% (Duplo clique para 0dB)`}
                   />
                 </div>
 
@@ -178,19 +262,18 @@ export const Mixer: React.FC<MixerProps> = ({
                 {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
               </div>
 
-              {/* Studio Mute and Solo Buttons (SSL style backlit LEDs) */}
-              <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-neutral-800 flex-shrink-0">
+              {/* Studio Mute, Solo and Rec Buttons (REAPER style console LEDs) */}
+              <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-neutral-800 flex-shrink-0">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     onUpdateTrack({ ...track, isMuted: !track.isMuted });
                   }}
-                  className={`py-1 rounded text-[10px] font-bold transition-all border ${
-                    track.isMuted
+                  className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isMuted
                       ? 'btn-led-red text-white border-red-500 shadow-md'
                       : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-                  }`}
-                  title="Silenciar Canal"
+                    }`}
+                  title="Silenciar Canal (Mute)"
                 >
                   MUTE
                 </button>
@@ -199,14 +282,27 @@ export const Mixer: React.FC<MixerProps> = ({
                     e.stopPropagation();
                     onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
                   }}
-                  className={`py-1 rounded text-[10px] font-bold transition-all border ${
-                    track.isSoloed
+                  className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isSoloed
                       ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md'
                       : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
-                  }`}
+                    }`}
                   title="Solo Canal"
                 >
                   SOLO
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateTrack({ ...track, isArmed: !track.isArmed });
+                  }}
+                  className={`py-1 rounded text-[9.5px] font-bold transition-all border flex items-center justify-center gap-0.5 ${track.isArmed
+                      ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50'
+                      : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'
+                    }`}
+                  title="Armar Faixa para Gravação (Rec)"
+                >
+                  <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
+                  REC
                 </button>
               </div>
             </div>
@@ -215,10 +311,19 @@ export const Mixer: React.FC<MixerProps> = ({
 
         {/* Master Bus Channel Strip (Pinned to the right) */}
         <div className="w-36 flex-shrink-0 bg-neutral-900 border-2 border-indigo-500/50 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative">
-          <div className="border-b border-neutral-800 pb-1.5 mb-1.5 text-center flex-shrink-0">
+          <div className="border-b border-neutral-800 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
             <span className="text-[11px] font-black text-indigo-400 tracking-wider">
               MASTER OUT
             </span>
+            {onOpenMasterFX && (
+              <button
+                onClick={onOpenMasterFX}
+                className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 shadow-xs"
+                title="Abrir Rack de Efeitos do Master"
+              >
+                FX
+              </button>
+            )}
           </div>
 
           {/* Master dB Scale & Dual Faders/Meters */}
@@ -234,7 +339,11 @@ export const Mixer: React.FC<MixerProps> = ({
             </div>
 
             {/* Master Fader with Active Two-Way State */}
-            <div className="relative h-24 flex items-center justify-center">
+            <div
+              className="relative h-24 flex items-center justify-center cursor-pointer"
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateMasterVolume(1.0); }}
+              title={`Master Volume: ${Math.round(masterVolume * 100)}% (Duplo clique para 0dB)`}
+            >
               <div className="absolute w-2 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
               <input
                 type="range"
@@ -243,8 +352,9 @@ export const Mixer: React.FC<MixerProps> = ({
                 step="0.01"
                 value={masterVolume}
                 onChange={(e) => onUpdateMasterVolume(parseFloat(e.target.value))}
-                className="studio-fader"
-                title={`Master Volume: ${Math.round(masterVolume * 100)}%`}
+                onDoubleClick={(e) => { e.stopPropagation(); onUpdateMasterVolume(1.0); }}
+                className="studio-fader cursor-pointer"
+                title={`Master Volume: ${Math.round(masterVolume * 100)}% (Duplo clique para 0dB)`}
               />
             </div>
 

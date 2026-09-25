@@ -12,6 +12,8 @@ interface TrackHeaderProps {
   isSelected: boolean;
   onSelect: () => void;
   isDragging?: boolean;
+  onDragStart?: (e: React.DragEvent, trackId: string) => void;
+  height?: number;
 }
 
 export const TrackHeader: React.FC<TrackHeaderProps> = ({
@@ -23,20 +25,53 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   isSelected,
   onSelect,
   isDragging,
+  onDragStart,
+  height,
 }) => {
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameVal, setNameVal] = useState(track.name);
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [micPermission, setMicPermission] = useState<'idle' | 'granted' | 'denied' | 'not_found'>('idle');
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const { showConfirm } = useDialog();
 
   useEffect(() => {
-    if (track.isArmed) {
-      navigator.mediaDevices.enumerateDevices()
-        .then(devices => setAudioInputDevices(devices.filter(d => d.kind === 'audioinput')))
-        .catch(() => setAudioInputDevices([]));
+    if (!track.isArmed) return;
+
+    if (!navigator?.mediaDevices) {
+      setMicPermission('not_found');
+      return;
     }
+
+    navigator.mediaDevices.enumerateDevices?.()
+      .then((devices) => {
+        const audioInputs = devices.filter(d => d.kind === 'audioinput');
+        if (audioInputs.length === 0) {
+          setMicPermission('not_found');
+          setAudioInputDevices([]);
+          return;
+        }
+
+        // Try getting permission to unlock labels
+        return navigator.mediaDevices.getUserMedia({ audio: true })
+          .then((stream) => {
+            stream.getTracks().forEach(t => t.stop());
+            setMicPermission('granted');
+            return navigator.mediaDevices.enumerateDevices();
+          })
+          .then((devs) => {
+            if (devs) setAudioInputDevices(devs.filter(d => d.kind === 'audioinput'));
+          });
+      })
+      .catch((err: any) => {
+        if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
+          setMicPermission('not_found');
+        } else {
+          setMicPermission('denied');
+        }
+        setAudioInputDevices([]);
+      });
   }, [track.isArmed]);
 
   useEffect(() => {
@@ -67,21 +102,37 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     : track.pan < 0 ? `L${Math.abs(Math.round(track.pan * 100))}`
     : `R${Math.round(track.pan * 100)}`;
   const volPct = Math.round(track.volume * 100);
+  const volDb = track.isMuted
+    ? '-inf'
+    : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
 
   return (
     <div
       onClick={onSelect}
       onContextMenu={(e) => { if (onContextMenu) { e.preventDefault(); onContextMenu(e, track); } }}
-      className={`w-64 h-24 flex-shrink-0 border-b border-r border-neutral-800 flex transition-colors select-none overflow-hidden ${
+      className={`w-full h-full flex-shrink-0 border-b border-neutral-800 flex transition-colors select-none overflow-hidden ${
         isDragging ? 'opacity-40' :
         isSelected ? 'bg-neutral-900 border-l-4' : 'bg-neutral-950/80 hover:bg-neutral-900/60'
       }`}
-      style={{ borderLeftColor: track.color }}
+      style={{
+        borderLeftColor: track.color,
+        height: height ? `${height}px` : '100%',
+      }}
     >
       {/* ══ LEFT COLUMN: drag handle + M/S/REC stacked ══ */}
       <div className="flex flex-col items-center justify-between py-1.5 px-1 gap-0.5 border-r border-neutral-800/60 bg-neutral-950/40 flex-shrink-0">
-        {/* Drag handle */}
-        <GripVertical className="w-3 h-3 text-neutral-700 cursor-grab active:cursor-grabbing" />
+        {/* Dedicated Drag handle */}
+        <div
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            if (onDragStart) onDragStart(e, track.id);
+          }}
+          className="p-1 rounded cursor-grab active:cursor-grabbing hover:bg-neutral-800 text-neutral-600 hover:text-neutral-200 transition-colors"
+          title="Arraste para mover e reordenar a faixa"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </div>
 
         {/* M / S / REC stacked */}
         <div className="flex flex-col items-center gap-0.5 flex-1 justify-center">
@@ -113,7 +164,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         {/* FX button */}
         <button
           onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-          className="w-7 text-center py-px rounded text-[8px] font-bold bg-neutral-800/60 text-indigo-400 hover:bg-indigo-600 hover:text-white border border-neutral-700/40 transition-all"
+          className="w-7 text-center py-px rounded text-[8px] font-black bg-neutral-800 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-neutral-700/60 transition-all shadow-xs"
           title="Plugins FX"
         >FX</button>
       </div>
@@ -153,11 +204,25 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         </div>
 
         {/* Sliders Area (Volume & Pan enlarged) */}
-        <div className="flex flex-col gap-1 py-0.5">
+        <div
+          className="flex flex-col gap-1 py-0.5"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           {/* VOL slider */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide">VOL</span>
-            <div className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner">
+            <span
+              className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
+              title="Clique duplo para 0dB (100%)"
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+            >
+              VOL
+            </span>
+            <div
+              className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner"
+              title={`Volume: ${volPct}% (Clique duplo para 0dB / 100%)`}
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+            >
               <div
                 className="absolute left-0 top-0 h-full rounded-sm pointer-events-none transition-all"
                 style={{
@@ -170,22 +235,49 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 }}
               />
               {/* 0dB marker at 66.6% */}
-              <div className="absolute top-0 bottom-0 w-0.5 bg-white/50 pointer-events-none shadow-sm" style={{ left: '66.6%' }} />
-              <input type="range" min="0" max="1.5" step="0.01" value={track.volume}
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-white/60 pointer-events-none shadow-sm"
+                style={{ left: '66.66%' }}
+                title="0dB (Ganho Unitário)"
+              />
+              <input
+                type="range"
+                min="0"
+                max="1.5"
+                step="0.01"
+                value={track.volume}
+                draggable={false}
                 onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
                 onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                title={`Volume: ${volPct}% (Clique duplo para 100%)`}
+                title={`Volume: ${volPct}% (Clique duplo para 0dB / 100%)`}
                 onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
               />
             </div>
-            <span className="text-[9px] font-mono text-neutral-300 w-8 text-right flex-shrink-0 tabular-nums font-semibold">{volPct}%</span>
+            <span
+              className="text-[9px] font-mono text-neutral-300 w-10 text-right flex-shrink-0 tabular-nums font-semibold cursor-pointer hover:text-white"
+              title={`Volume: ${volDb === '-inf' ? '-inf' : `${volDb} dB`} (${volPct}%) - Duplo clique para 0dB`}
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
+            >
+              {volDb === '-inf' ? '-inf' : `${volDb}dB`}
+            </span>
           </div>
 
           {/* PAN slider */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide">PAN</span>
-            <div className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner">
+            <span
+              className="text-[9px] font-black text-neutral-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
+              title="Clique duplo para Centro"
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+            >
+              PAN
+            </span>
+            <div
+              className="relative flex-1 h-3.5 bg-neutral-800 rounded border border-neutral-700/60 overflow-hidden cursor-pointer shadow-inner"
+              title={`Pan: ${panLabel} (Clique duplo para Centro)`}
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+            >
               <div className="absolute top-0 bottom-0 w-0.5 bg-white/50 pointer-events-none" style={{ left: '50%' }} />
               <div
                 className="absolute top-0 h-full pointer-events-none rounded-sm transition-all"
@@ -195,31 +287,54 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                   background: 'rgba(6,182,212,0.85)',
                 }}
               />
-              <input type="range" min="-1" max="1" step="0.05" value={track.pan}
+              <input
+                type="range"
+                min="-1"
+                max="1"
+                step="0.05"
+                value={track.pan}
+                draggable={false}
                 onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
                 onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 title={`Pan: ${panLabel} (Clique duplo para Centro)`}
                 onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
               />
             </div>
-            <span className="text-[9px] font-mono text-cyan-400 w-8 text-right flex-shrink-0 font-semibold">{panLabel}</span>
+            <span
+              className="text-[9px] font-mono text-cyan-400 w-8 text-right flex-shrink-0 font-semibold cursor-pointer hover:text-white"
+              title="Clique duplo para Centro"
+              onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
+            >
+              {panLabel}
+            </span>
           </div>
         </div>
 
         {/* Instrument selector OR audio device (docked at the bottom) */}
         <div className="mt-auto" onClick={(e) => e.stopPropagation()}>
-          {track.isArmed && audioInputDevices.length > 0 ? (
+          {track.isArmed ? (
+            // Show mic input selector when track is armed
             <select
               value={track.inputDeviceId || ''}
               onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
-              className="w-full bg-neutral-800 border border-red-500/50 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
+              className="w-full bg-neutral-800 border border-red-500/60 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
               title="Entrada de Áudio para Gravação"
             >
               <option value="">🎙 Entrada padrão</option>
               {audioInputDevices.map(d => (
-                <option key={d.deviceId} value={d.deviceId}>🎙 {d.label || `Mic ${d.deviceId.slice(0, 8)}`}</option>
+                <option key={d.deviceId} value={d.deviceId}>
+                  🎙 {d.label || `Mic ${d.deviceId.slice(0, 8) || 'padrão'}`}
+                </option>
               ))}
+              <option value="virtual">⚡ Entrada Virtual (Teste / Sem Mic Físico)</option>
+              {micPermission === 'not_found' && (
+                <option disabled>ℹ Nenhum microfone físico detectado</option>
+              )}
+              {micPermission === 'denied' && (
+                <option disabled>⚠ Permissão de mic negada no navegador</option>
+              )}
             </select>
           ) : (
             <div className="relative" ref={pickerRef}>

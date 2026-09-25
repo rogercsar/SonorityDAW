@@ -1,8 +1,30 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { AudioTrack, AudioClip } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
-import { Plus, Scissors, Trash, Upload, MousePointer, ZoomIn, ZoomOut } from 'lucide-react';
+import { 
+  Plus, 
+  Scissors, 
+  Trash2, 
+  Upload, 
+  ZoomIn, 
+  ZoomOut, 
+  Magnet, 
+  Anchor,
+  Undo2,
+  Redo2,
+  Save,
+  MoveRight,
+  MoveVertical,
+  Play,
+  Pause,
+  Square,
+  Circle,
+  Repeat,
+  Keyboard,
+  Copy,
+  Clipboard
+} from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
@@ -22,6 +44,22 @@ interface TimelineProps {
   onReorderTracks: (reorderedIds: string[]) => void;
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onSave?: () => void;
+  onCommitHistory?: () => void;
+  // Transport controls (unified toolbar)
+  isPlaying?: boolean;
+  isRecording?: boolean;
+  isMetronomeActive?: boolean;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onStop?: () => void;
+  onToggleRecord?: () => void;
+  onChangeBpm?: (bpm: number) => void;
+  onToggleMetronome?: () => void;
 }
 
 export const Timeline: React.FC<TimelineProps> = ({
@@ -37,30 +75,152 @@ export const Timeline: React.FC<TimelineProps> = ({
   onReorderTracks,
   onSeek,
   onOpenPlugins,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
+  onSave,
+  onCommitHistory,
+  isPlaying = false,
+  isRecording = false,
+  isMetronomeActive = false,
+  onPlay,
+  onPause,
+  onStop,
+  onToggleRecord,
+  onChangeBpm,
+  onToggleMetronome,
 }) => {
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (10–200)
-  const totalDuration = 128; // seconds visible on timeline
-  const timelineWidth = totalDuration * pixelsPerSecond;
+  // Transport time formatter
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    const ms = Math.floor((seconds % 1) * 100);
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
+  };
+  // Zoom & Height State
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (8–350)
+  const [defaultTrackHeight, setDefaultTrackHeight] = useState(96); // Altura vertical padrão da faixa (68–180px)
+  const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
+  const [trackHeaderWidth, setTrackHeaderWidth] = useState(256); // Largura da coluna de faixas (180–480px)
 
-  const handleZoomIn = () => setPixelsPerSecond(prev => Math.min(200, Math.round(prev * 1.4)));
-  const handleZoomOut = () => setPixelsPerSecond(prev => Math.max(10, Math.round(prev / 1.4)));
+  const getTrackHeight = useCallback((trackId: string) => {
+    return trackHeights[trackId] ?? defaultTrackHeight;
+  }, [trackHeights, defaultTrackHeight]);
+
+  // Snapping & Anchors State
+  const [isSnapEnabled, setIsSnapEnabled] = useState(true);
+  const [snapGuideX, setSnapGuideX] = useState<number | null>(null);
+  const [snapLabel, setSnapLabel] = useState<string | null>(null);
+
+  // Dynamic totalDuration: Expands with audio clips (essential for VS Mode playbacks which can be 5+ mins)
+  const maxClipEndTime = tracks.reduce((max, track) => {
+    const trackMax = track.clips.reduce(
+      (tMax, c) => Math.max(tMax, (c.startTime || 0) + (c.duration || 0)),
+      0
+    );
+    return Math.max(max, trackMax);
+  }, 0);
+  const totalDuration = Math.max(180, Math.ceil(maxClipEndTime + 60));
+  const timelineWidth = Math.max(1200, totalDuration * pixelsPerSecond);
+
+  // Horizontal Zoom Handlers
+  const handleZoomIn = () => setPixelsPerSecond((prev) => Math.min(350, Math.round(prev * 1.3)));
+  const handleZoomOut = () => setPixelsPerSecond((prev) => Math.max(8, Math.round(prev / 1.3)));
+  const handleResetZoom = () => setPixelsPerSecond(40);
+
+  // Vertical Track Height Zoom Handlers
+  const handleTrackHeightZoomIn = () => setDefaultTrackHeight((prev) => Math.min(180, prev + 20));
+  const handleTrackHeightZoomOut = () => setDefaultTrackHeight((prev) => Math.max(68, prev - 20));
+
+  // Drag-to-resize individual track height (ajusta SOMENTE a faixa selecionada)
+  const resizingTrackIdRef = React.useRef<string | null>(null);
+  const resizeStartYRef = React.useRef(0);
+  const resizeStartHeightRef = React.useRef(96);
+
+  const handleTrackResizeMouseDown = (e: React.MouseEvent, trackId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resizingTrackIdRef.current = trackId;
+    resizeStartYRef.current = e.clientY;
+    resizeStartHeightRef.current = getTrackHeight(trackId);
+
+    const handleMove = (moveEvent: MouseEvent) => {
+      if (!resizingTrackIdRef.current) return;
+      const deltaY = moveEvent.clientY - resizeStartYRef.current;
+      const newHeight = Math.max(52, Math.min(260, resizeStartHeightRef.current + deltaY));
+      setTrackHeights((prev) => ({
+        ...prev,
+        [resizingTrackIdRef.current!]: newHeight,
+      }));
+    };
+
+    const handleUp = () => {
+      resizingTrackIdRef.current = null;
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+  };
+
+  // Drag-to-resize track header column width
+  const isResizingWidthRef = React.useRef(false);
+  const resizeStartXRef = React.useRef(0);
+  const resizeStartWidthRef = React.useRef(256);
+
+  const handleWidthResizeMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    isResizingWidthRef.current = true;
+    resizeStartXRef.current = e.clientX;
+    resizeStartWidthRef.current = trackHeaderWidth;
+
+    const handleMove = (moveEvent: MouseEvent) => {
+      if (!isResizingWidthRef.current) return;
+      const deltaX = moveEvent.clientX - resizeStartXRef.current;
+      const newWidth = Math.max(180, Math.min(480, resizeStartWidthRef.current + deltaX));
+      setTrackHeaderWidth(newWidth);
+    };
+
+    const handleUp = () => {
+      isResizingWidthRef.current = false;
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+  };
 
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const trackHeadersRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const targetUploadTrackIdRef = useRef<string | null>(null);
 
-  const { showAlert, showConfirm } = useDialog();
+  const { showAlert, showConfirm, showPrompt } = useDialog();
 
-  // Dragging Clips
+  // Dragging Clips State
   const [draggingClip, setDraggingClip] = useState<{
     clipId: string;
     trackId: string;
     startX: number;
     initialStartTime: number;
+    hasMoved?: boolean;
   } | null>(null);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+
+  // Multi-track selection (Ctrl+A selects all)
+  const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
+
+  // Clipboard state for copy/paste
+  const [clipboardClip, setClipboardClip] = useState<{ clip: AudioClip; trackId: string } | null>(null);
+
+  // Keyboard shortcut overlay state
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
   // Playhead Scrubbing State
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -74,14 +234,13 @@ export const Timeline: React.FC<TimelineProps> = ({
   // Add Track Modal State
   const [isAddTrackOpen, setIsAddTrackOpen] = useState(false);
 
-  // --- Drag-and-drop track reordering ---
+  // --- Drag-and-drop track reordering via Grip handle only ---
   const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
   const dragSrcIdRef = useRef<string | null>(null);
 
   const handleTrackDragStart = (e: React.DragEvent, trackId: string) => {
     dragSrcIdRef.current = trackId;
     e.dataTransfer.effectAllowed = 'move';
-    // minimal ghost: just the track id text
     e.dataTransfer.setData('text/plain', trackId);
   };
 
@@ -98,7 +257,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       setDragOverTrackId(null);
       return;
     }
-    const ids = tracks.map(t => t.id);
+    const ids = tracks.map((t) => t.id);
     const srcIdx = ids.indexOf(srcId);
     const dstIdx = ids.indexOf(dropTargetId);
     if (srcIdx === -1 || dstIdx === -1) return;
@@ -114,6 +273,32 @@ export const Timeline: React.FC<TimelineProps> = ({
     setDragOverTrackId(null);
     dragSrcIdRef.current = null;
   };
+
+  // --- Synchronized Vertical Scrolling between Headers and Lanes ---
+  const handleTimelineScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (trackHeadersRef.current) {
+      trackHeadersRef.current.scrollTop = e.currentTarget.scrollTop;
+    }
+  };
+
+  // --- Wheel Zoom (Ctrl + Wheel or Alt + Wheel) ---
+  useEffect(() => {
+    const container = timelineContainerRef.current;
+    if (!container) return;
+
+    const handleWheelZoom = (e: WheelEvent) => {
+      if (e.ctrlKey || e.altKey) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        setPixelsPerSecond((prev) => Math.min(350, Math.max(8, Math.round(prev * factor))));
+      }
+    };
+
+    container.addEventListener('wheel', handleWheelZoom, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheelZoom);
+    };
+  }, []);
 
   // --- Smooth Scrubbing / Playhead Dragging ---
   const calculateTimeFromX = (clientX: number): number => {
@@ -163,7 +348,13 @@ export const Timeline: React.FC<TimelineProps> = ({
     };
   }, [isScrubbing, onSeek]);
 
-  // --- Clip Dragging Handlers ---
+  // --- Measure Bars and Beats ---
+  const secondsPerBeat = 60 / bpm;
+  const beatsPerBar = 4;
+  const secondsPerBar = secondsPerBeat * beatsPerBar;
+  const totalBars = Math.ceil(totalDuration / secondsPerBar);
+
+  // --- Clip Dragging Handlers with Magnetic Snap & Anchors ---
   const handleClipMouseDown = (
     e: React.MouseEvent,
     clip: AudioClip,
@@ -172,23 +363,113 @@ export const Timeline: React.FC<TimelineProps> = ({
     e.stopPropagation();
     setSelectedClipId(clip.id);
     onSelectTrack(trackId);
+
+    // Posiciona o marcador imediatamente onde o usuário clicou no bloco
+    const clickTime = calculateTimeFromX(e.clientX);
+    onSeek(clickTime);
+
     setDraggingClip({
       clipId: clip.id,
       trackId,
       startX: e.clientX,
       initialStartTime: clip.startTime,
+      hasMoved: false,
     });
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!draggingClip) return;
     const deltaX = e.clientX - draggingClip.startX;
+    if (Math.abs(deltaX) > 2) {
+      draggingClip.hasMoved = true;
+    }
     const deltaTime = deltaX / pixelsPerSecond;
-    const newStartTime = Math.max(0, Number((draggingClip.initialStartTime + deltaTime).toFixed(2)));
+    let targetStartTime = Math.max(0, draggingClip.initialStartTime + deltaTime);
 
     const track = tracks.find((t) => t.id === draggingClip.trackId);
     if (!track) return;
+    const currentClip = track.clips.find((c) => c.id === draggingClip.clipId);
+    const clipDuration = currentClip ? currentClip.duration : 0;
 
+    // Magnetic Anchors Logic
+    if (isSnapEnabled && clipDuration > 0) {
+      const snapThresholdSec = 14 / pixelsPerSecond; // ~14px tolerance
+      let closestSnapTime: number | null = null;
+      let minDiff = snapThresholdSec;
+      let guideLabel: string | null = null;
+      let guideX: number | null = null;
+
+      // 1. Anchors to other clips on the same track (snap to start or end)
+      const otherClips = track.clips.filter((c) => c.id !== draggingClip.clipId);
+      for (const other of otherClips) {
+        const otherStart = other.startTime;
+        const otherEnd = other.startTime + other.duration;
+
+        // Anchor A: Colar início deste bloco no fim do bloco anterior (Snap Start to Other End)
+        const diffStartToOtherEnd = Math.abs(targetStartTime - otherEnd);
+        if (diffStartToOtherEnd < minDiff) {
+          minDiff = diffStartToOtherEnd;
+          closestSnapTime = otherEnd;
+          guideLabel = `Colado a "${other.name}"`;
+          guideX = otherEnd * pixelsPerSecond;
+        }
+
+        // Anchor B: Colar fim deste bloco no início do próximo bloco (Snap End to Other Start)
+        const diffEndToOtherStart = Math.abs(targetStartTime + clipDuration - otherStart);
+        if (diffEndToOtherStart < minDiff) {
+          minDiff = diffEndToOtherStart;
+          closestSnapTime = Math.max(0, otherStart - clipDuration);
+          guideLabel = `Colado a "${other.name}"`;
+          guideX = otherStart * pixelsPerSecond;
+        }
+
+        // Anchor C: Alinhar início com início
+        const diffStartToStart = Math.abs(targetStartTime - otherStart);
+        if (diffStartToStart < minDiff) {
+          minDiff = diffStartToStart;
+          closestSnapTime = otherStart;
+          guideLabel = `Alinhado com "${other.name}"`;
+          guideX = otherStart * pixelsPerSecond;
+        }
+      }
+
+      // 2. Playhead anchor
+      if (Math.abs(targetStartTime - currentTime) < minDiff) {
+        minDiff = Math.abs(targetStartTime - currentTime);
+        closestSnapTime = currentTime;
+        guideLabel = 'Marcador';
+        guideX = currentTime * pixelsPerSecond;
+      }
+      if (Math.abs(targetStartTime + clipDuration - currentTime) < minDiff) {
+        minDiff = Math.abs(targetStartTime + clipDuration - currentTime);
+        closestSnapTime = Math.max(0, currentTime - clipDuration);
+        guideLabel = 'Marcador';
+        guideX = currentTime * pixelsPerSecond;
+      }
+
+      // 3. Bar beat anchor
+      const nearestBar = Math.round(targetStartTime / secondsPerBar) * secondsPerBar;
+      if (Math.abs(targetStartTime - nearestBar) < minDiff) {
+        minDiff = Math.abs(targetStartTime - nearestBar);
+        closestSnapTime = nearestBar;
+        guideLabel = `Compasso ${Math.round(nearestBar / secondsPerBar) + 1}`;
+        guideX = nearestBar * pixelsPerSecond;
+      }
+
+      if (closestSnapTime !== null) {
+        targetStartTime = Number(closestSnapTime.toFixed(3));
+        setSnapGuideX(guideX);
+        setSnapLabel(guideLabel);
+      } else {
+        setSnapGuideX(null);
+        setSnapLabel(null);
+      }
+    } else {
+      setSnapGuideX(null);
+      setSnapLabel(null);
+    }
+
+    const newStartTime = Math.max(0, Number(targetStartTime.toFixed(3)));
     const updatedClips = track.clips.map((c) =>
       c.id === draggingClip.clipId ? { ...c, startTime: newStartTime } : c
     );
@@ -196,7 +477,52 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   const handleMouseUp = () => {
+    if (draggingClip?.hasMoved) {
+      onCommitHistory?.();
+    }
     setDraggingClip(null);
+    setSnapGuideX(null);
+    setSnapLabel(null);
+  };
+
+  // --- Tool: Anchor/Glue Selected Clip to Previous Clip ---
+  const handleSnapToPreviousClip = () => {
+    if (!selectedClipId) return;
+    onCommitHistory?.();
+    for (const track of tracks) {
+      const clipIndex = track.clips.findIndex((c) => c.id === selectedClipId);
+      if (clipIndex >= 0) {
+        const current = track.clips[clipIndex];
+        const prevClips = track.clips
+          .filter((c) => c.id !== current.id && c.startTime <= current.startTime)
+          .sort((a, b) => b.startTime + b.duration - (a.startTime + a.duration));
+        const newStartTime =
+          prevClips.length > 0
+            ? Number((prevClips[0].startTime + prevClips[0].duration).toFixed(3))
+            : 0;
+        const updatedClips = track.clips.map((c) =>
+          c.id === current.id ? { ...c, startTime: newStartTime } : c
+        );
+        onUpdateTrack({ ...track, clips: updatedClips });
+        break;
+      }
+    }
+  };
+
+  // --- Tool: Anchor/Glue Selected Clip to Playhead ---
+  const handleSnapToPlayhead = () => {
+    if (!selectedClipId) return;
+    onCommitHistory?.();
+    for (const track of tracks) {
+      const clip = track.clips.find((c) => c.id === selectedClipId);
+      if (clip) {
+        const updatedClips = track.clips.map((c) =>
+          c.id === clip.id ? { ...c, startTime: currentTime } : c
+        );
+        onUpdateTrack({ ...track, clips: updatedClips });
+        break;
+      }
+    }
   };
 
   // --- Tool: Split Clip at Playhead ---
@@ -210,6 +536,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         const splitPoint = currentTime - clip.startTime;
 
         if (splitPoint > 0.2 && splitPoint < clip.duration - 0.2) {
+          onCommitHistory?.();
           const firstPart: AudioClip = {
             ...clip,
             id: `${clip.id}-part1-${Date.now()}`,
@@ -231,7 +558,11 @@ export const Timeline: React.FC<TimelineProps> = ({
           onUpdateTrack({ ...track, clips: newClips });
           setSelectedClipId(secondPart.id);
         } else {
-          showAlert('Divisão de Bloco', 'Posicione o marcador de reprodução dentro do bloco selecionado para cortá-lo.', 'warning');
+          showAlert(
+            'Divisão de Bloco',
+            'Posicione o marcador de reprodução dentro do bloco selecionado para cortá-lo.',
+            'warning'
+          );
         }
         break;
       }
@@ -239,7 +570,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
 
   // --- Tool: Delete selected clip ---
-  const handleDeleteClip = () => {
+  const handleDeleteClip = useCallback(() => {
     if (!selectedClipId) return;
     for (const track of tracks) {
       const clip = track.clips.find((c) => c.id === selectedClipId);
@@ -248,6 +579,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           'Excluir Bloco de Áudio',
           `Remover o clipe "${clip.name}" da trilha?`,
           () => {
+            onCommitHistory?.();
             onUpdateTrack({
               ...track,
               clips: track.clips.filter((c) => c.id !== selectedClipId),
@@ -258,12 +590,128 @@ export const Timeline: React.FC<TimelineProps> = ({
         break;
       }
     }
-  };
+  }, [selectedClipId, tracks, onCommitHistory, onUpdateTrack, showConfirm]);
+
+  // --- Tool: Copy selected clip to clipboard ---
+  const handleCopyClip = useCallback(() => {
+    if (!selectedClipId) return;
+    for (const track of tracks) {
+      const clip = track.clips.find((c) => c.id === selectedClipId);
+      if (clip) {
+        setClipboardClip({ clip, trackId: track.id });
+        break;
+      }
+    }
+  }, [selectedClipId, tracks]);
+
+  // --- Tool: Cut selected clip (copy + delete without confirm) ---
+  const handleCutClip = useCallback(() => {
+    if (!selectedClipId) return;
+    for (const track of tracks) {
+      const clip = track.clips.find((c) => c.id === selectedClipId);
+      if (clip) {
+        onCommitHistory?.();
+        setClipboardClip({ clip, trackId: track.id });
+        onUpdateTrack({ ...track, clips: track.clips.filter((c) => c.id !== selectedClipId) });
+        setSelectedClipId(null);
+        break;
+      }
+    }
+  }, [selectedClipId, tracks, onCommitHistory, onUpdateTrack]);
+
+  // --- Tool: Paste clipboard clip at playhead on same track ---
+  const handlePasteClip = useCallback(() => {
+    if (!clipboardClip) return;
+    const targetTrack = tracks.find((t) => t.id === clipboardClip.trackId)
+      ?? tracks.find((t) => t.id === selectedTrackId)
+      ?? tracks[0];
+    if (!targetTrack) return;
+    onCommitHistory?.();
+    const newClip: AudioClip = {
+      ...clipboardClip.clip,
+      id: `clip-paste-${Date.now()}`,
+      name: `${clipboardClip.clip.name} (Cópia)`,
+      startTime: currentTime,
+      trackId: targetTrack.id,
+    };
+    onUpdateTrack({ ...targetTrack, clips: [...targetTrack.clips, newClip] });
+    setSelectedClipId(newClip.id);
+  }, [clipboardClip, tracks, selectedTrackId, currentTime, onCommitHistory, onUpdateTrack]);
+
+  // --- Tool: Duplicate selected clip (copy at startTime + duration) ---
+  const handleDuplicateClip = useCallback(() => {
+    if (!selectedClipId) return;
+    for (const track of tracks) {
+      const clip = track.clips.find((c) => c.id === selectedClipId);
+      if (clip) {
+        onCommitHistory?.();
+        const newClip: AudioClip = {
+          ...clip,
+          id: `clip-dup-${Date.now()}`,
+          name: `${clip.name} (Cópia)`,
+          startTime: clip.startTime + clip.duration,
+        };
+        onUpdateTrack({ ...track, clips: [...track.clips, newClip] });
+        setSelectedClipId(newClip.id);
+        break;
+      }
+    }
+  }, [selectedClipId, tracks, onCommitHistory, onUpdateTrack]);
+
+  // --- Global Keyboard Shortcuts for Clip Editing ---
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Never fire if focus is inside a text input
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      if (ctrl && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopyClip();
+      } else if (ctrl && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        handleCutClip();
+      } else if (ctrl && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        handlePasteClip();
+      } else if (ctrl && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicateClip();
+      } else if (ctrl && e.key.toLowerCase() === 'a') {
+        // Ctrl+A = Selecionar todas as faixas
+        e.preventDefault();
+        setSelectedTrackIds(new Set(tracks.map((t) => t.id)));
+        if (tracks.length > 0) onSelectTrack(tracks[0].id);
+      } else if (!ctrl && e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedClipId && !ctrl) {
+          e.preventDefault();
+          handleDeleteClip();
+        }
+      } else if (!ctrl && e.key.toLowerCase() === 'c') {
+        // 'C' alone = Split/Cut at playhead (REAPER convention)
+        if (selectedClipId) {
+          e.preventDefault();
+          handleSplitClip();
+        }
+      } else if (e.key === 'Escape') {
+        setSelectedClipId(null);
+        setSelectedTrackIds(new Set()); // limpar multi-seleção
+      } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, tracks, onSelectTrack]);
 
   // --- Audio Upload to Track ---
   const triggerAudioUpload = (trackId: string) => {
     targetUploadTrackIdRef.current = trackId;
-    fileInputRef.current?.click();
+    if (fileInputRef.current) fileInputRef.current.click();
   };
 
   const handleAudioFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -320,11 +768,6 @@ export const Timeline: React.FC<TimelineProps> = ({
     setIsAddTrackOpen(true);
   };
 
-  // Measure bars
-  const secondsPerBeat = 60 / bpm;
-  const secondsPerBar = secondsPerBeat * 4;
-  const totalBars = Math.ceil(totalDuration / secondsPerBar);
-
   return (
     <div
       className="flex-1 flex flex-col bg-neutral-950 overflow-hidden relative select-none"
@@ -340,81 +783,299 @@ export const Timeline: React.FC<TimelineProps> = ({
         onChange={handleAudioFileInputChange}
       />
 
-      {/* Editing Toolbar */}
-      <div className="h-10 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between z-20">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleSplitClip}
-            disabled={!selectedClipId}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-              selectedClipId
-                ? 'bg-neutral-800 text-neutral-100 hover:bg-neutral-700 hover:text-white shadow-sm'
-                : 'bg-neutral-900 text-neutral-600 cursor-not-allowed border border-neutral-800'
-            }`}
-            title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
-          >
-            <Scissors className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Cortar Bloco</span>
-          </button>
+      {/* ─── Unified DAW Toolbar: Transport + Edit Controls ─── */}
+      <div className="h-11 bg-[#0b0c10]/95 backdrop-blur-md border-b border-neutral-800/80 px-3 flex items-center justify-between z-20 text-neutral-300">
+        {/* Left Section: Transport + History + Edit Tools + Anchors */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
 
-          <button
-            onClick={handleDeleteClip}
-            disabled={!selectedClipId}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-              selectedClipId
-                ? 'bg-neutral-800 text-rose-300 hover:bg-rose-950/40 border border-neutral-700'
-                : 'bg-neutral-900 text-neutral-600 cursor-not-allowed border border-neutral-800'
-            }`}
-            title="Excluir Bloco Selecionado"
-          >
-            <Trash className="w-3.5 h-3.5" />
-            <span>Excluir</span>
-          </button>
+          {/* ── Transport Group ── */}
+          <div className="flex items-center gap-1.5">
+            {/* Time display */}
+            <div className="bg-neutral-900 border border-neutral-800 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-emerald-400 tracking-wider shadow-inner">
+              {formatTime(currentTime)}
+            </div>
 
-          <div className="h-4 w-px bg-neutral-800 mx-1 hidden sm:block" />
+            {/* Play / Stop / Record */}
+            <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-0.5 shadow-inner gap-0.5">
+              <button
+                onClick={onStop}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+                title="Parar (Stop)"
+              >
+                <Square className="w-3.5 h-3.5" />
+              </button>
 
-          <span className="text-[11px] text-neutral-400 hidden md:inline flex items-center gap-1">
-            <MousePointer className="w-3 h-3 text-indigo-400" />
-            <span>Clique ou arraste na régua para controlar o marcador</span>
-          </span>
-        </div>
+              {isPlaying ? (
+                <button
+                  onClick={onPause}
+                  className="p-1.5 rounded-lg bg-emerald-700 text-white shadow-md hover:bg-emerald-600 transition-all"
+                  title="Pausar"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  onClick={onPlay}
+                  className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-md hover:bg-emerald-500 transition-all shadow-emerald-950/40"
+                  title="Reproduzir (Play)"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                </button>
+              )}
 
-        <div className="flex items-center gap-2">
-          {/* Zoom Controls */}
-          <div className="flex items-center gap-1 bg-neutral-800/70 rounded-lg px-1 py-0.5 border border-neutral-700/50">
+              <button
+                onClick={onToggleRecord}
+                className={`p-1.5 rounded-lg transition-all ${
+                  isRecording
+                    ? 'bg-rose-600 text-white animate-pulse shadow-lg shadow-rose-600/30'
+                    : 'text-neutral-300 hover:text-rose-400 hover:bg-neutral-800'
+                }`}
+                title="Gravar Microfone na Faixa Armada"
+              >
+                <Circle className={`w-3.5 h-3.5 ${isRecording ? 'fill-current' : ''}`} />
+              </button>
+            </div>
+
+            {/* BPM */}
+            <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-lg px-2 py-1 gap-1">
+              <span className="text-[9px] font-black text-neutral-300 uppercase tracking-wider">BPM</span>
+              <input
+                type="number"
+                min="40"
+                max="240"
+                value={bpm}
+                onChange={(e) => onChangeBpm?.(Number(e.target.value))}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="w-10 bg-transparent text-xs font-mono font-bold text-white outline-none text-center"
+              />
+            </div>
+
+            {/* Metronome */}
             <button
-              onClick={handleZoomOut}
-              disabled={pixelsPerSecond <= 10}
-              className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-              title="Reduzir Zoom (Zoom Out)"
+              onClick={onToggleMetronome}
+              className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all ${
+                isMetronomeActive
+                  ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
+                  : 'bg-neutral-900 text-neutral-300 border-neutral-700/80 hover:text-white hover:bg-neutral-800'
+              }`}
+              title="Ligar/Desligar Metrônomo"
             >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-[10px] font-mono text-neutral-400 w-10 text-center select-none">
-              {Math.round((pixelsPerSecond / 40) * 100)}%
-            </span>
-            <button
-              onClick={handleZoomIn}
-              disabled={pixelsPerSecond >= 200}
-              className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-              title="Aumentar Zoom (Zoom In)"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
+              <Repeat className="w-3 h-3" />
             </button>
           </div>
 
-          <div className="h-4 w-px bg-neutral-700/50" />
+          <div className="h-4 w-px bg-neutral-800 mx-0.5" />
+          {/* History Group: Undo / Redo / Save */}
+          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+            <button
+              onClick={onUndo}
+              disabled={!canUndo}
+              className="p-1.5 rounded-md text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              title="Desfazer (Ctrl+Z)"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={onRedo}
+              disabled={!canRedo}
+              className="p-1.5 rounded-md text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              title="Refazer (Ctrl+Y)"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+            <div className="h-3 w-px bg-neutral-800 mx-0.5" />
+            <button
+              onClick={onSave}
+              className="px-2 py-1 rounded-md text-xs font-semibold text-neutral-200 hover:text-white hover:bg-neutral-800 flex items-center gap-1.5 transition-colors"
+              title="Salvar Projeto (Ctrl+S)"
+            >
+              <Save className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="hidden md:inline">Salvar</span>
+            </button>
+          </div>
 
-          <span className="text-[11px] text-neutral-400 font-mono hidden sm:inline">
-            {tracks.length} Faixas
-          </span>
+          <div className="h-4 w-px bg-neutral-800/80 mx-0.5 hidden sm:block" />
+
+          {/* Edit Tools Group: Split / Delete */}
+          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+            <button
+              onClick={handleSplitClip}
+              disabled={!selectedClipId}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                selectedClipId
+                  ? 'text-neutral-100 hover:text-white hover:bg-neutral-800'
+                  : 'text-neutral-400/50 cursor-not-allowed'
+              }`}
+              title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
+            >
+              <Scissors className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Cortar</span>
+            </button>
+
+            <button
+              onClick={handleDeleteClip}
+              disabled={!selectedClipId}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                selectedClipId
+                  ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-950/30'
+                  : 'text-neutral-400/50 cursor-not-allowed'
+              }`}
+              title="Excluir Bloco Selecionado (Del)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Excluir</span>
+            </button>
+          </div>
+
+          {/* Alignment & Anchors Group */}
+          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+            <button
+              onClick={handleSnapToPreviousClip}
+              disabled={!selectedClipId}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                selectedClipId
+                  ? 'text-cyan-300 hover:text-white hover:bg-neutral-800'
+                  : 'text-neutral-400/50 cursor-not-allowed'
+              }`}
+              title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
+            >
+              <Anchor className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden sm:inline">Colar Anterior</span>
+            </button>
+
+            <button
+              onClick={handleSnapToPlayhead}
+              disabled={!selectedClipId}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                selectedClipId
+                  ? 'text-neutral-200 hover:text-white hover:bg-neutral-800'
+                  : 'text-neutral-400/50 cursor-not-allowed'
+              }`}
+              title="Alinhar início do bloco selecionado com o marcador"
+            >
+              <MoveRight className="w-3.5 h-3.5 text-rose-400" />
+              <span className="hidden lg:inline">No Marcador</span>
+            </button>
+
+            <div className="h-3 w-px bg-neutral-800 mx-0.5" />
+
+            <button
+              onClick={() => setIsSnapEnabled(!isSnapEnabled)}
+              className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                isSnapEnabled
+                  ? 'bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
+                  : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800'
+              }`}
+              title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
+            >
+              <Magnet className={`w-3.5 h-3.5 ${isSnapEnabled ? 'text-cyan-400' : 'text-neutral-400'}`} />
+              <span className="hidden md:inline">Snap</span>
+              {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Right Section: Zoom & Track Management */}
+        <div className="flex items-center gap-2">
+          {/* Zoom Group */}
+          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
+            {/* Horizontal Zoom */}
+            <div className="flex items-center px-1">
+              <span className="text-[10px] font-mono text-neutral-500 font-bold mr-1">H</span>
+              <button
+                onClick={handleZoomOut}
+                disabled={pixelsPerSecond <= 8}
+                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
+                title="Reduzir Zoom Horizontal"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span
+                onDoubleClick={handleResetZoom}
+                className="text-[10px] font-mono text-neutral-300 w-10 text-center select-none cursor-pointer hover:text-white"
+                title="Duplo clique para 100%"
+              >
+                {Math.round((pixelsPerSecond / 40) * 100)}%
+              </span>
+              <button
+                onClick={handleZoomIn}
+                disabled={pixelsPerSecond >= 350}
+                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
+                title="Aumentar Zoom Horizontal (ou Ctrl+Scroll)"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="h-3.5 w-px bg-neutral-800 mx-0.5" />
+
+            {/* Vertical Track Height Control (Grid Zoom) */}
+            <div className="flex items-center gap-0.5 px-1 py-0.5 bg-neutral-900 border border-neutral-800 rounded-lg shadow-inner" title="Ajustar Altura das Faixas na Grade">
+              <MoveVertical className="w-3 h-3 text-neutral-400 mx-0.5" />
+              <button
+                onClick={handleTrackHeightZoomOut}
+                disabled={defaultTrackHeight <= 64}
+                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
+                title="Reduzir Altura das Faixas (V-)"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span
+                onDoubleClick={() => {
+                  setDefaultTrackHeight(96);
+                  setTrackHeights({});
+                }}
+                className="text-[10px] font-mono text-neutral-300 w-8 text-center select-none cursor-pointer hover:text-white"
+                title="Duplo clique para redefinir para 96px"
+              >
+                {defaultTrackHeight}
+              </span>
+              <button
+                onClick={handleTrackHeightZoomIn}
+                disabled={defaultTrackHeight >= 200}
+                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
+                title="Aumentar Altura das Faixas (V+)"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="h-4 w-px bg-neutral-800 mx-0.5 hidden sm:block" />
+
+          {/* Clipboard indicator */}
+          {clipboardClip && (
+            <div
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[10px] font-mono"
+              title={`Área de transferência: "${clipboardClip.clip.name}" — Ctrl+V para colar`}
+            >
+              <Clipboard className="w-3 h-3" />
+              <span className="hidden md:inline truncate max-w-[80px]">{clipboardClip.clip.name}</span>
+            </div>
+          )}
+
+          {/* Add Track Button (Minimalist & Sleek) */}
           <button
             onClick={() => setIsAddTrackOpen(true)}
-            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition-all hover:scale-105"
-            title="Adicionar Nova Faixa (ou clique com botão direito na timeline)"
+            className="px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 border border-indigo-400/20 shadow-xs transition-colors"
+            title="Adicionar Nova Faixa"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Nova Faixa</span>
+            <span className="hidden sm:inline">Nova Faixa</span>
+          </button>
+
+          {/* Keyboard Shortcuts Button */}
+          <button
+            onClick={() => setShowShortcuts((v) => !v)}
+            className={`p-1.5 rounded-lg border text-xs transition-colors ${
+              showShortcuts
+                ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
+                : 'bg-neutral-900 text-neutral-500 border-neutral-800 hover:text-neutral-200'
+            }`}
+            title="Atalhos de teclado (?)"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -422,7 +1083,10 @@ export const Timeline: React.FC<TimelineProps> = ({
       {/* Main Timeline Viewport */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Track Headers Column */}
-        <div className="w-64 flex flex-col flex-shrink-0 bg-neutral-950 z-20 shadow-lg border-r border-neutral-800">
+        <div
+          style={{ width: `${trackHeaderWidth}px` }}
+          className="flex flex-col flex-shrink-0 bg-neutral-950 z-20 shadow-lg border-r border-neutral-800"
+        >
           <div className="h-8 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between px-3">
             <span className="text-[10px] font-bold tracking-wider text-neutral-400 uppercase">
               Faixas / Canais
@@ -436,49 +1100,75 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           </div>
 
-          {/* Track Headers List — right-click = add track */}
+          {/* Track Headers List — synchronized scroll with timeline lanes */}
           <div
+            ref={trackHeadersRef}
             className="flex-1 overflow-y-auto overflow-x-hidden"
             onContextMenu={(e) => {
-              // Only open if clicked on empty space (not on a track header)
               if ((e.target as HTMLElement).closest('.track-header-item')) return;
               e.preventDefault();
               setIsAddTrackOpen(true);
             }}
           >
-            {tracks.map((track) => (
-              <div
-                key={track.id}
-                className={`track-header-item relative transition-all ${
-                  dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
-                }`}
-                draggable
-                onDragStart={(e) => handleTrackDragStart(e, track.id)}
-                onDragOver={(e) => handleTrackDragOver(e, track.id)}
-                onDrop={(e) => handleTrackDrop(e, track.id)}
-                onDragEnd={handleTrackDragEnd}
-              >
-                {/* Drag-over indicator bar */}
-                {dragOverTrackId === track.id && (
-                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
-                )}
-                <TrackHeader
-                  track={track}
-                  isSelected={track.id === selectedTrackId}
-                  isDragging={dragSrcIdRef.current === track.id}
-                  onSelect={() => onSelectTrack(track.id)}
-                  onUpdateTrack={onUpdateTrack}
-                  onDeleteTrack={onDeleteTrack}
-                  onOpenPlugins={onOpenPlugins}
-                  onContextMenu={handleOpenContextMenu}
-                />
-              </div>
-            ))}
+            {tracks.map((track) => {
+              const h = getTrackHeight(track.id);
+              return (
+                <div
+                  key={track.id}
+                  style={{ height: `${h}px` }}
+                  className={`track-header-item relative flex flex-col justify-between transition-all ${
+                    dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
+                  }`}
+                  onDragOver={(e) => handleTrackDragOver(e, track.id)}
+                  onDrop={(e) => handleTrackDrop(e, track.id)}
+                  onDragEnd={handleTrackDragEnd}
+                >
+                  {/* Drag-over indicator bar */}
+                  {dragOverTrackId === track.id && (
+                    <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
+                  )}
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    <TrackHeader
+                      track={track}
+                      height={h - 4}
+                      isSelected={selectedTrackIds.has(track.id) || track.id === selectedTrackId}
+                      isDragging={dragSrcIdRef.current === track.id}
+                      onSelect={() => {
+                        onSelectTrack(track.id);
+                        // Clicar em uma faixa limpa a multi-seleção
+                        setSelectedTrackIds(new Set([track.id]));
+                      }}
+                      onUpdateTrack={onUpdateTrack}
+                      onDeleteTrack={onDeleteTrack}
+                      onOpenPlugins={onOpenPlugins}
+                      onContextMenu={handleOpenContextMenu}
+                      onDragStart={handleTrackDragStart}
+                    />
+                  </div>
+                  {/* Track Height Resize Handle (específico para esta faixa) */}
+                  <div
+                    onMouseDown={(e) => handleTrackResizeMouseDown(e, track.id)}
+                    onDoubleClick={() => setTrackHeights((prev) => {
+                      const next = { ...prev };
+                      delete next[track.id];
+                      return next;
+                    })}
+                    className="h-1 w-full bg-neutral-800/80 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group flex-shrink-0 z-10"
+                    title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
+                  >
+                    <div className="w-8 h-px rounded-full bg-neutral-600 group-hover:bg-white/80 transition-colors" />
+                  </div>
+                </div>
+              );
+            })}
             {/* Empty zone: right-click hint */}
             {tracks.length > 0 && (
               <div
                 className="h-8 flex items-center justify-center text-[10px] text-neutral-700 cursor-default"
-                onContextMenu={(e) => { e.preventDefault(); setIsAddTrackOpen(true); }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setIsAddTrackOpen(true);
+                }}
               >
                 Clique direito para adicionar faixa
               </div>
@@ -486,17 +1176,26 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
         </div>
 
+        {/* Track Column Width Resizer Divider */}
+        <div
+          onMouseDown={handleWidthResizeMouseDown}
+          onDoubleClick={() => setTrackHeaderWidth(256)}
+          className="w-1 hover:w-1.5 bg-neutral-800 hover:bg-indigo-500/80 cursor-col-resize flex-shrink-0 transition-all z-20"
+          title="Arraste para ajustar largura da coluna de faixas (duplo clique para 256px)"
+        />
+
         {/* Right: Scrollable Timeline Grid */}
         <div
           ref={timelineContainerRef}
+          onScroll={handleTimelineScroll}
           onContextMenu={handleTimelineContextMenu}
-          className="flex-1 flex flex-col overflow-auto relative bg-[#0e0e13]"
+          className="flex-1 flex flex-col overflow-auto relative bg-[#0c0d12]"
         >
           {/* Time Ruler with Drag Scrubbing */}
           <div
             ref={rulerRef}
             onMouseDown={handleRulerMouseDown}
-            className="h-8 bg-neutral-900/90 border-b border-neutral-800 sticky top-0 z-20 cursor-ew-resize relative select-none shadow-sm"
+            className="h-8 bg-neutral-900/90 border-b border-neutral-800 sticky top-0 z-20 cursor-ew-resize relative select-none shadow-sm flex-shrink-0"
             style={{ width: `${timelineWidth}px` }}
             title="Arraste ou clique para mover o marcador de reprodução"
           >
@@ -506,7 +1205,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={barIdx}
-                  className="absolute top-0 bottom-0 border-l border-neutral-700/60 pl-1 flex items-center text-[10px] font-mono text-neutral-400 pointer-events-none"
+                  className="absolute top-0 bottom-0 border-l border-neutral-700/80 pl-1 flex items-center text-[10px] font-mono text-neutral-400 pointer-events-none"
                   style={{ left: `${xPos}px` }}
                 >
                   <span className="font-bold text-neutral-200">{barIdx + 1}</span>
@@ -518,25 +1217,61 @@ export const Timeline: React.FC<TimelineProps> = ({
             })}
           </div>
 
-          {/* Track Lanes Container */}
+          {/* Track Lanes Container — Full height grid background */}
           <div
             onClick={handleTimelineLaneClick}
-            className="flex-1 relative cursor-crosshair"
+            className="flex-1 relative cursor-crosshair min-h-full"
             style={{ width: `${timelineWidth}px` }}
           >
-            {/* Grid beat lines background */}
-            <div className="absolute inset-0 pointer-events-none flex">
+            {/* Grid beat & bar lines background (Always Visible & Highly Distinct) */}
+            <div className="absolute inset-0 pointer-events-none min-h-full flex overflow-hidden">
               {Array.from({ length: totalBars }).map((_, barIdx) => {
                 const xPos = barIdx * secondsPerBar * pixelsPerSecond;
+                const isEvenBar = barIdx % 2 === 0;
                 return (
-                  <div
-                    key={barIdx}
-                    className="absolute top-0 bottom-0 border-l border-neutral-800/40"
-                    style={{ left: `${xPos}px` }}
-                  />
+                  <React.Fragment key={barIdx}>
+                    {/* Alternate Bar Column Subtle Tint for visual depth */}
+                    {isEvenBar && (
+                      <div
+                        className="absolute top-0 bottom-0 bg-white/[0.015] pointer-events-none"
+                        style={{
+                          left: `${xPos}px`,
+                          width: `${secondsPerBar * pixelsPerSecond}px`,
+                        }}
+                      />
+                    )}
+                    {/* Major Bar Line */}
+                    <div
+                      className="absolute top-0 bottom-0 border-l border-neutral-700/60 pointer-events-none z-0"
+                      style={{ left: `${xPos}px` }}
+                    />
+                    {/* Beat subdivisions within bar */}
+                    {Array.from({ length: beatsPerBar - 1 }).map((_, beatIdx) => {
+                      const beatX = xPos + (beatIdx + 1) * secondsPerBeat * pixelsPerSecond;
+                      return (
+                        <div
+                          key={`beat-${barIdx}-${beatIdx}`}
+                          className="absolute top-0 bottom-0 border-l border-neutral-800/40 pointer-events-none z-0"
+                          style={{ left: `${beatX}px` }}
+                        />
+                      );
+                    })}
+                  </React.Fragment>
                 );
               })}
             </div>
+
+            {/* Magnetic Anchor Guideline (Glowing Cyan Line when Snapped) */}
+            {snapGuideX !== null && (
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 z-30 pointer-events-none shadow-[0_0_12px_rgba(6,182,212,1)]"
+                style={{ left: `${snapGuideX}px` }}
+              >
+                <div className="sticky top-2 left-1.5 px-2 py-0.5 bg-cyan-500 text-neutral-950 font-bold font-mono text-[9px] rounded shadow-lg whitespace-nowrap">
+                  ⚓ {snapLabel || 'Âncora'}
+                </div>
+              </div>
+            )}
 
             {/* Playhead Vertical Line with Interactive Head */}
             <div
@@ -545,44 +1280,48 @@ export const Timeline: React.FC<TimelineProps> = ({
               style={{ left: `${currentTime * pixelsPerSecond}px` }}
             >
               {/* Playhead Top Knob Indicator */}
-              <div 
+              <div
                 className="w-4 h-4 bg-rose-500 rotate-45 -ml-[7px] -mt-2 shadow-lg rounded-xs cursor-ew-resize transition-transform hover:scale-125 border border-white/50"
                 title={`Marcador em: ${currentTime.toFixed(2)}s`}
               />
             </div>
 
             {/* Track Rows */}
-            {tracks.map((track) => (
-              <div
-                key={track.id}
-                onClick={() => onSelectTrack(track.id)}
-                onContextMenu={(e) => handleOpenContextMenu(e, track)}
-                className={`h-24 border-b border-neutral-800/80 relative transition-colors ${
-                  track.id === selectedTrackId ? 'bg-neutral-900/40' : 'bg-transparent'
-                }`}
-              >
-                {/* Audio Upload Drop/Click Overlay if track has no clips */}
-                {track.clips.length === 0 && (
-                  <button
-                    onClick={() => triggerAudioUpload(track.id)}
-                    className="absolute inset-3 border-2 border-dashed border-neutral-800 hover:border-neutral-600 rounded-xl flex items-center justify-center gap-2 text-xs text-neutral-500 hover:text-neutral-300 transition-all bg-neutral-950/20 group"
-                  >
-                    <Upload className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
-                    <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
-                  </button>
-                )}
+            {tracks.map((track) => {
+              const h = getTrackHeight(track.id);
+              const waveformHeight = Math.max(28, h - 42);
+              return (
+                <div
+                  key={track.id}
+                  onClick={() => onSelectTrack(track.id)}
+                  onContextMenu={(e) => handleOpenContextMenu(e, track)}
+                  className={`border-b border-neutral-800/80 relative transition-colors ${
+                    track.id === selectedTrackId ? 'bg-neutral-900/40' : 'bg-transparent'
+                  }`}
+                  style={{ height: `${h}px` }}
+                >
+                  {/* Audio Upload Drop/Click Overlay if track has no clips */}
+                  {track.clips.length === 0 && (
+                    <button
+                      onClick={() => triggerAudioUpload(track.id)}
+                      className="absolute inset-3 border-2 border-dashed border-neutral-800 hover:border-neutral-600 rounded-xl flex items-center justify-center gap-2 text-xs text-neutral-500 hover:text-neutral-300 transition-all bg-neutral-950/20 group"
+                    >
+                      <Upload className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
+                      <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
+                    </button>
+                  )}
 
-                {/* Audio Clips */}
-                {track.clips.map((clip) => {
-                  const clipLeft = clip.startTime * pixelsPerSecond;
-                  const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
-                  const isClipSelected = clip.id === selectedClipId;
+                  {/* Audio Clips */}
+                  {track.clips.map((clip) => {
+                    const clipLeft = clip.startTime * pixelsPerSecond;
+                    const clipWidth = Math.max(30, clip.duration * pixelsPerSecond);
+                    const isClipSelected = clip.id === selectedClipId;
 
                   return (
                     <div
                       key={clip.id}
                       onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
-                      className={`audio-clip-block absolute top-2 bottom-2 rounded-lg overflow-hidden cursor-move border transition-all shadow-md ${
+                      className={`audio-clip-block group absolute top-2 bottom-2 rounded-lg overflow-hidden cursor-move border transition-all shadow-md ${
                         isClipSelected
                           ? 'border-white ring-2 ring-indigo-400 shadow-xl z-10'
                           : 'border-neutral-700/80 hover:border-neutral-500'
@@ -593,6 +1332,20 @@ export const Timeline: React.FC<TimelineProps> = ({
                         backgroundColor: `${track.color}24`,
                       }}
                     >
+                      {/* Left & Right Magnetic Anchor Edge Indicators */}
+                      <div
+                        className="absolute left-0 top-0 bottom-0 w-1.5 bg-cyan-400/0 group-hover:bg-cyan-400/80 transition-colors pointer-events-none z-20 flex items-center justify-center"
+                        title="Ponto de Âncora (Início)"
+                      >
+                        <div className="w-1 h-3 rounded-full bg-cyan-200 opacity-0 group-hover:opacity-100" />
+                      </div>
+                      <div
+                        className="absolute right-0 top-0 bottom-0 w-1.5 bg-cyan-400/0 group-hover:bg-cyan-400/80 transition-colors pointer-events-none z-20 flex items-center justify-center"
+                        title="Ponto de Âncora (Fim)"
+                      >
+                        <div className="w-1 h-3 rounded-full bg-cyan-200 opacity-0 group-hover:opacity-100" />
+                      </div>
+
                       {/* Clip Header Label */}
                       <div
                         className="px-2 py-0.5 text-[10px] font-mono font-bold truncate text-white border-b border-white/10 flex items-center justify-between"
@@ -608,17 +1361,73 @@ export const Timeline: React.FC<TimelineProps> = ({
                           peaks={clip.peaks}
                           color={track.color}
                           width={clipWidth - 8}
-                          height={54}
+                          height={waveformHeight}
                         />
                       </div>
                     </div>
                   );
                 })}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
+
+      {/* Keyboard Shortcuts Overlay Panel */}
+      {showShortcuts && (
+        <div className="absolute top-12 right-3 z-50 w-72 bg-neutral-950 border border-neutral-700 rounded-xl shadow-2xl shadow-black/60 overflow-hidden">
+          <div className="flex items-center justify-between px-3 py-2 bg-neutral-900 border-b border-neutral-800">
+            <div className="flex items-center gap-2">
+              <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="text-[11px] font-bold tracking-wider text-neutral-200 uppercase">Atalhos de Teclado</span>
+            </div>
+            <button onClick={() => setShowShortcuts(false)} className="text-neutral-500 hover:text-white text-lg leading-none">&times;</button>
+          </div>
+          <div className="p-3 space-y-0.5 max-h-[420px] overflow-y-auto">
+            {([
+              { section: 'Transporte' },
+              { key: 'Espaço', desc: 'Play / Pause' },
+              { key: 'Esc', desc: 'Parar (Stop)' },
+              { key: 'Home', desc: 'Voltar ao início' },
+              { section: 'Faixa Selecionada' },
+              { key: 'Ctrl+A', desc: 'Selecionar todas as faixas' },
+              { key: 'R', desc: 'Armar gravação (Rec)' },
+              { key: 'M', desc: 'Silenciar (Mute)' },
+              { key: 'S', desc: 'Solo' },
+              { section: 'Bloco Selecionado' },
+              { key: 'C', desc: 'Cortar/Dividir no marcador (Split)' },
+              { key: 'Del / Backspace', desc: 'Deletar bloco' },
+              { key: 'Ctrl+C', desc: 'Copiar bloco' },
+              { key: 'Ctrl+X', desc: 'Recortar bloco' },
+              { key: 'Ctrl+V', desc: 'Colar no marcador' },
+              { key: 'Ctrl+D', desc: 'Duplicar bloco' },
+              { key: 'Esc', desc: 'Desselecionar bloco' },
+              { section: 'Projeto' },
+              { key: 'Ctrl+Z', desc: 'Desfazer' },
+              { key: 'Ctrl+Y / Ctrl+Shift+Z', desc: 'Refazer' },
+              { key: 'Ctrl+S', desc: 'Salvar projeto' },
+              { key: 'Ctrl+M', desc: 'Mostrar / Ocultar Mixer' },
+              { section: 'Zoom / Navegação' },
+              { key: 'Ctrl+Scroll', desc: 'Zoom horizontal' },
+              { key: '?', desc: 'Mostrar/ocultar esta janela' },
+            ] as Array<{ section?: string; key?: string; desc?: string }>).map((item, i) =>
+              item.section ? (
+                <div key={i} className="text-[9px] font-bold tracking-widest text-neutral-500 uppercase pt-2 pb-0.5 border-b border-neutral-800/60">
+                  {item.section}
+                </div>
+              ) : (
+                <div key={i} className="flex items-center justify-between py-0.5">
+                  <kbd className="px-1.5 py-0.5 rounded bg-neutral-800 border border-neutral-700 font-mono text-[10px] text-neutral-200 whitespace-nowrap">
+                    {item.key}
+                  </kbd>
+                  <span className="text-[11px] text-neutral-400 text-right">{item.desc}</span>
+                </div>
+              )
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Right Click Track Context Menu */}
       {contextMenuState && (
@@ -627,12 +1436,17 @@ export const Timeline: React.FC<TimelineProps> = ({
           position={contextMenuState.position}
           onClose={() => setContextMenuState(null)}
           onRename={() => {
-            // Trigger inline rename or prompt dialog
             const track = contextMenuState.track;
-            const newName = window.prompt ? window.prompt('Novo nome da faixa:', track.name) : track.name;
-            if (newName && newName.trim()) {
-              onUpdateTrack({ ...track, name: newName.trim() });
-            }
+            showPrompt(
+              'Renomear Faixa',
+              'Digite o novo nome para esta faixa:',
+              track.name,
+              (newName) => {
+                if (newName && newName.trim()) {
+                  onUpdateTrack({ ...track, name: newName.trim() });
+                }
+              }
+            );
           }}
           onChangeColor={(color) => {
             onUpdateTrack({ ...contextMenuState.track, color });

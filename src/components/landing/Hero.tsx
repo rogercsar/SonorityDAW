@@ -13,13 +13,13 @@ export const Hero: React.FC<HeroProps> = ({ onOpenStudio, onOpenAuth }) => {
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[650px] h-[350px] bg-gradient-to-r from-indigo-600/20 via-violet-600/20 to-cyan-500/20 blur-[130px] rounded-full pointer-events-none -z-10" />
 
       {/* Floating Badges */}
-      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-neutral-900/90 border border-neutral-800 text-xs font-semibold text-neutral-300 shadow-xl mb-6 animate-in fade-in duration-500">
+      {/*<div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-neutral-900/90 border border-neutral-800 text-xs font-semibold text-neutral-300 shadow-xl mb-6 animate-in fade-in duration-500">
         <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
         <span className="text-indigo-400 font-bold">100% Web</span>
         <span className="text-neutral-600">•</span>
         <span>Zero VSTs pesados para instalar</span>
         <Sparkles className="w-3.5 h-3.5 text-cyan-400 ml-1" />
-      </div>
+      </div>*/}
 
       {/* Main Headline */}
       <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white max-w-4xl leading-[1.1] mb-6">

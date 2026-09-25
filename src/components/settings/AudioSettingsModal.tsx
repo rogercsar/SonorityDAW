@@ -118,11 +118,10 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   key={rate}
                   type="button"
                   onClick={() => setLocalSettings({ ...localSettings, sampleRate: rate })}
-                  className={`py-2 rounded-xl text-xs font-mono font-bold border transition-all ${
-                    localSettings.sampleRate === rate
+                  className={`py-2 rounded-xl text-xs font-mono font-bold border transition-all ${localSettings.sampleRate === rate
                       ? 'bg-indigo-600/30 border-indigo-500 text-white'
                       : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
-                  }`}
+                    }`}
                 >
                   {(rate / 1000).toFixed(1)} kHz
                 </button>
@@ -175,14 +174,14 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
           </div>
 
           {/* Visual Theme Selection */}
-          <div className="space-y-1.5">
+          {/*<div className="space-y-1.5">
             <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
               <Palette className="w-3.5 h-3.5 text-rose-400" />
               Tema do Workspace DAW
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { id: 'dark', label: 'Dark Pro' },
+                { id: 'dark', label: 'Reaper Pro (Padrão)' },
                 { id: 'midnight', label: 'Midnight Blue' },
                 { id: 'cyberpunk', label: 'Cyberpunk Neon' },
                 { id: 'light', label: 'Light Studio' },
@@ -205,7 +204,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 </button>
               ))}
             </div>
-          </div>
+          </div>*/}
 
           {/* MIDI Controllers Section */}
           <MIDIControllerSelector />

@@ -84,22 +84,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     if (!isSupabaseConfigured) {
+      const mockUser = {
+        id: 'user-local-' + Date.now(),
+        email,
+        user_metadata: { full_name: fullName || 'Produtor Sonority' },
+      };
+      try {
+        localStorage.setItem('sonority_user', JSON.stringify(mockUser));
+      } catch (e) {
+        console.warn('Erro ao salvar usuário localmente:', e);
+      }
+      setSuccessMsg(
+        screen === 'login'
+          ? 'Login efetuado com sucesso (Modo Studio Local)!'
+          : 'Conta criada com sucesso! Bem-vindo ao Sonority DAW.'
+      );
       setTimeout(() => {
-        const mockUser = {
-          id: 'user-local-' + Date.now(),
-          email,
-          user_metadata: { full_name: fullName || 'Produtor Sonority' },
-        };
-        setSuccessMsg(
-          screen === 'login'
-            ? 'Login efetuado com sucesso (Modo Studio Local)!'
-            : 'Conta criada com sucesso! Bem-vindo ao Sonority DAW.'
-        );
-        setTimeout(() => {
-          onSuccess(mockUser);
-          onClose();
-        }, 600);
-      }, 500);
+        onSuccess(mockUser);
+        onClose();
+      }, 400);
       return;
     }
 
@@ -178,6 +181,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             placeholder="seu.email@exemplo.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
             required
             className={`${inputBase} pl-9 pr-4`}
           />
@@ -220,6 +229,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               placeholder="ex: Alex Beats"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               className={`${inputBase} pl-9 pr-4`}
             />
           </div>
@@ -235,6 +250,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             placeholder="seu.email@exemplo.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
             required
             className={`${inputBase} pl-9 pr-4`}
           />
@@ -250,6 +271,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             placeholder="Mínimo de 6 caracteres"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
             required
             className={`${inputBase} pl-9 pr-10`}
           />

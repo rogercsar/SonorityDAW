@@ -37,6 +37,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onBackToStudio,
   onLogout,
 }) => {
+  const { showConfirm } = useDialog();
   const [userName, setUserName] = useState(
     user?.user_metadata?.full_name || 'Produtor Independente'
   );
@@ -245,9 +246,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => {
-                        if (confirm(`Excluir o projeto "${project.name}"?`)) {
-                          onDeleteProject(project.id);
-                        }
+                        showConfirm(
+                          'Excluir Projeto',
+                          `Tem certeza de que deseja excluir o projeto "${project.name}"? Esta ação não pode ser desfeita.`,
+                          () => onDeleteProject(project.id)
+                        );
                       }}
                       className="p-2 text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 rounded-lg transition-colors"
                       title="Excluir"

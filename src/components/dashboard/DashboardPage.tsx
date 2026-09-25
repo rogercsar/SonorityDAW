@@ -38,10 +38,10 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome }: Dashbo
       {/* Main content */}
       <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
         <div className="text-center mb-14">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/20 border border-violet-500/30 text-violet-300 text-xs font-medium mb-4">
+          {/*<div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/20 border border-violet-500/30 text-violet-300 text-xs font-medium mb-4">
             <Zap size={12} />
             Plataforma DAW Web
-          </div>
+          </div>*/}
           <h1 className="text-4xl md:text-5xl font-bold text-white mb-3 tracking-tight">
             O que vamos fazer <span className="text-gradient-violet">hoje?</span>
           </h1>

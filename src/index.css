@@ -118,7 +118,7 @@ input[type=range]:focus {
 }
 
 .theme-light .bg-neutral-950 {
-  background-color: #edf1f7 !important;
+  background-color: #f1f5f9 !important;
 }
 
 .theme-light .bg-neutral-900 {
@@ -127,15 +127,17 @@ input[type=range]:focus {
 
 .theme-light .bg-neutral-900\/90,
 .theme-light .bg-neutral-900\/80,
-.theme-light .bg-neutral-900\/60 {
-  background-color: rgba(255, 255, 255, 0.96) !important;
+.theme-light .bg-neutral-900\/60,
+.theme-light .bg-neutral-900\/40 {
+  background-color: rgba(255, 255, 255, 0.95) !important;
 }
 
 .theme-light .bg-neutral-800,
 .theme-light .bg-neutral-800\/90,
 .theme-light .bg-neutral-800\/80,
 .theme-light .bg-neutral-800\/70,
-.theme-light .bg-neutral-800\/60 {
+.theme-light .bg-neutral-800\/60,
+.theme-light .bg-neutral-800\/40 {
   background-color: #e2e8f0 !important;
 }
 
@@ -144,32 +146,55 @@ input[type=range]:focus {
 .theme-light .bg-neutral-950\/60,
 .theme-light .bg-neutral-950\/40,
 .theme-light .bg-neutral-950\/20 {
-  background-color: rgba(237, 241, 247, 0.85) !important;
+  background-color: rgba(241, 245, 249, 0.85) !important;
 }
 
-.theme-light .border-neutral-800,
-.theme-light .border-neutral-800\/80,
-.theme-light .border-neutral-800\/60,
-.theme-light .border-neutral-800\/40 {
+/* Specific DAW hex backgrounds mapped to light */
+.theme-light .bg-\[\#0b0c10\]\/95,
+.theme-light .bg-\[\#0b0c10\],
+.theme-light .bg-\[\#0c0d12\],
+.theme-light .bg-\[\#0e0e13\],
+.theme-light .bg-\[\#0a0a0f\],
+.theme-light .bg-\[\#0d0d12\] {
+  background-color: #f8fafc !important;
+}
+
+/* Subtle alternate bar shading on timeline */
+.theme-light .bg-white\/\[0\.015\] {
+  background-color: rgba(0, 0, 0, 0.025) !important;
+}
+
+/* Borders in light theme */
+.theme-light .border-neutral-700\/60,
+.theme-light .border-neutral-700\/80,
+.theme-light .border-neutral-700 {
   border-color: #cbd5e1 !important;
 }
 
-.theme-light .border-neutral-700,
-.theme-light .border-neutral-700\/80,
-.theme-light .border-neutral-700\/60 {
+.theme-light .border-neutral-800\/40,
+.theme-light .border-neutral-800\/60,
+.theme-light .border-neutral-800\/80,
+.theme-light .border-neutral-800 {
+  border-color: #e2e8f0 !important;
+}
+
+/* Audio Clip Blocks in Light Theme - High contrast */
+.theme-light .audio-clip-block {
+  background-color: rgba(255, 255, 255, 0.95) !important;
   border-color: #94a3b8 !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12) !important;
 }
 
 /* Light text overrides: preserves crisp white text on colored buttons */
-.theme-light .text-neutral-100:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]),
-.theme-light .text-neutral-200:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]),
-.theme-light .text-white:not(button):not(.btn-primary):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="badge"]) {
-  color: #1e293b !important;
+.theme-light .text-neutral-100:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-cyan"]):not([class*="gradient"]):not([class*="btn-led"]),
+.theme-light .text-neutral-200:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-cyan"]):not([class*="gradient"]):not([class*="btn-led"]),
+.theme-light .text-white:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-cyan"]):not([class*="gradient"]):not([class*="btn-led"]):not([class*="badge"]) {
+  color: #0f172a !important;
 }
 
-.theme-light .text-neutral-300:not(button):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]),
-.theme-light .text-neutral-400:not(button):not([class*="btn-led"]):not([class*="bg-indigo"]):not([class*="bg-rose"]) {
-  color: #475569 !important;
+.theme-light .text-neutral-300:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-cyan"]):not([class*="gradient"]):not([class*="btn-led"]),
+.theme-light .text-neutral-400:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-amber"]):not([class*="bg-violet"]):not([class*="bg-cyan"]):not([class*="gradient"]):not([class*="btn-led"]) {
+  color: #334155 !important;
 }
 
 .theme-light .text-neutral-500,
@@ -177,10 +202,34 @@ input[type=range]:focus {
   color: #64748b !important;
 }
 
-.theme-light .bg-\[\#0e0e13\],
-.theme-light .bg-\[\#0a0a0f\],
-.theme-light .bg-\[\#0d0d12\] {
-  background-color: #e2e8f0 !important;
+/* Button text in light theme */
+.theme-light button.text-neutral-400,
+.theme-light button.text-neutral-300,
+.theme-light button.text-neutral-200 {
+  color: #334155 !important;
+}
+.theme-light button.text-neutral-400:hover,
+.theme-light button.text-neutral-300:hover,
+.theme-light button.text-neutral-200:hover {
+  color: #0f172a !important;
+}
+
+/* Inputs & selects */
+.theme-light input[type="text"],
+.theme-light input[type="number"],
+.theme-light select {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+.theme-light input {
+  color: #0f172a !important;
+}
+
+/* Time display in Timeline toolbar */
+.theme-light .font-mono.text-indigo-400 {
+  color: #4f46e5 !important;
 }
 
 .theme-light .dashboard-bg {
@@ -189,12 +238,156 @@ input[type=range]:focus {
               #edf1f7 !important;
 }
 
-.theme-light input[type="text"],
-.theme-light input[type="number"],
-.theme-light select {
-  background-color: #ffffff !important;
-  color: #1e293b !important;
-  border-color: #cbd5e1 !important;
+/* ============================================
+   REAPER PRO THEME (Authentic Light Slate-Gray & Studio Precision)
+   DAW visual identity inspired by Cockos REAPER
+   ============================================ */
+.theme-reaper {
+  color-scheme: dark;
+}
+
+/* Base shell & Backgrounds */
+.theme-reaper .bg-neutral-950 {
+  background-color: #32363e !important;
+}
+
+/* Card containers, channel strips, track headers, panel headers */
+.theme-reaper .bg-neutral-900 {
+  background-color: #3f444f !important;
+}
+
+.theme-reaper .bg-neutral-900\/90,
+.theme-reaper .bg-neutral-900\/80,
+.theme-reaper .bg-neutral-900\/60,
+.theme-reaper .bg-neutral-900\/40 {
+  background-color: rgba(63, 68, 79, 0.95) !important;
+}
+
+/* Buttons, slider grooves, inactive pills */
+.theme-reaper .bg-neutral-800,
+.theme-reaper .bg-neutral-800\/90,
+.theme-reaper .bg-neutral-800\/80,
+.theme-reaper .bg-neutral-800\/70,
+.theme-reaper .bg-neutral-800\/60,
+.theme-reaper .bg-neutral-800\/40 {
+  background-color: #505664 !important;
+}
+
+.theme-reaper .hover\:bg-neutral-800:hover {
+  background-color: #5e6575 !important;
+}
+
+.theme-reaper .hover\:bg-neutral-700:hover {
+  background-color: #6c7487 !important;
+}
+
+/* Recessed wells / sub-elements */
+.theme-reaper .bg-neutral-950\/80,
+.theme-reaper .bg-neutral-950\/70,
+.theme-reaper .bg-neutral-950\/60,
+.theme-reaper .bg-neutral-950\/40,
+.theme-reaper .bg-neutral-950\/20 {
+  background-color: rgba(38, 42, 49, 0.85) !important;
+}
+
+/* Toolbars & Grid Lanes */
+.theme-reaper .bg-\[\#0b0c10\]\/95,
+.theme-reaper .bg-\[\#0b0c10\] {
+  background-color: #383c45 !important;
+  border-color: #525866 !important;
+}
+
+.theme-reaper .bg-\[\#0c0d12\],
+.theme-reaper .bg-\[\#0e0e13\],
+.theme-reaper .bg-\[\#0a0a0f\],
+.theme-reaper .bg-\[\#0d0d12\] {
+  background-color: #2b2e35 !important;
+}
+
+/* Subtle alternate bar lanes in grid */
+.theme-reaper .bg-white\/\[0\.015\] {
+  background-color: rgba(255, 255, 255, 0.035) !important;
+}
+
+/* Card Borders & Grid Lines */
+.theme-reaper .border-neutral-800,
+.theme-reaper .border-neutral-800\/80,
+.theme-reaper .border-neutral-800\/60,
+.theme-reaper .border-neutral-800\/40 {
+  border-color: #525866 !important;
+}
+
+.theme-reaper .border-neutral-700,
+.theme-reaper .border-neutral-700\/80,
+.theme-reaper .border-neutral-700\/60 {
+  border-color: #687182 !important;
+}
+
+/* Audio Clip Cards (REAPER Media Items) */
+.theme-reaper .audio-clip-block {
+  background-color: #3b404b !important;
+  border-color: #687182 !important;
+  border-radius: 6px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
+
+.theme-reaper .audio-clip-block:hover {
+  border-color: #8893a7 !important;
+}
+
+/* Clean, High-Contrast Typography (Crisp Studio Legibility) */
+.theme-reaper .text-neutral-100 {
+  color: #ffffff !important;
+}
+
+.theme-reaper .text-neutral-200 {
+  color: #f8fafc !important;
+}
+
+.theme-reaper .text-neutral-300 {
+  color: #f1f5f9 !important;
+}
+
+.theme-reaper .text-neutral-400 {
+  color: #e2e8f0 !important;
+}
+
+.theme-reaper .text-neutral-500 {
+  color: #cbd5e1 !important;
+}
+
+.theme-reaper .text-neutral-600 {
+  color: #94a3b8 !important;
+}
+
+.theme-reaper .text-neutral-400\/50,
+.theme-reaper .text-neutral-400\/60 {
+  color: rgba(226, 232, 240, 0.6) !important;
+}
+
+.theme-reaper .disabled\:opacity-25:disabled,
+.theme-reaper .disabled\:opacity-40:disabled {
+  opacity: 0.5 !important;
+}
+
+/* Digital Time Readout (Classic REAPER emerald green LCD) */
+.theme-reaper .font-mono.text-indigo-400 {
+  color: #34d399 !important;
+}
+
+/* Inputs & Selects */
+.theme-reaper input[type="text"],
+.theme-reaper input[type="number"],
+.theme-reaper select {
+  background-color: #2c2f36 !important;
+  border-color: #525866 !important;
+  color: #ffffff !important;
+}
+
+.theme-reaper .dashboard-bg {
+  background: radial-gradient(ellipse 80% 80% at 50% -20%, rgba(52, 211, 153, 0.08), transparent),
+              radial-gradient(ellipse 60% 60% at 80% 100%, rgba(99, 102, 241, 0.05), transparent),
+              #32363e !important;
 }
 
 /* ============================================

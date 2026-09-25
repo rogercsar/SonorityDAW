@@ -6,7 +6,7 @@ const LOCAL_STORAGE_KEY = 'sonority_web_projects';
 
 // Helper to generate a demo drum/synth sound buffer via Web Audio API
 export function createDemoAudioClip(
-  ctx: AudioContext, 
+  ctx: BaseAudioContext,
   trackType: 'drum' | 'bass' | 'lead' | 'pad'
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
@@ -76,7 +76,8 @@ export function createDemoAudioClip(
 }
 
 export function getDefaultDemoProject(): ProjectData {
-  const ctx = audioEngine.getContext();
+  const OfflineCtxClass = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  const ctx = new OfflineCtxClass(2, 44100 * 8, 44100);
 
   const drumBuffer = createDemoAudioClip(ctx, 'drum');
   const bassBuffer = createDemoAudioClip(ctx, 'bass');
@@ -97,47 +98,6 @@ export function getDefaultDemoProject(): ProjectData {
     tracks: [
       {
         id: 'track-1',
-        name: 'Drums & Percussion',
-        color: '#f43f5e', // Rose
-        volume: 0.95,
-        pan: 0,
-        isMuted: false,
-        isSoloed: false,
-        isArmed: false,
-        clips: [
-          {
-            id: 'clip-1',
-            trackId: 'track-1',
-            name: '808 Beat Loop',
-            startTime: 0,
-            duration: 8,
-            offset: 0,
-            audioBuffer: drumBuffer,
-            peaks: drumPeaks
-          },
-          {
-            id: 'clip-2',
-            trackId: 'track-1',
-            name: '808 Beat Loop (Rep)',
-            startTime: 8,
-            duration: 8,
-            offset: 0,
-            audioBuffer: drumBuffer,
-            peaks: drumPeaks
-          }
-        ],
-        plugins: {
-          eq: { enabled: true, lowGain: 3, lowFreq: 80, midGain: -2, midFreq: 800, midQ: 1, highGain: 1.5, highFreq: 9000 },
-          compressor: { enabled: true, threshold: -16, ratio: 4, attack: 0.02, release: 0.15, knee: 6 },
-          delayReverb: { enabled: false, delayTime: 0.25, feedback: 0.2, reverbDecay: 1, mix: 0.1 },
-          delay: { enabled: false, delayMs: 250, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
-          distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' },
-          flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
-          limiter: { enabled: true, ceiling: -0.1, release: 0.05 }
-        }
-      },
-      {
-        id: 'track-2',
         name: 'Deep Bassline',
         color: '#8b5cf6', // Purple
         volume: 0.9,

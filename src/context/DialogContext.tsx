@@ -5,6 +5,14 @@ interface DialogContextValue {
   showDialog: (options: DialogOptions) => void;
   showAlert: (title: string, message: string, type?: DialogType) => void;
   showConfirm: (title: string, message: string, onConfirm: () => void, onCancel?: () => void) => void;
+  showPrompt: (
+    title: string,
+    message: string,
+    defaultValue: string,
+    onConfirm: (value: string) => void,
+    onCancel?: () => void,
+    placeholder?: string
+  ) => void;
   closeDialog: () => void;
 }
 
@@ -45,12 +53,33 @@ export const DialogProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     });
   };
 
+  const showPrompt = (
+    title: string,
+    message: string,
+    defaultValue: string,
+    onConfirm: (value: string) => void,
+    onCancel?: () => void,
+    placeholder?: string
+  ) => {
+    showDialog({
+      title,
+      message,
+      type: 'prompt',
+      defaultValue,
+      placeholder,
+      confirmText: 'Salvar',
+      cancelText: 'Cancelar',
+      onPromptConfirm: onConfirm,
+      onCancel,
+    });
+  };
+
   const closeDialog = () => {
     setIsOpen(false);
   };
 
   return (
-    <DialogContext.Provider value={{ showDialog, showAlert, showConfirm, closeDialog }}>
+    <DialogContext.Provider value={{ showDialog, showAlert, showConfirm, showPrompt, closeDialog }}>
       {children}
       <CustomDialog isOpen={isOpen} options={dialogOptions} onClose={closeDialog} />
     </DialogContext.Provider>
@@ -68,6 +97,12 @@ export function useDialog(): DialogContextValue {
       showConfirm: (title: string, message: string, onConfirm: () => void) => {
         if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
           onConfirm();
+        }
+      },
+      showPrompt: (title: string, message: string, defaultValue: string, onConfirm: (value: string) => void) => {
+        if (typeof window !== 'undefined') {
+          const val = window.prompt(`${title}\n\n${message}`, defaultValue);
+          if (val !== null) onConfirm(val);
         }
       },
       closeDialog: () => {},

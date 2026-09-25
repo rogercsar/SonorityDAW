@@ -22,16 +22,43 @@ import { AudioSettingsModal } from './components/settings/AudioSettingsModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
+import { useDialog } from './context/DialogContext';
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
 
 export function App() {
+  const { showAlert } = useDialog();
   // ─── Navigation ─────────────────────────────────────────────────────────────
-  const [currentView, setCurrentView] = useState<AppView>('landing');
+  const [currentView, setCurrentView] = useState<AppView>(() => {
+    try {
+      const storedUser = localStorage.getItem('sonority_user');
+      const storedView = localStorage.getItem('sonority_current_view') as AppView;
+      if (storedUser) {
+        if (storedView && storedView !== 'landing') return storedView;
+        return 'dashboard';
+      }
+      return 'landing';
+    } catch {
+      return 'landing';
+    }
+  });
 
   // ─── Auth ────────────────────────────────────────────────────────────────────
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<any>(() => {
+    try {
+      const stored = localStorage.getItem('sonority_user');
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    if (currentView) {
+      localStorage.setItem('sonority_current_view', currentView);
+    }
+  }, [currentView]);
 
   // ─── Project State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState<ProjectData>(() => getDefaultDemoProject());
@@ -47,6 +74,35 @@ export function App() {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
   const [activePluginTrack, setActivePluginTrack] = useState<AudioTrack | null>(null);
   const [masterVolume, setMasterVolume] = useState(1.0);
+
+  // ─── Master Bus virtual track (for Master FX chain) ──────────────────────────
+  const [masterTrack, setMasterTrack] = useState<AudioTrack>(() => ({
+    id: 'master-bus',
+    name: '🎚 Master Bus',
+    color: '#6366f1',
+    volume: 1.0,
+    pan: 0,
+    isMuted: false,
+    isSoloed: false,
+    isArmed: false,
+    clips: [],
+    plugins: {
+      eq: { enabled: false, lowGain: 0, lowFreq: 80, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 10000 },
+      compressor: { enabled: false, threshold: -24, ratio: 4, attack: 0.003, release: 0.25, knee: 10 },
+      delayReverb: { enabled: false, delayTime: 0.25, feedback: 0.3, reverbDecay: 2, mix: 0.15 },
+      delay: { enabled: false, delayMs: 250, feedback: 0.3, cutoff: 4000, mix: 0.15, syncToBpm: true },
+      distortion: { enabled: false, drive: 0, tone: 3000, mode: 'soft' },
+      flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.2 },
+      limiter: { enabled: true, ceiling: -0.3, release: 0.05 },
+    },
+  }));
+
+  const handleUpdateMasterPlugins = (trackId: string, plugins: TrackPlugins) => {
+    if (trackId !== 'master-bus') return;
+    setMasterTrack((prev) => ({ ...prev, plugins }));
+    // Keep activePluginTrack in sync if open
+    setActivePluginTrack((prev) => prev?.id === 'master-bus' ? { ...prev, plugins } : prev);
+  };
 
   // ─── Settings ────────────────────────────────────────────────────────────────
   const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>(() => {
@@ -74,6 +130,7 @@ export function App() {
   const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isMixerOpen, setIsMixerOpen] = useState(true);
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>({
     isOpen: false,
     mode: 'login',
@@ -97,10 +154,19 @@ export function App() {
   useEffect(() => {
     if (isSupabaseConfigured) {
       supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session?.user) setUser(session.user);
+        if (session?.user) {
+          setUser(session.user);
+          localStorage.setItem('sonority_user', JSON.stringify(session.user));
+        }
       });
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-        setUser(session?.user || null);
+        if (session?.user) {
+          setUser(session.user);
+          localStorage.setItem('sonority_user', JSON.stringify(session.user));
+        } else {
+          setUser(null);
+          localStorage.removeItem('sonority_user');
+        }
       });
       return () => subscription.unsubscribe();
     }
@@ -120,18 +186,30 @@ export function App() {
     audioEngine.setBpm(project.bpm);
   }, [project.bpm]);
 
-  // ─── Keyboard shortcut (spacebar) ─────────────────────────────────────────────
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        isPlaying ? handlePause() : handlePlay();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPlaying, project.tracks]);
+  // ─── Undo / Redo History ──────────────────────────────────────────────────────
+  const [undoStack, setUndoStack] = useState<ProjectData[]>([]);
+  const [redoStack, setRedoStack] = useState<ProjectData[]>([]);
+
+  const commitToHistory = useCallback(() => {
+    setUndoStack((prev) => [...prev.slice(-35), project]);
+    setRedoStack([]);
+  }, [project]);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setRedoStack((prev) => [project, ...prev]);
+    setUndoStack((prev) => prev.slice(0, prev.length - 1));
+    setProject(previous);
+  }, [undoStack, project]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[0];
+    setUndoStack((prev) => [...prev, project]);
+    setRedoStack((prev) => prev.slice(1));
+    setProject(next);
+  }, [redoStack, project]);
 
   // ─── Transport ────────────────────────────────────────────────────────────────
   const handlePlay = useCallback(() => {
@@ -193,23 +271,46 @@ export function App() {
     } else {
       try {
         // Find the armed track to use its selected audio input device
-        const armedTrack = project.tracks.find(t => t.isArmed);
-        await audioEngine.startRecording(armedTrack?.inputDeviceId);
+        let armedTrack = project.tracks.find(t => t.isArmed);
+        if (!armedTrack && project.tracks.length > 0) {
+          // Auto-arm the first track or selected track if none armed
+          const fallbackTrackId = selectedTrackId || project.tracks[0].id;
+          const updatedTracks = project.tracks.map(t => 
+            t.id === fallbackTrackId ? { ...t, isArmed: true } : t
+          );
+          setProject(prev => ({ ...prev, tracks: updatedTracks }));
+          armedTrack = updatedTracks.find(t => t.id === fallbackTrackId);
+        }
+
+        const recResult = await audioEngine.startRecording(armedTrack?.inputDeviceId);
         setIsRecording(true);
         if (!isPlaying) handlePlay();
+
+        if (recResult?.isVirtual) {
+          showAlert(
+            'Entrada de Áudio de Teste',
+            'Nenhum microfone físico foi encontrado no seu computador (Requested device not found). Uma entrada virtual sintetizada foi iniciada automaticamente para você poder gravar, visualizar as ondas sonoras e testar todas as funções da DAW!',
+            'info'
+          );
+        }
       } catch (err: any) {
-        console.error(`Microfone indisponível: ${err.message || err}`);
+        console.error(`Erro ao iniciar gravação: ${err.message || err}`);
+        showAlert(
+          'Erro ao Iniciar Gravação',
+          `Não foi possível iniciar a gravação: ${err.message || err}`,
+          'error'
+        );
       }
     }
   };
 
   // ─── Track Management ─────────────────────────────────────────────────────────
-  const handleUpdateTrack = (updated: AudioTrack) => {
+  const handleUpdateTrack = useCallback((updated: AudioTrack) => {
     const updatedTracks = project.tracks.map((t) => (t.id === updated.id ? updated : t));
     setProject((prev) => ({ ...prev, tracks: updatedTracks }));
     audioEngine.updateTrackParams(updated);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
-  };
+  }, [project.tracks, activePluginTrack]);
 
   const handleUpdateTrackPlugins = (trackId: string, plugins: TrackPlugins) => {
     const track = project.tracks.find((t) => t.id === trackId);
@@ -218,6 +319,7 @@ export function App() {
   };
 
   const handleAddTrack = (config?: { name: string; type: 'audio' | 'midi' | 'drums' | 'bass'; color: string }) => {
+    commitToHistory();
     const trackNumber = project.tracks.length + 1;
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
     const newTrack: AudioTrack = {
@@ -245,6 +347,7 @@ export function App() {
   };
 
   const handleDuplicateTrack = (track: AudioTrack) => {
+    commitToHistory();
     const dupe: AudioTrack = {
       ...track,
       id: `track-${Date.now()}`,
@@ -257,6 +360,7 @@ export function App() {
 
   const handleDeleteTrack = (trackId: string) => {
     if (project.tracks.length <= 1) return;
+    commitToHistory();
     const updated = project.tracks.filter((t) => t.id !== trackId);
     setProject((prev) => ({ ...prev, tracks: updated }));
     if (selectedTrackId === trackId) setSelectedTrackId(updated[0]?.id || null);
@@ -264,16 +368,98 @@ export function App() {
   };
 
   const handleReorderTracks = (reorderedIds: string[]) => {
+    commitToHistory();
     const trackMap = new Map(project.tracks.map(t => [t.id, t]));
     const reordered = reorderedIds.map(id => trackMap.get(id)).filter(Boolean) as typeof project.tracks;
     setProject(prev => ({ ...prev, tracks: reordered }));
   };
 
   // ─── Project Save/Load ────────────────────────────────────────────────────────
-  const handleSaveProject = async () => {
+  const handleSaveProject = useCallback(async () => {
     await saveProject(project);
     setSavedProjectsList(getStoredLocalProjects());
-  };
+  }, [project]);
+
+  // ─── Keyboard shortcuts (Spacebar, Ctrl+Z, Ctrl+Y, Ctrl+S, R, M, S, Esc, Home) ──
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (isPlaying) {
+          handlePause();
+        } else {
+          handlePlay();
+        }
+      } else if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (
+        (ctrl && e.key.toLowerCase() === 'y') ||
+        (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        e.preventDefault();
+        handleRedo();
+      } else if (ctrl && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveProject();
+      } else if (!ctrl && e.key.toLowerCase() === 'r') {
+        // R = Toggle Arm (Record) on selected track
+        e.preventDefault();
+        if (selectedTrackId) {
+          const track = project.tracks.find((t) => t.id === selectedTrackId);
+          if (track) handleUpdateTrack({ ...track, isArmed: !track.isArmed });
+        }
+      } else if (!ctrl && e.key.toLowerCase() === 'm') {
+        // M = Toggle Mute on selected track
+        e.preventDefault();
+        if (selectedTrackId) {
+          const track = project.tracks.find((t) => t.id === selectedTrackId);
+          if (track) handleUpdateTrack({ ...track, isMuted: !track.isMuted });
+        }
+      } else if (!ctrl && e.key.toLowerCase() === 's') {
+        // S = Toggle Solo on selected track
+        e.preventDefault();
+        if (selectedTrackId) {
+          const track = project.tracks.find((t) => t.id === selectedTrackId);
+          if (track) handleUpdateTrack({ ...track, isSoloed: !track.isSoloed });
+        }
+      } else if (e.key === 'Escape') {
+        // Escape = Stop playback / recording
+        if (isPlaying || isRecording) {
+          e.preventDefault();
+          handleStop();
+        }
+      } else if (e.key === 'Home') {
+        // Home = Return to start (time = 0)
+        e.preventDefault();
+        handleSeek(0);
+      } else if (ctrl && e.key.toLowerCase() === 'm') {
+        // Ctrl+M = Toggle Mixer Panel
+        e.preventDefault();
+        setIsMixerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isPlaying,
+    isRecording,
+    selectedTrackId,
+    project.tracks,
+    handleUndo,
+    handleRedo,
+    handlePlay,
+    handlePause,
+    handleStop,
+    handleSeek,
+    handleSaveProject,
+    handleUpdateTrack,
+  ]);
 
   const handleOpenProjectFromList = (p: ProjectData) => {
     handleStop();
@@ -337,11 +523,14 @@ export function App() {
   // ─── Auth helpers ─────────────────────────────────────────────────────────────
   const handleLogout = () => {
     if (isSupabaseConfigured) supabase.auth.signOut();
+    localStorage.removeItem('sonority_user');
+    localStorage.removeItem('sonority_current_view');
     setUser(null);
     setCurrentView('landing');
   };
 
   const handleLoginSuccess = (u: any) => {
+    localStorage.setItem('sonority_user', JSON.stringify(u));
     setUser(u);
     setAuthModalConfig({ isOpen: false, mode: 'login' });
     setCurrentView('dashboard');
@@ -472,25 +661,14 @@ export function App() {
           ? 'theme-cyberpunk'
           : audioSettings.theme === 'midnight'
           ? 'theme-midnight'
-          : ''
+          : 'theme-reaper'
       }`}
     >
       <Toolbar
-        isPlaying={isPlaying}
-        isRecording={isRecording}
-        bpm={project.bpm}
-        currentTime={currentTime}
         projectName={project.name}
-        isMetronomeActive={isMetronomeActive}
         midiDeviceCount={midiDevices.length}
         projectMode={project.projectMode}
         onBackToVS={() => setCurrentView('vs')}
-        onPlay={handlePlay}
-        onPause={handlePause}
-        onStop={handleStop}
-        onToggleRecord={handleToggleRecord}
-        onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
-        onToggleMetronome={handleToggleMetronome}
         onOpenAIMaster={() => setIsAIMasterOpen(true)}
         onOpenExport={() => setIsExportOpen(true)}
         onSaveProject={handleSaveProject}
@@ -512,22 +690,44 @@ export function App() {
         onReorderTracks={handleReorderTracks}
         onSeek={handleSeek}
         onOpenPlugins={(track) => setActivePluginTrack(track)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onSave={handleSaveProject}
+        onCommitHistory={commitToHistory}
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        isMetronomeActive={isMetronomeActive}
+        onPlay={handlePlay}
+        onPause={handlePause}
+        onStop={handleStop}
+        onToggleRecord={handleToggleRecord}
+        onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
+        onToggleMetronome={handleToggleMetronome}
       />
 
-      <Mixer
-        tracks={project.tracks}
-        masterVolume={masterVolume}
-        onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
-        selectedTrackId={selectedTrackId}
-        onSelectTrack={(id) => setSelectedTrackId(id)}
-        onUpdateTrack={handleUpdateTrack}
-        onOpenPlugins={(track) => setActivePluginTrack(track)}
-      />
+      {isMixerOpen && (
+        <Mixer
+          tracks={project.tracks}
+          masterVolume={masterVolume}
+          onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+          selectedTrackId={selectedTrackId}
+          onSelectTrack={(id) => setSelectedTrackId(id)}
+          onUpdateTrack={handleUpdateTrack}
+          onOpenPlugins={(track) => setActivePluginTrack(track)}
+          onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+        />
+      )}
 
       {activePluginTrack && (
         <PluginRack
           track={activePluginTrack}
-          onUpdateTrackPlugins={handleUpdateTrackPlugins}
+          onUpdateTrackPlugins={
+            activePluginTrack.id === 'master-bus'
+              ? handleUpdateMasterPlugins
+              : handleUpdateTrackPlugins
+          }
           onClose={() => setActivePluginTrack(null)}
         />
       )}

@@ -128,24 +128,6 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
             </span>
           </button>
 
-          {/* Demo project card */}
-          <button
-            onClick={handleOpenDemo}
-            className="vs-project-card group text-left"
-          >
-            <div className="h-20 rounded-xl bg-gradient-to-br from-cyan-600/30 to-teal-800/30 border border-cyan-500/20 flex items-center justify-center mb-3">
-              <FileAudio size={28} className="text-cyan-400" />
-            </div>
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-medium mb-2">
-              Demo
-            </div>
-            <h3 className="text-white font-semibold text-sm mb-1">Cybernetic Neon Pulse</h3>
-            <p className="text-neutral-500 text-xs mb-3">Projeto de demonstração com 4 pistas</p>
-            <div className="flex items-center gap-1.5 text-xs text-neutral-500">
-              <Music2 size={11} /> 4 pistas • 120 BPM
-            </div>
-          </button>
-
           {/* Saved projects */}
           {projects.map((p) => (
             <div key={p.id} className="vs-project-card group relative">
