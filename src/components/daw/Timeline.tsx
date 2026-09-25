@@ -471,24 +471,88 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  // --- Wheel Zoom (Ctrl + Wheel or Alt + Wheel) ---
-  useEffect(() => {
+  // --- Wheel Zoom Ancorado no Cursor do Mouse ---
+  const applyZoomAtClientX = useCallback((clientX: number, isZoomIn: boolean) => {
     const container = timelineContainerRef.current;
     if (!container) return;
 
-    const handleWheelZoom = (e: WheelEvent) => {
-      if (e.ctrlKey || e.altKey) {
+    const rect = container.getBoundingClientRect();
+    const mouseViewportX = clientX - rect.left;
+    const currentScrollLeft = container.scrollLeft;
+    const contentX = mouseViewportX + currentScrollLeft;
+
+    const prevPps = pixelsPerSecondRef.current;
+    const timeUnderCursor = contentX / prevPps;
+
+    const factor = isZoomIn ? 1.2 : 0.83;
+    const nextPps = Math.min(350, Math.max(8, Math.round(prevPps * factor)));
+
+    if (nextPps !== prevPps) {
+      setPixelsPerSecond(nextPps);
+      pixelsPerSecondRef.current = nextPps;
+
+      // Ancoragem temporal: mantém o ponto sob o cursor na mesma posição horizontal do viewport
+      const targetScrollLeft = Math.max(0, timeUnderCursor * nextPps - mouseViewportX);
+      requestAnimationFrame(() => {
+        if (container) {
+          container.scrollLeft = targetScrollLeft;
+        }
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const container = timelineContainerRef.current;
+    const ruler = rulerRef.current;
+    const headers = trackHeadersRef.current;
+
+    // 1. Zoom direto pelo scroll na Régua de Tempo (sem precisar de teclas)
+    const handleRulerWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyZoomAtClientX(e.clientX, e.deltaY < 0);
+    };
+
+    // 2. Zoom na Timeline Grid (Ctrl + Scroll, Alt + Scroll ou Shift + Ctrl)
+    const handleTimelineWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.15 : 0.87;
-        setPixelsPerSecond((prev) => Math.min(350, Math.max(8, Math.round(prev * factor))));
+        if (e.shiftKey) {
+          // Zoom vertical das faixas
+          const delta = e.deltaY < 0 ? 12 : -12;
+          setDefaultTrackHeight((prev) => Math.min(220, Math.max(64, prev + delta)));
+        } else {
+          // Zoom horizontal da timeline ancorado no cursor
+          applyZoomAtClientX(e.clientX, e.deltaY < 0);
+        }
       }
     };
 
-    container.addEventListener('wheel', handleWheelZoom, { passive: false });
-    return () => {
-      container.removeEventListener('wheel', handleWheelZoom);
+    // 3. Zoom vertical na coluna de faixas à esquerda com Ctrl + Scroll
+    const handleHeadersWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 12 : -12;
+        setDefaultTrackHeight((prev) => Math.min(220, Math.max(64, prev + delta)));
+      }
     };
-  }, []);
+
+    if (ruler) {
+      ruler.addEventListener('wheel', handleRulerWheel, { passive: false });
+    }
+    if (container) {
+      container.addEventListener('wheel', handleTimelineWheel, { passive: false });
+    }
+    if (headers) {
+      headers.addEventListener('wheel', handleHeadersWheel, { passive: false });
+    }
+
+    return () => {
+      if (ruler) ruler.removeEventListener('wheel', handleRulerWheel);
+      if (container) container.removeEventListener('wheel', handleTimelineWheel);
+      if (headers) headers.removeEventListener('wheel', handleHeadersWheel);
+    };
+  }, [applyZoomAtClientX]);
 
   // --- Smooth Scrubbing / Playhead Dragging ---
   const calculateTimeFromX = (clientX: number): number => {
@@ -1322,7 +1386,7 @@ function sliceAudioBuffer(
                 onClick={handleZoomIn}
                 disabled={pixelsPerSecond >= 350}
                 className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
-                title="Aumentar Zoom Horizontal (ou Ctrl+Scroll)"
+                title="Aumentar Zoom Horizontal (ou Ctrl+Scroll / Scroll na régua)"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -1514,7 +1578,7 @@ function sliceAudioBuffer(
             onMouseDown={handleRulerMouseDown}
             className="h-8 bg-zinc-900/95 border-b border-zinc-800 sticky top-0 z-20 cursor-ew-resize relative select-none shadow-sm flex-shrink-0"
             style={{ width: `${timelineWidth}px` }}
-            title="Arraste ou clique para mover o marcador de reprodução"
+            title="Arraste ou clique para mover o marcador | Role o scroll do mouse para Zoom In/Out"
           >
             {/* Bar & Second Marks */}
             {Array.from({ length: totalBars }).map((_, barIdx) => {

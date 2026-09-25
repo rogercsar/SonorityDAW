@@ -259,7 +259,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               />
             </div>
             <span
-              className="text-[9px] font-mono text-zinc-300 w-10 text-right flex-shrink-0 tabular-nums font-semibold cursor-pointer hover:text-white"
+              className="text-[10.5px] font-mono text-zinc-200 w-12 text-right flex-shrink-0 tabular-nums font-bold cursor-pointer hover:text-white"
               title={`Volume: ${volDb === '-inf' ? '-inf' : `${volDb} dB`} (${volPct}%) - Duplo clique para 0dB`}
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
             >
@@ -306,7 +306,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               />
             </div>
             <span
-              className="text-[9px] font-mono text-cyan-400 w-8 text-right flex-shrink-0 font-semibold cursor-pointer hover:text-white"
+              className="text-[10.5px] font-mono text-cyan-400 w-12 text-right flex-shrink-0 font-bold cursor-pointer hover:text-white"
               title="Clique duplo para Centro"
               onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
             >
