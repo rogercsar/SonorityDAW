@@ -78,6 +78,12 @@ export class AudioEngine {
   private loopEnd: number = 16; // default 16 seconds
   private lastPlayedTracks: AudioTrack[] = [];
 
+  // Dedicated Metronome Channel Strip (Volume & Pan)
+  private metronomeGain: GainNode | null = null;
+  private metronomePanner: StereoPannerNode | null = null;
+  private metronomeVolume: number = 0.8;
+  private metronomePan: number = 0;
+
   private onTimeUpdateCallback: ((time: number) => void) | null = null;
   private timeUpdateListeners: Set<(time: number) => void> = new Set();
   private animFrameId: number | null = null;
@@ -99,6 +105,14 @@ export class AudioEngine {
 
       this.masterGain.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
+
+      // Dedicated Metronome Channel Strip
+      this.metronomeGain = this.ctx.createGain();
+      this.metronomeGain.gain.setValueAtTime(this.metronomeVolume, this.ctx.currentTime);
+      this.metronomePanner = this.ctx.createStereoPanner();
+      this.metronomePanner.pan.setValueAtTime(this.metronomePan, this.ctx.currentTime);
+      this.metronomeGain.connect(this.metronomePanner);
+      this.metronomePanner.connect(this.masterGain);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -154,12 +168,12 @@ export class AudioEngine {
   }
 
   // --- Track Nodes Setup & Updates ---
-  public setupTrack(track: AudioTrack) {
+  public setupTrack(track: AudioTrack, allTracks?: AudioTrack[]) {
     const ctx = this.getContext();
     if (this.trackNodesMap.has(track.id)) {
       const existing = this.trackNodesMap.get(track.id);
       if (existing?.advDelayNode && existing?.distortionWaveShaper && existing?.flangerDelay) {
-        this.updateTrackParams(track);
+        this.updateTrackParams(track, allTracks);
         return;
       }
       this.trackNodesMap.delete(track.id);
@@ -260,8 +274,13 @@ export class AudioEngine {
       const panner = ctx.createStereoPanner();
       panner.pan.value = track.pan ?? 0;
 
+      const trackList = allTracks || this.lastPlayedTracks;
+      const anySoloed = trackList.some((t) => t.isSoloed);
+      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
+      const initialGain = audible ? (track.volume ?? 1) : 0;
+
       const gainNode = ctx.createGain();
-      gainNode.gain.value = track.isMuted ? 0 : (track.volume ?? 1);
+      gainNode.gain.value = initialGain;
 
       const analyserNode = ctx.createAnalyser();
       analyserNode.fftSize = 64;
@@ -343,15 +362,20 @@ export class AudioEngine {
     }
   }
 
-  public updateTrackParams(track: AudioTrack) {
+  public updateTrackParams(track: AudioTrack, allTracks?: AudioTrack[]) {
     const nodes = this.trackNodesMap.get(track.id);
     if (!nodes || !this.ctx) return;
 
     const plugins = track.plugins || ({} as any);
 
-    // Gain & Mute
+    // Gain & Mute with strict Solo awareness
     if (nodes.gainNode) {
-      nodes.gainNode.gain.setTargetAtTime(track.isMuted ? 0 : (track.volume ?? 1), this.ctx.currentTime, 0.02);
+      const trackList = allTracks || this.lastPlayedTracks;
+      const anySoloed = trackList.some((t) => t.isSoloed);
+      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
+      const targetGain = audible ? (track.volume ?? 1) : 0;
+      nodes.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
     }
 
     // Pan
@@ -425,8 +449,9 @@ export class AudioEngine {
    * Recalculates effective gain for ALL tracks considering solo state.
    * Must be called whenever isSoloed or isMuted changes on any track.
    */
-  public updateSoloMuteRouting(tracks: AudioTrack[]) {
+  public updateSoloMuteRouting(tracks: AudioTrack[], immediate: boolean = false) {
     if (!this.ctx) return;
+    this.lastPlayedTracks = tracks;
     const anySoloed = tracks.some((t) => t.isSoloed);
     tracks.forEach((track) => {
       const nodes = this.trackNodesMap.get(track.id);
@@ -434,9 +459,14 @@ export class AudioEngine {
       // A track is audible if:
       // - it is soloed (regardless of mute), OR
       // - no track is soloed AND it is not muted
-      const audible = anySoloed ? track.isSoloed : !track.isMuted;
+      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
       const targetGain = audible ? (track.volume ?? 1) : 0;
-      nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx!.currentTime, 0.02);
+      if (immediate) {
+        nodes.gainNode.gain.cancelScheduledValues(this.ctx!.currentTime);
+        nodes.gainNode.gain.setValueAtTime(targetGain, this.ctx!.currentTime);
+      } else {
+        nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx!.currentTime, 0.02);
+      }
     });
   }
 
@@ -478,10 +508,13 @@ export class AudioEngine {
     this.playbackStartTime = ctx.currentTime - this.currentTime;
     this.isPlaying = true;
 
+    // Apply solo/mute routing IMMEDIATELY before scheduling so non-solo tracks never leak on start/restart
+    this.updateSoloMuteRouting(tracks, true);
+
     // Schedule audio playback for each clip
     try {
       tracks.forEach(track => {
-        this.setupTrack(track);
+        this.setupTrack(track, tracks);
         const nodes = this.trackNodesMap.get(track.id);
         if (!nodes) return;
 
@@ -528,8 +561,8 @@ export class AudioEngine {
       console.warn('[AudioEngine] Erro ao agendar reprodução:', err);
     }
 
-    // Apply solo/mute routing after all tracks are set up
-    this.updateSoloMuteRouting(tracks);
+    // Re-enforce solo/mute routing immediately
+    this.updateSoloMuteRouting(tracks, true);
 
     if (this.isMetronomeActive) {
       this.startMetronome();
@@ -557,6 +590,10 @@ export class AudioEngine {
     this.timeUpdateListeners.forEach((cb) => {
       try { cb(0); } catch {}
     });
+    // Ensure solo/mute state is ready for next playback
+    if (this.lastPlayedTracks.length > 0) {
+      this.updateSoloMuteRouting(this.lastPlayedTracks, true);
+    }
   }
 
   public getCurrentTime(): number {
@@ -566,6 +603,9 @@ export class AudioEngine {
   public seek(time: number, tracks?: AudioTrack[]) {
     const wasPlaying = this.isPlaying;
     const tracksToPlay = tracks || this.lastPlayedTracks;
+    if (tracks) {
+      this.lastPlayedTracks = tracks;
+    }
     if (wasPlaying) {
       this.pause();
     }
@@ -576,6 +616,10 @@ export class AudioEngine {
     this.timeUpdateListeners.forEach((cb) => {
       try { cb(this.currentTime); } catch {}
     });
+    // If tracks are available, enforce routing immediately even when paused
+    if (tracksToPlay && tracksToPlay.length > 0) {
+      this.updateSoloMuteRouting(tracksToPlay, true);
+    }
     if (wasPlaying && tracksToPlay && tracksToPlay.length > 0) {
       this.play(tracksToPlay);
     }
@@ -673,6 +717,28 @@ export class AudioEngine {
     this.bpm = bpm;
   }
 
+  public setMetronomeVolume(volume: number) {
+    this.metronomeVolume = Math.max(0, Math.min(2, volume));
+    if (this.metronomeGain && this.ctx) {
+      this.metronomeGain.gain.setTargetAtTime(this.metronomeVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getMetronomeVolume(): number {
+    return this.metronomeVolume;
+  }
+
+  public setMetronomePan(pan: number) {
+    this.metronomePan = Math.max(-1, Math.min(1, pan));
+    if (this.metronomePanner && this.ctx) {
+      this.metronomePanner.pan.setTargetAtTime(this.metronomePan, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getMetronomePan(): number {
+    return this.metronomePan;
+  }
+
   public toggleMetronome(): boolean {
     this.isMetronomeActive = !this.isMetronomeActive;
     if (this.isPlaying) {
@@ -682,6 +748,10 @@ export class AudioEngine {
         this.stopMetronome();
       }
     }
+    return this.isMetronomeActive;
+  }
+
+  public getIsMetronomeActive(): boolean {
     return this.isMetronomeActive;
   }
 
@@ -715,7 +785,12 @@ export class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
 
     osc.connect(gain);
-    gain.connect(this.masterGain!);
+    // Connect to dedicated metronome channel strip (Volume + Pan) instead of directly to master
+    if (this.metronomeGain) {
+      gain.connect(this.metronomeGain);
+    } else if (this.masterGain) {
+      gain.connect(this.masterGain);
+    }
 
     osc.start(time);
     osc.stop(time + 0.05);
@@ -1220,7 +1295,7 @@ export class AudioEngine {
     switch (instrument) {
       case 'piano': {
         // ── PIANO ACÚSTICO DE CAUDA (GRAND PIANO) ──
-        // Espectro harmônico acústico rico (madeira de abeto + cordas de aço)
+        // Espectro harmônico acústico rico (madeira de abeto + cordas de aço aveludadas)
         const real = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         const imag = new Float32Array([0, 1.0, 0.58, 0.35, 0.20, 0.12, 0.08, 0.05, 0.03, 0.02]);
         const pianoWave = ctx.createPeriodicWave(real, imag);
@@ -1229,35 +1304,25 @@ export class AudioEngine {
         osc.setPeriodicWave(pianoWave);
         osc.frequency.setValueAtTime(freq, now);
 
-        // Harmônico superior de ressonância natural (oitava acima)
+        // Harmônico superior de ressonância natural (oitava acima suave)
         const oscBright = ctx.createOscillator();
         oscBright.type = 'sine';
         oscBright.frequency.setValueAtTime(freq * 2, now);
         const brightGain = ctx.createGain();
-        brightGain.gain.setValueAtTime(0.18 * velFactor, now);
-        brightGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        brightGain.gain.setValueAtTime(0.12 * velFactor, now);
+        brightGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
         oscBright.connect(brightGain);
 
-        // Martelo de feltro acústico: transiente de impacto (hammer felt click)
-        const hammer = ctx.createOscillator();
-        hammer.type = 'triangle';
-        hammer.frequency.setValueAtTime(1400, now);
-        const hammerGain = ctx.createGain();
-        hammerGain.gain.setValueAtTime(0.22 * velFactor, now);
-        hammerGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.008);
-        hammer.connect(hammerGain);
-
-        // Filtro passa-baixas dinâmico sensível à intensidade do toque
+        // Filtro passa-baixas dinâmico sensível à intensidade do toque (sem cliques metálicos)
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
-        const cutoff = Math.min(15000, 1200 + freq * 3.5 + velFactor * 6000);
+        const cutoff = Math.min(10000, 1000 + freq * 3.0 + velFactor * 4500);
         filter.frequency.setValueAtTime(cutoff, now);
-        filter.frequency.exponentialRampToValueAtTime(Math.max(200, freq * 1.8), now + 2.5);
-        filter.Q.setValueAtTime(1.2, now);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(180, freq * 1.6), now + 2.0);
+        filter.Q.setValueAtTime(1.0, now);
 
         osc.connect(filter);
         brightGain.connect(filter);
-        hammerGain.connect(filter);
         filter.connect(voiceGain);
 
         const peakVol = 0.32 * velFactor;
@@ -1266,15 +1331,14 @@ export class AudioEngine {
         releaseTime = 0.3;
 
         voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.003); // ataque de martelo rápido
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.008); // ataque aveludado e suave
         voiceGain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peakVol * sustainLevel), now + decayTime);
 
         osc.start(now);
         oscBright.start(now);
-        hammer.start(now);
 
-        stopNodes.push(osc, oscBright, hammer);
-        disconnectNodes.push(osc, oscBright, hammer, brightGain, hammerGain, filter);
+        stopNodes.push(osc, oscBright);
+        disconnectNodes.push(osc, oscBright, brightGain, filter);
         break;
       }
 
@@ -1293,27 +1357,17 @@ export class AudioEngine {
         const bodyFilter = ctx.createBiquadFilter();
         bodyFilter.type = 'peaking';
         bodyFilter.frequency.setValueAtTime(280, now);
-        bodyFilter.gain.setValueAtTime(5, now);
+        bodyFilter.gain.setValueAtTime(4, now);
         bodyFilter.Q.setValueAtTime(1.5, now);
 
-        // Decaimento rápido das frequências altas por amortecimento da corda
+        // Decaimento suave das frequências altas
         const dampFilter = ctx.createBiquadFilter();
         dampFilter.type = 'lowpass';
-        dampFilter.frequency.setValueAtTime(Math.min(10000, 3000 + velFactor * 4000), now);
+        dampFilter.frequency.setValueAtTime(Math.min(8000, 2400 + velFactor * 3000), now);
         dampFilter.frequency.exponentialRampToValueAtTime(Math.max(150, freq * 1.2), now + 0.8);
-        dampFilter.Q.setValueAtTime(2.0, now);
-
-        // Transiente de palheta/dedo atacando a corda
-        const pick = ctx.createOscillator();
-        pick.type = 'sine';
-        pick.frequency.setValueAtTime(2800, now);
-        const pickGain = ctx.createGain();
-        pickGain.gain.setValueAtTime(0.18 * velFactor, now);
-        pickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
-        pick.connect(pickGain);
+        dampFilter.Q.setValueAtTime(1.5, now);
 
         osc.connect(bodyFilter);
-        pickGain.connect(bodyFilter);
         bodyFilter.connect(dampFilter);
         dampFilter.connect(voiceGain);
 
@@ -1322,14 +1376,13 @@ export class AudioEngine {
         releaseTime = 0.22;
 
         voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.002);
-        voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime); // Corda dedilhada não tem sustain mecânico
+        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.006);
+        voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime);
 
         osc.start(now);
-        pick.start(now);
 
-        stopNodes.push(osc, pick);
-        disconnectNodes.push(osc, pick, pickGain, bodyFilter, dampFilter);
+        stopNodes.push(osc);
+        disconnectNodes.push(osc, bodyFilter, dampFilter);
         break;
       }
 

@@ -426,6 +426,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   // Add Track Modal State
   const [isAddTrackOpen, setIsAddTrackOpen] = useState(false);
 
+  // Metronome Track Channel State (Volume & Pan)
+  const [metronomeVol, setMetronomeVol] = useState(audioEngine.getMetronomeVolume());
+  const [metronomePan, setMetronomePan] = useState(audioEngine.getMetronomePan());
+
   // --- Drag-and-drop track reordering via Grip handle only ---
   const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
   const dragSrcIdRef = useRef<string | null>(null);
@@ -633,6 +637,8 @@ export const Timeline: React.FC<TimelineProps> = ({
     clip: AudioClip,
     trackId: string
   ) => {
+    // Se clicou com botão direito, não arrastar para permitir abertura fluida do context menu
+    if (e.button === 2) return;
     e.stopPropagation();
     setSelectedClipId(clip.id);
     onSelectTrack(trackId);
@@ -1141,10 +1147,33 @@ function sliceAudioBuffer(
   };
 
   const handleTimelineContextMenu = (e: React.MouseEvent) => {
-    // Se clicar dentro de uma linha de faixa, o onContextMenu da track-row-item já tratou
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Se clicar dentro de uma linha de faixa ou bloco de áudio, o onContextMenu correspondente já tratou
     if ((e.target as HTMLElement).closest('.track-row-item')) return;
     if ((e.target as HTMLElement).closest('.audio-clip-block')) return;
-    e.preventDefault();
+
+    // Se o clique direito ocorreu em qualquer altura das faixas existentes, abre propriedades da respectiva faixa
+    if (timelineContainerRef.current) {
+      const containerRect = timelineContainerRef.current.getBoundingClientRect();
+      const relativeY = e.clientY - containerRect.top + timelineContainerRef.current.scrollTop - 32;
+
+      let accumulatedHeight = isMetronomeActive ? 68 : 0;
+      if (isMetronomeActive && relativeY >= 0 && relativeY < 68) {
+        return; // Faixa dedicada do metrônomo (não é uma faixa comum de áudio)
+      }
+      for (const track of tracks) {
+        const h = getTrackHeight(track.id);
+        if (relativeY >= accumulatedHeight && relativeY < accumulatedHeight + h) {
+          handleOpenContextMenu(e, track);
+          return;
+        }
+        accumulatedHeight += h;
+      }
+    }
+
+    // Apenas no espaço vazio abaixo de todas as faixas existentes, abre modal de nova faixa
     setIsAddTrackOpen(true);
   };
 
@@ -1516,6 +1545,78 @@ function sliceAudioBuffer(
               setIsAddTrackOpen(true);
             }}
           >
+            {/* Metronome Track Header (exibido apenas quando metrônomo ativado) */}
+            {isMetronomeActive && (
+              <div
+                style={{ height: '68px' }}
+                className="track-header-item border-b border-cyan-800/50 bg-gradient-to-r from-cyan-950/40 to-zinc-950 flex flex-col justify-between p-2 flex-shrink-0 relative select-none"
+              >
+                {/* Header row */}
+                <div className="flex items-center justify-between min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <MetronomeIcon className="w-3.5 h-3.5 text-cyan-400 animate-pulse flex-shrink-0" />
+                    <span className="text-xs font-bold text-cyan-300 truncate">Metrônomo</span>
+                  </div>
+                  <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase tracking-widest font-black">
+                    Click 4/4
+                  </span>
+                </div>
+
+                {/* Controles exclusivos: Volume e Pan */}
+                <div className="grid grid-cols-2 gap-2 mt-1 bg-zinc-950/70 p-1.5 rounded-lg border border-cyan-900/30">
+                  {/* Volume Slider */}
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[8px] font-mono text-zinc-400">
+                      <span className="font-bold text-cyan-400/80">VOL</span>
+                      <span className="text-zinc-300">{Math.round(metronomeVol * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1.5"
+                      step="0.02"
+                      value={metronomeVol}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setMetronomeVol(val);
+                        audioEngine.setMetronomeVolume(val);
+                      }}
+                      className="w-full h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                      title="Volume do Metrônomo"
+                    />
+                  </div>
+
+                  {/* Pan Slider */}
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[8px] font-mono text-zinc-400">
+                      <span className="font-bold text-cyan-400/80">PAN</span>
+                      <span className="text-zinc-300">
+                        {metronomePan === 0 ? 'C' : metronomePan > 0 ? `R${Math.round(metronomePan * 100)}` : `L${Math.abs(Math.round(metronomePan * 100))}`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="-1"
+                      max="1"
+                      step="0.05"
+                      value={metronomePan}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setMetronomePan(val);
+                        audioEngine.setMetronomePan(val);
+                      }}
+                      onDoubleClick={() => {
+                        setMetronomePan(0);
+                        audioEngine.setMetronomePan(0);
+                      }}
+                      className="w-full h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+                      title="Pan do Metrônomo (Duplo clique para Centro)"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
             {tracks.map((track) => {
               const h = getTrackHeight(track.id);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
@@ -1751,6 +1852,47 @@ function sliceAudioBuffer(
               />
             </div>
 
+            {/* Metronome Track Lane (exibida apenas quando metrônomo ativado) */}
+            {isMetronomeActive && (
+              <div
+                style={{ height: '68px', width: `${timelineWidth}px` }}
+                className="border-b border-cyan-800/40 bg-cyan-950/[0.05] relative overflow-hidden flex items-center select-none"
+              >
+                {/* Rhythmic beat pulses visualization along timeline */}
+                {Array.from({ length: totalBars }).map((_, barIdx) => {
+                  const barX = barIdx * secondsPerBar * pixelsPerSecond;
+                  return (
+                    <div
+                      key={`metro-bar-${barIdx}`}
+                      className="absolute top-0 bottom-0 flex items-center"
+                      style={{ left: `${barX}px`, width: `${secondsPerBar * pixelsPerSecond}px` }}
+                    >
+                      {/* Beat 1 Accent Marker */}
+                      <div className="absolute left-1 top-2 bottom-2 flex flex-col items-center justify-between py-1 border-l-2 border-cyan-400/60 pl-1 pointer-events-none">
+                        <span className="text-[8px] font-mono font-bold text-cyan-300">▲ {barIdx + 1}</span>
+                        <span className="text-[7.5px] font-mono text-cyan-500/80">ACCENT</span>
+                      </div>
+
+                      {/* Beats 2, 3, 4 Dots */}
+                      {Array.from({ length: beatsPerBar - 1 }).map((_, beatIdx) => {
+                        const beatX = (beatIdx + 1) * secondsPerBeat * pixelsPerSecond;
+                        return (
+                          <div
+                            key={`metro-beat-${barIdx}-${beatIdx}`}
+                            className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center gap-1 pointer-events-none"
+                            style={{ left: `${beatX}px` }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-500/40" />
+                            <span className="text-[7px] font-mono text-zinc-500">{beatIdx + 2}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Track Rows */}
             {tracks.map((track) => {
               const h = getTrackHeight(track.id);
@@ -1809,6 +1951,11 @@ function sliceAudioBuffer(
                       <div
                         key={clip.id}
                         onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleOpenContextMenu(e, track);
+                        }}
                         className={`audio-clip-block group absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden cursor-grab active:cursor-grabbing border border-white/10 bg-zinc-900/80 backdrop-blur-md shadow-lg shadow-black/40 transition-all duration-150 select-none flex flex-col justify-between ${
                           isClipSelected
                             ? 'ring-2 ring-cyan-400 border-cyan-300 shadow-md shadow-black/70 brightness-105 z-20'

@@ -443,14 +443,6 @@ class VirtualInstrumentEngine {
         (synth as Tone.PolySynth).maxPolyphony = voices;
         synth.connect(filter);
 
-        // LFO de vibrato se configurado
-        const lfoFreq = mergedParams.lfo_frequency as number;
-        const lfoDepth = mergedParams.lfo_depth as number;
-        if (lfoFreq > 0 && lfoDepth > 0) {
-          const lfo = new Tone.LFO({ frequency: lfoFreq, min: -lfoDepth, max: lfoDepth }).start();
-          lfo.connect((synth as any)._synths?.[0]?.oscillator?.detune || synth);
-        }
-
         // Store filter reference for real-time parameter updates
         externalFilter = filter;
         break;
@@ -463,14 +455,14 @@ class VirtualInstrumentEngine {
           modulationIndex: (mergedParams.modulation_index as number) || 10,
           oscillator: { type: (mergedParams.oscillator_type as any) || 'sine' },
           envelope: {
-            attack: (mergedParams.envelope_attack as number) || 0.001,
+            attack: Math.max(0.008, (mergedParams.envelope_attack as number) || 0.01),
             decay: (mergedParams.envelope_decay as number) || 1.2,
             sustain: (mergedParams.envelope_sustain as number) || 0.3,
             release: (mergedParams.envelope_release as number) || 0.5,
           },
           modulation: { type: (mergedParams.modulation_type as any) || 'sine' },
           modulationEnvelope: {
-            attack: (mergedParams.modulation_attack as number) || 0.002,
+            attack: Math.max(0.008, (mergedParams.modulation_attack as number) || 0.01),
             decay: (mergedParams.modulation_decay as number) || 0.4,
             sustain: (mergedParams.modulation_sustain as number) || 0.1,
             release: (mergedParams.modulation_release as number) || 0.5,
@@ -509,7 +501,7 @@ class VirtualInstrumentEngine {
 
       case 'pluck': {
         synth = new Tone.PluckSynth({
-          attackNoise: Math.min(0.2, (mergedParams.attackNoise as number) || 0.15),
+          attackNoise: Math.min(0.05, (mergedParams.attackNoise as number) || 0.05),
           dampening: (mergedParams.dampening as number) || 4000,
           resonance: (mergedParams.resonance as number) || 0.98,
           volume: -8,

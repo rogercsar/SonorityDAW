@@ -454,8 +454,8 @@ export function App() {
   const handleUpdateTrack = useCallback((updated: AudioTrack) => {
     const updatedTracks = project.tracks.map((t) => (t.id === updated.id ? updated : t));
     setProject((prev) => ({ ...prev, tracks: updatedTracks }));
-    audioEngine.updateTrackParams(updated);
-    audioEngine.updateSoloMuteRouting(updatedTracks);
+    audioEngine.updateTrackParams(updated, updatedTracks);
+    audioEngine.updateSoloMuteRouting(updatedTracks, true);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
     if (activeVITrack?.id === updated.id) setActiveVITrack(updated);
     const db = updated.volume === 0 ? -Infinity : 20 * Math.log10(updated.volume);
@@ -940,6 +940,7 @@ export function App() {
           onOpenPlugins={(track) => setActivePluginTrack(track)}
           onOpenVI={(track) => setActiveVITrack(track)}
           onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+          isMetronomeActive={isMetronomeActive}
         />
       )}
 

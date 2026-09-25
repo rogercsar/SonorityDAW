@@ -13,6 +13,7 @@ interface MixerProps {
   onOpenMasterFX?: () => void;
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
+  isMetronomeActive?: boolean;
 }
 
 type ViewMode = 'standard' | 'compact';
@@ -27,6 +28,7 @@ export const Mixer: React.FC<MixerProps> = ({
   onOpenMasterFX,
   selectedTrackId,
   onSelectTrack,
+  isMetronomeActive = false,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [mixerHeight, setMixerHeight] = useState(280);
@@ -264,6 +266,7 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
             );
           })}
+          {isMetronomeActive && <MetronomeStrip compact={false} />}
           <MasterStrip
             masterVolume={masterVolume} masterPeak={masterPeak}
             masterLinked={masterLinked} masterL={masterL} masterR={masterR}
@@ -366,6 +369,7 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
             );
           })}
+          {isMetronomeActive && <MetronomeStrip compact={true} />}
           <MasterStrip
             masterVolume={masterVolume} masterPeak={masterPeak}
             masterLinked={masterLinked} masterL={masterL} masterR={masterR}
@@ -375,6 +379,138 @@ export const Mixer: React.FC<MixerProps> = ({
           />
         </div>
       )}
+    </div>
+  );
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Metronome Channel Strip (Exclusivo: Volume e Pan)
+// ─────────────────────────────────────────────────────────────────────────────
+interface MetronomeStripProps {
+  compact: boolean;
+}
+
+const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
+  const [vol, setVol] = useState(audioEngine.getMetronomeVolume());
+  const [pan, setPan] = useState(audioEngine.getMetronomePan());
+
+  const handleVolChange = (v: number) => {
+    setVol(v);
+    audioEngine.setMetronomeVolume(v);
+  };
+
+  const handlePanChange = (p: number) => {
+    setPan(p);
+    audioEngine.setMetronomePan(p);
+  };
+
+  const volDb = vol === 0 ? '-∞' : (20 * Math.log10(vol || 0.0001)).toFixed(1);
+
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 h-9 px-2 rounded-lg border border-cyan-800/80 bg-cyan-950/40 flex-shrink-0 transition-all shadow-xs">
+        <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
+          <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
+          <span className="text-[11px] font-bold text-cyan-200 truncate">Metrônomo</span>
+        </div>
+        {/* PAN */}
+        <div className="flex items-center gap-1 text-[9px] font-mono text-zinc-400">
+          <span className="text-[8px] text-cyan-400 font-bold">PAN</span>
+          <input
+            type="range" min="-1" max="1" step="0.05" value={pan}
+            onChange={(e) => handlePanChange(parseFloat(e.target.value))}
+            onDoubleClick={() => handlePanChange(0)}
+            className="w-12 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+            title="Pan (Duplo clique para Centro)"
+          />
+          <span className="w-5 text-[8.5px] font-mono text-cyan-300">
+            {pan === 0 ? 'C' : pan > 0 ? `R${Math.round(pan * 100)}` : `L${Math.abs(Math.round(pan * 100))}`}
+          </span>
+        </div>
+        {/* VOLUME */}
+        <div className="flex-1 flex items-center gap-1.5">
+          <input
+            type="range" min="0" max="1.5" step="0.01" value={vol}
+            onChange={(e) => handleVolChange(parseFloat(e.target.value))}
+            onDoubleClick={() => handleVolChange(1.0)}
+            className="flex-1 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+            title={`Volume: ${Math.round(vol * 100)}%`}
+          />
+          <span className="text-[10px] font-mono text-cyan-300 w-12 text-right font-bold">{volDb} dB</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-28 flex flex-col justify-between p-2 rounded-xl border border-cyan-800/60 bg-gradient-to-b from-cyan-950/30 to-zinc-950 flex-shrink-0 shadow-lg select-none">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-cyan-900/60 pb-1.5 mb-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1.5 overflow-hidden flex-1">
+          <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
+          <span className="text-[11px] font-bold text-cyan-200 truncate">Metrônomo</span>
+        </div>
+        <span className="text-[7.5px] font-mono font-black px-1 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+          CLICK
+        </span>
+      </div>
+
+      {/* PAN */}
+      <div className="flex items-center justify-between text-[9px] font-mono text-zinc-400 mb-1.5 bg-zinc-950/80 px-1.5 py-1 rounded border border-cyan-900/40 flex-shrink-0">
+        <span className="text-[8px] font-bold text-cyan-400">PAN</span>
+        <input
+          type="range" min="-1" max="1" step="0.05" value={pan}
+          onChange={(e) => handlePanChange(parseFloat(e.target.value))}
+          onDoubleClick={() => handlePanChange(0)}
+          className="w-12 h-1 bg-zinc-800 rounded appearance-none cursor-pointer accent-cyan-400"
+          title="Pan (Duplo clique para Centro)"
+        />
+        <span
+          className="font-bold text-cyan-300 w-6 text-right cursor-pointer hover:text-white"
+          onDoubleClick={() => handlePanChange(0)}
+          title="Duplo clique para Centro"
+        >
+          {pan === 0 ? 'C' : pan > 0 ? `R${Math.round(pan * 100)}` : `L${Math.abs(Math.round(pan * 100))}`}
+        </span>
+      </div>
+
+      {/* VOLUME FADER */}
+      <div className="flex-1 flex items-center justify-between px-1 py-1 bg-zinc-950/60 rounded-lg border border-cyan-900/40 relative my-0.5">
+        <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-zinc-500 select-none py-1">
+          <span>+6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-∞</span>
+        </div>
+        <div
+          className="relative h-24 flex items-center justify-center cursor-pointer"
+          onDoubleClick={() => handleVolChange(1.0)}
+          title="Fader de Volume (Duplo clique para 0dB)"
+        >
+          <div className="absolute w-1.5 h-20 bg-zinc-900 rounded-full border border-zinc-800 pointer-events-none" />
+          <input
+            type="range" min="0" max="1.5" step="0.01" value={vol}
+            onChange={(e) => handleVolChange(parseFloat(e.target.value))}
+            onDoubleClick={() => handleVolChange(1.0)}
+            className="studio-fader cursor-pointer accent-cyan-400"
+            title={`Volume: ${Math.round(vol * 100)}%`}
+          />
+        </div>
+        {/* Visual Level Indicator */}
+        <div className="w-2.5 h-24 bg-zinc-950 rounded-full border border-cyan-900/60 overflow-hidden flex flex-col-reverse p-0.5">
+          <div
+            className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-cyan-600 via-cyan-400 to-cyan-200"
+            style={{ height: `${Math.min(100, Math.round(vol * 65))}%` }}
+          />
+        </div>
+      </div>
+
+      {/* dB readout */}
+      <div className="text-center font-mono text-[10px] text-cyan-300 font-bold my-1 flex-shrink-0">
+        {volDb} dB
+      </div>
+
+      {/* Footer note: strictly only volume and pan */}
+      <div className="py-1 text-center border-t border-cyan-950/80 flex items-center justify-center gap-1 text-[8px] font-mono text-cyan-500/70">
+        <span>Canal Auxiliar</span>
+      </div>
     </div>
   );
 };

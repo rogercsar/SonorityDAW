@@ -98,6 +98,8 @@ export function getDefaultDemoProject(): ProjectData {
         isMuted: false,
         isSoloed: false,
         isArmed: false,
+        instrument: 'drums',
+        viPresetId: 'kick-808',
         clips: [
           { id: 'clip-1', trackId: 'track-drums', name: '808 Groove Beat', startTime: 0, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
           { id: 'clip-2', trackId: 'track-drums', name: '808 Groove Beat (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: drumBuffer, peaks: drumPeaks },
@@ -121,6 +123,8 @@ export function getDefaultDemoProject(): ProjectData {
         isMuted: false,
         isSoloed: false,
         isArmed: false,
+        instrument: 'bass',
+        viPresetId: 'sub-bass',
         clips: [
           { id: 'clip-3', trackId: 'track-1', name: 'Analog Sub Bass', startTime: 0, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
           { id: 'clip-4', trackId: 'track-1', name: 'Analog Sub Bass (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: bassBuffer, peaks: bassPeaks },
@@ -144,6 +148,8 @@ export function getDefaultDemoProject(): ProjectData {
         isMuted: false,
         isSoloed: false,
         isArmed: false,
+        instrument: 'synth',
+        viPresetId: 'moog-lead',
         clips: [
           { id: 'clip-5', trackId: 'track-3', name: 'Arpeggiator Motif', startTime: 4, duration: 8, offset: 0, audioBuffer: leadBuffer, peaks: leadPeaks },
         ],
@@ -166,6 +172,8 @@ export function getDefaultDemoProject(): ProjectData {
         isMuted: false,
         isSoloed: false,
         isArmed: false,
+        instrument: 'pad',
+        viPresetId: 'warm-pad',
         clips: [
           { id: 'clip-6', trackId: 'track-4', name: 'Harmonic Texture', startTime: 0, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
           { id: 'clip-7', trackId: 'track-4', name: 'Harmonic Texture (Rep)', startTime: 8, duration: 8, offset: 0, audioBuffer: padBuffer, peaks: padPeaks },
