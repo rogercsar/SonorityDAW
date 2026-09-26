@@ -19,6 +19,8 @@ interface VstEffectSlotProps {
   track: AudioTrack;
   onUpdateTrackPlugins: (trackId: string, plugins: TrackPlugins) => void;
   onOpenScanner?: () => void;
+  isEnabled?: boolean;
+  onToggleEnabled?: (enabled: boolean) => void;
 }
 
 interface EffectPreset {
@@ -73,12 +75,23 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   track,
   onUpdateTrackPlugins,
   onOpenScanner,
+  isEnabled: propIsEnabled,
+  onToggleEnabled,
 }) => {
   const [effects, setEffects] = useState<UserInstrumentRecord[]>([]);
   const [selectedEffectId, setSelectedEffectId] = useState<string>('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('flat');
-  const [isEnabled, setIsEnabled] = useState(true);
+  const [localEnabled, setLocalEnabled] = useState(true);
   const [paramValues, setParamValues] = useState<Record<string, number>>({});
+
+  const isEnabled = propIsEnabled !== undefined ? propIsEnabled : localEnabled;
+  const toggleEnabled = () => {
+    if (onToggleEnabled) {
+      onToggleEnabled(!isEnabled);
+    } else {
+      setLocalEnabled(!localEnabled);
+    }
+  };
 
   // Carrega e escuta plugins de efeito do usuário em tempo real
   useEffect(() => {
@@ -196,10 +209,10 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 
   if (effects.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center p-8 text-center bg-neutral-900/40 rounded-xl border border-neutral-800">
+      <div className="flex flex-col items-center justify-center p-8 text-center bg-zinc-950/60 rounded-2xl border border-zinc-800">
         <Cpu className="w-10 h-10 text-purple-400 opacity-60 mb-3" />
-        <h3 className="text-sm font-bold text-neutral-200">Nenhum Efeito VST Sincronizado</h3>
-        <p className="text-xs text-neutral-400 mt-1 max-w-md">
+        <h3 className="text-sm font-bold text-zinc-200">Nenhum Efeito VST Sincronizado</h3>
+        <p className="text-xs text-zinc-400 mt-1 max-w-md">
           Faça a varredura das pastas locais do seu computador para importar plugins de efeito VST2/VST3 (.dll) com suporte a presets dinâmicos.
         </p>
         {onOpenScanner && (
@@ -219,16 +232,16 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   return (
     <div className="flex flex-col gap-4">
       {/* ── Top Bar do Efeito: Seletores de Plugin e Presets ───────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-neutral-900/80 rounded-xl border border-neutral-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-zinc-950/60 rounded-2xl border border-zinc-800/80">
         <div className="flex items-center gap-3">
           {/* Botão Power / Bypass */}
           <button
             type="button"
-            onClick={() => setIsEnabled(!isEnabled)}
+            onClick={toggleEnabled}
             className={`p-2 rounded-lg border transition-all cursor-pointer ${
               isEnabled
                 ? 'bg-purple-600/30 text-purple-300 border-purple-500 shadow-sm'
-                : 'bg-neutral-800 text-neutral-500 border-neutral-700'
+                : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
             }`}
             title={isEnabled ? 'Plugin VST Ativo (Clique para Bypass)' : 'Plugin em Bypass (Clique para Ativar)'}
           >
@@ -237,14 +250,14 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 
           {/* Seletor de Plugin VST */}
           <div className="flex flex-col">
-            <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider">
+            <span className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">
               Plugin VST Inserido
             </span>
             <div className="relative">
               <select
                 value={selectedEffectId}
                 onChange={(e) => setSelectedEffectId(e.target.value)}
-                className="bg-neutral-950 border border-neutral-750 text-xs font-bold text-neutral-100 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-purple-500"
+                className="bg-zinc-950 border border-zinc-750 text-xs font-bold text-zinc-100 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-purple-500"
               >
                 {effects.map((eff) => (
                   <option key={eff.id} value={eff.id}>
@@ -252,13 +265,13 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3.5 h-3.5 text-neutral-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
           {/* Seletor de Presets */}
           <div className="flex flex-col">
-            <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider flex items-center gap-1">
+            <span className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider flex items-center gap-1">
               <Bookmark className="w-3 h-3 text-purple-400" />
               Seletor de Presets
             </span>
@@ -266,7 +279,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
               <select
                 value={selectedPresetId}
                 onChange={(e) => handleSelectPreset(e.target.value)}
-                className="bg-neutral-950 border border-neutral-750 text-xs font-medium text-purple-300 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-purple-500"
+                className="bg-zinc-950 border border-zinc-750 text-xs font-medium text-purple-300 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-purple-500"
               >
                 {presets.map((preset) => (
                   <option key={preset.id} value={preset.id}>
@@ -274,7 +287,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3.5 h-3.5 text-neutral-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
         </div>
@@ -284,7 +297,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
           <button
             type="button"
             onClick={onOpenScanner}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-neutral-800 hover:bg-neutral-750 text-neutral-300 hover:text-white border border-neutral-700 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-750 text-zinc-300 hover:text-white border border-zinc-700 transition-colors cursor-pointer"
             title="Escanear mais plugins de efeito no computador"
           >
             <FolderSearch className="w-3.5 h-3.5 text-purple-400" />
@@ -295,11 +308,11 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 
       {/* ── Painel de Controles Dinâmicos do Efeito ───────────────────────── */}
       <div
-        className={`p-5 rounded-2xl bg-neutral-950/70 border border-neutral-800/80 transition-opacity ${
-          isEnabled ? 'opacity-100' : 'opacity-40 grayscale'
+        className={`p-5 rounded-2xl bg-zinc-950/70 border border-zinc-800/80 transition-opacity ${
+          isEnabled ? 'opacity-100' : 'opacity-40 grayscale select-none pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-between pb-3 mb-5 border-b border-neutral-850">
+        <div className="flex items-center justify-between pb-3 mb-5 border-b border-zinc-800">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-purple-300">
               {activeEffect?.name || 'Controles de Efeito'}
@@ -309,7 +322,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
             </span>
           </div>
 
-          <span className="text-[11px] text-neutral-400 italic">
+          <span className="text-[11px] text-zinc-400 italic">
             {presets.find((p) => p.id === selectedPresetId)?.description || ''}
           </span>
         </div>

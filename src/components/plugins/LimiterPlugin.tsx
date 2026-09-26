@@ -175,25 +175,26 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
   const set = (patch: Partial<LimiterSettings>) => onChange({ ...settings, ...patch });
 
   return (
-    <div className="space-y-4">
+    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 shadow-xl backdrop-blur-md space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 text-emerald-400" />
-          <span className="text-sm font-bold text-neutral-200">Limiter de Pico</span>
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-900/50 text-emerald-400 font-bold border border-emerald-800">
-            MASTER
+          <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">Limiter de Pico</span>
+          <span className="text-[9px] px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 font-bold border border-emerald-800/50">
+            MASTER OUT
           </span>
         </div>
         <button
+          type="button"
           onClick={() => set({ enabled: !settings.enabled })}
-          className={`transition-colors ${settings.enabled ? 'text-emerald-400' : 'text-neutral-600'}`}
+          className={`transition-colors cursor-pointer ${settings.enabled ? 'text-emerald-400' : 'text-zinc-600'}`}
         >
           {settings.enabled ? <ToggleRight className="w-6 h-6" /> : <ToggleLeft className="w-6 h-6" />}
         </button>
       </div>
 
-      <div className={`transition-opacity ${settings.enabled ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
+      <div className={`transition-opacity ${settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'}`}>
         <div className="flex items-start gap-8">
           {/* Peak Meter */}
           <div className="flex-shrink-0">
@@ -204,17 +205,17 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
           <div className="flex-1 space-y-5">
             {/* dB scale */}
             <div className="flex items-center gap-2">
-              <div className="flex flex-col justify-between text-[9px] text-neutral-600 h-28 text-right pr-1">
+              <div className="flex flex-col justify-between text-[9px] text-zinc-500 h-28 text-right pr-1">
                 {DB_MARKS.map((db) => <span key={db}>{db}</span>)}
               </div>
-              <div className="flex-1 h-28 bg-neutral-900 rounded border border-neutral-800 relative overflow-hidden">
+              <div className="flex-1 h-28 bg-zinc-950 rounded-xl border border-zinc-800/80 relative overflow-hidden">
                 {/* Ceiling indicator */}
                 <div
                   className="absolute left-0 right-0 border-b-2 border-emerald-500/70 border-dashed"
                   style={{ top: `${((0 - settings.ceiling) / 48) * 100}%` }}
                 />
                 <div
-                  className="absolute right-2 text-[9px] font-bold text-emerald-400"
+                  className="absolute right-2 text-[9px] font-bold font-mono text-emerald-400"
                   style={{ top: `${Math.max(0, ((0 - settings.ceiling) / 48) * 100) - 1}%` }}
                 >
                   {settings.ceiling.toFixed(1)}dB
@@ -223,7 +224,7 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
             </div>
 
             {/* Knobs */}
-            <div className="flex justify-around">
+            <div className="flex justify-around bg-zinc-950/40 p-3 rounded-xl border border-zinc-800/60">
               <Knob
                 value={settings.ceiling} min={-12} max={0} label="Ceiling" unit="dB"
                 color="#10b981"

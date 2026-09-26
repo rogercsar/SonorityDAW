@@ -125,29 +125,29 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
   }, [currentSettings.key, currentSettings.scale]);
 
   return (
-    <div className="flex flex-col gap-4 text-neutral-100 select-none">
+    <div className="flex flex-col gap-4 text-zinc-100 select-none">
       {/* ── Top Header / Status Bar ────────────────────────────────────────── */}
-      <div className="flex items-center justify-between p-3 rounded-xl bg-neutral-900/90 border border-neutral-800 shadow-inner">
+      <div className="flex items-center justify-between p-3.5 rounded-2xl bg-zinc-950/60 border border-zinc-800/80 shadow-inner">
         <div className="flex items-center gap-3">
           <div
             className={`p-2 rounded-xl transition-all ${
               currentSettings.enabled
                 ? 'bg-pink-500/20 text-pink-400 border border-pink-500/40 shadow-sm shadow-pink-500/20'
-                : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
+                : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
             }`}
           >
             <Mic2 className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-neutral-100">
+              <h3 className="text-sm font-bold text-white">
                 Studio AutoTune & Pitch Correction
               </h3>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-300 border border-pink-500/30">
                 DSP v3.2 Pro
               </span>
             </div>
-            <p className="text-[11px] text-neutral-400">
+            <p className="text-[11px] text-zinc-400">
               Afinação em tempo real, correção formântica e quantização harmônica de pitch
             </p>
           </div>
@@ -155,15 +155,15 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
 
         {/* Preset Selector & Power Switch */}
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 bg-neutral-950 px-2.5 py-1.5 rounded-lg border border-neutral-800">
+          <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1.5 rounded-xl border border-zinc-800">
             <Sparkles className="w-3.5 h-3.5 text-pink-400" />
             <select
               value={selectedPreset}
               onChange={(e) => handleSelectPreset(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-neutral-200 focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-semibold text-zinc-200 focus:outline-none cursor-pointer"
             >
               {AUTOTUNE_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id} className="bg-neutral-900 text-neutral-200">
+                <option key={preset.id} value={preset.id} className="bg-zinc-900 text-zinc-200">
                   {preset.name}
                 </option>
               ))}
@@ -176,7 +176,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               currentSettings.enabled
                 ? 'bg-pink-600 hover:bg-pink-500 text-white shadow-lg shadow-pink-600/30 border border-pink-400/30'
-                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-400 border border-neutral-700'
+                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700'
             }`}
           >
             <Power className="w-3.5 h-3.5" />
@@ -188,9 +188,9 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
       {/* ── Main Body: Pitch Matrix & DSP Knobs ────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column (5 Cols): Scale & Key Selection + Interactive Note Wheel */}
-        <div className="lg:col-span-5 flex flex-col p-4 rounded-xl bg-neutral-900/60 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-neutral-800/80 pb-2.5">
-            <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+        <div className="lg:col-span-5 flex flex-col p-4 rounded-2xl bg-zinc-950/60 border border-zinc-800/80 space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5">
+            <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
               <Music className="w-3.5 h-3.5 text-pink-400" />
               Tonalidade & Escala
             </span>
@@ -201,7 +201,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
 
           {/* Key Selector */}
           <div>
-            <label className="text-[11px] font-medium text-neutral-400 mb-1.5 block">
+            <label className="text-[11px] font-medium text-zinc-400 mb-1.5 block">
               Tom Fundamental (Key):
             </label>
             <div className="grid grid-cols-6 gap-1">
@@ -212,10 +212,10 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                     key={n}
                     type="button"
                     onClick={() => updateParam('key', n)}
-                    className={`py-1 text-xs font-bold rounded border transition-all ${
+                    className={`py-1 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-pink-600 border-pink-400 text-white shadow-md shadow-pink-600/30'
-                        : 'bg-neutral-950/80 border-neutral-800 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-900'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900'
                     }`}
                   >
                     {n}
@@ -227,7 +227,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
 
           {/* Scale Type */}
           <div>
-            <label className="text-[11px] font-medium text-neutral-400 mb-1.5 block">
+            <label className="text-[11px] font-medium text-zinc-400 mb-1.5 block">
               Tipo de Escala:
             </label>
             <div className="grid grid-cols-4 gap-1">
@@ -241,10 +241,10 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                   key={s.id}
                   type="button"
                   onClick={() => updateParam('scale', s.id as any)}
-                  className={`py-1 text-xs font-semibold rounded border transition-all ${
+                  className={`py-1 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
                     currentSettings.scale === s.id
                       ? 'bg-indigo-600 border-indigo-400 text-white shadow'
-                      : 'bg-neutral-950/80 border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:bg-neutral-900'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900'
                   }`}
                 >
                   {s.label}
@@ -255,10 +255,10 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
 
           {/* Visual Scale Note Matrix */}
           <div>
-            <label className="text-[11px] font-medium text-neutral-400 mb-1.5 block">
+            <label className="text-[11px] font-medium text-zinc-400 mb-1.5 block">
               Notas Ativas na Grade de Afinação:
             </label>
-            <div className="flex items-center gap-1 bg-neutral-950 p-2 rounded-xl border border-neutral-850 justify-between">
+            <div className="flex items-center gap-1 bg-zinc-950 p-2 rounded-xl border border-zinc-800 justify-between">
               {ALL_NOTES.map((n) => {
                 const isActive = activeScaleNotes.has(n);
                 return (
@@ -267,7 +267,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                     className={`flex flex-col items-center justify-center w-7 h-10 rounded-lg text-[11px] font-mono font-bold transition-all border ${
                       isActive
                         ? 'bg-gradient-to-b from-pink-500/30 to-pink-600/20 border-pink-500/60 text-pink-300 shadow-sm'
-                        : 'bg-neutral-900/50 border-neutral-800 text-neutral-600 opacity-40'
+                        : 'bg-zinc-900/50 border-zinc-800 text-zinc-600 opacity-40'
                     }`}
                   >
                     <span>{n}</span>
@@ -284,23 +284,23 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
         </div>
 
         {/* Right Column (7 Cols): Real-time Knobs + Pitch Drift Gauge */}
-        <div className="lg:col-span-7 flex flex-col p-4 rounded-xl bg-neutral-900/60 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between border-b border-neutral-800/80 pb-2.5">
-            <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+        <div className="lg:col-span-7 flex flex-col p-4 rounded-2xl bg-zinc-950/60 border border-zinc-800/80 space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5">
+            <span className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
               <Sliders className="w-3.5 h-3.5 text-pink-400" />
               Controles Dinâmicos de Correção
             </span>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-neutral-400">Correção Formântica:</span>
+              <span className="text-[10px] text-zinc-400">Correção Formântica:</span>
               <button
                 type="button"
                 onClick={() =>
                   updateParam('formantCorrection', !currentSettings.formantCorrection)
                 }
-                className={`text-[10px] font-bold px-2 py-0.5 rounded transition-all ${
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition-all cursor-pointer ${
                   currentSettings.formantCorrection
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
+                    : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
                 }`}
               >
                 {currentSettings.formantCorrection ? 'ON (Vocal Natural)' : 'OFF (Alien Shift)'}
@@ -309,7 +309,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
           </div>
 
           {/* Knobs Grid */}
-          <div className="grid grid-cols-3 gap-3 py-2 items-center justify-items-center">
+          <div className="grid grid-cols-3 gap-3 py-2 items-center justify-items-center bg-zinc-950/40 p-3 rounded-xl border border-zinc-800/60">
             {/* Retune Speed Knob */}
             <div className="flex flex-col items-center">
               <Knob
@@ -322,7 +322,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                 color="#ec4899"
                 onChange={(v) => updateParam('speed', v)}
               />
-              <span className="text-[10px] font-mono text-neutral-400 mt-1">
+              <span className="text-[10px] font-mono text-zinc-400 mt-1">
                 {currentSettings.speed === 0
                   ? '0ms (Hard Snap)'
                   : currentSettings.speed <= 20
@@ -343,7 +343,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                 color="#a855f7"
                 onChange={(v) => updateParam('amount', v)}
               />
-              <span className="text-[10px] font-mono text-neutral-400 mt-1">
+              <span className="text-[10px] font-mono text-zinc-400 mt-1">
                 Intensidade ({currentSettings.amount}%)
               </span>
             </div>
@@ -360,15 +360,15 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
                 color="#06b6d4"
                 onChange={(v) => updateParam('humanize', v)}
               />
-              <span className="text-[10px] font-mono text-neutral-400 mt-1">
+              <span className="text-[10px] font-mono text-zinc-400 mt-1">
                 Vibrato ({currentSettings.humanize}%)
               </span>
             </div>
           </div>
 
           {/* Pitch Deviation Meter / Live Visualizer */}
-          <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-850 space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400">
+          <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800/80 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
               <span>-50 Cents (Flat)</span>
               <span className="text-pink-400 font-bold flex items-center gap-1">
                 <Radio className="w-3 h-3 animate-pulse text-pink-400" />
@@ -378,7 +378,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
             </div>
 
             {/* Visualizer Bar */}
-            <div className="relative w-full h-3 bg-neutral-900 rounded-full overflow-hidden border border-neutral-800">
+            <div className="relative w-full h-3 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
               <div className="absolute top-0 bottom-0 left-1/2 w-0.5 bg-pink-400 z-10 -translate-x-1/2" />
               <div
                 className="h-full bg-gradient-to-r from-cyan-500 via-pink-500 to-indigo-500 rounded-full transition-all duration-300"
@@ -390,7 +390,7 @@ export const AutoTunePlugin: React.FC<AutoTunePluginProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between text-[9px] text-neutral-500 pt-0.5">
+            <div className="flex items-center justify-between text-[9px] text-zinc-500 pt-0.5">
               <span>Algoritmo: YIN Pitch Detection + WSOLA Phase Alignment</span>
               <span>Latência: 1.2ms (Zero-Latency Live Mode)</span>
             </div>

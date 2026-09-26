@@ -90,26 +90,27 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
   const satPct = (settings.drive / 400) * 100;
 
   return (
-    <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-4 shadow-xl backdrop-blur-md">
+    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-800/80 mb-4">
+      <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80 mb-4">
         <div className="flex items-center gap-2">
           <Flame className="w-4 h-4" style={{ color: satColor }} />
-          <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-200">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
             Distorção / Saturador Drive
           </h4>
           {settings.enabled && settings.drive > 200 && (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-900/60 text-red-300 animate-pulse">
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-800 animate-pulse">
               CLIP
             </span>
           )}
         </div>
         <button
+          type="button"
           onClick={() => set({ enabled: !settings.enabled })}
-          className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+          className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
             settings.enabled
-              ? 'bg-rose-600/30 text-rose-300 border border-rose-500/50 shadow-[0_0_10px_rgba(244,63,94,0.2)]'
-              : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
+              ? 'bg-rose-600/20 text-rose-300 border border-rose-500/40 shadow-[0_0_10px_rgba(244,63,94,0.2)]'
+              : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
           }`}
         >
           <Power className="w-3 h-3" />
@@ -117,20 +118,21 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
         </button>
       </div>
 
-      <div className={`space-y-4 transition-opacity ${settings.enabled ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
+      <div className={`space-y-4 transition-opacity ${settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'}`}>
         {/* Mode selector */}
         <div>
-          <p className="text-[10px] text-neutral-500 uppercase tracking-widest mb-2 font-semibold">Modo de Saturação</p>
+          <p className="text-[10px] text-zinc-500 uppercase tracking-widest mb-2 font-semibold">Modo de Saturação</p>
           <div className="flex gap-2">
             {MODES.map((m) => (
               <button
                 key={m.id}
+                type="button"
                 onClick={() => set({ mode: m.id })}
                 title={m.desc}
-                className={`flex-1 py-2 rounded-lg text-[10px] font-bold border transition-all ${
+                className={`flex-1 py-2 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
                   settings.mode === m.id
                     ? 'bg-rose-500/20 border-rose-500 text-rose-300 shadow-sm shadow-rose-900/40'
-                    : 'bg-neutral-900 border-neutral-700 text-neutral-400 hover:border-rose-700 hover:text-neutral-200'
+                    : 'bg-zinc-900 border-zinc-750 text-zinc-400 hover:border-rose-700 hover:text-zinc-200'
                 }`}
               >
                 {m.label}
@@ -143,11 +145,11 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
         <WaveCurve drive={settings.drive} mode={settings.mode} />
 
         {/* Saturation bar + Knobs */}
-        <div className="flex items-center gap-4 bg-neutral-950/40 p-3 rounded-lg border border-neutral-800/60">
+        <div className="flex items-center gap-4 bg-zinc-950/40 p-3 rounded-xl border border-zinc-800/60">
           {/* Saturation VU bar */}
           <div className="flex flex-col items-center gap-1 flex-shrink-0">
-            <p className="text-[9px] uppercase font-bold text-neutral-500 tracking-wider">SAT</p>
-            <div className="w-5 h-24 bg-neutral-900 rounded-full border border-neutral-700 overflow-hidden flex flex-col-reverse">
+            <p className="text-[9px] uppercase font-bold text-zinc-500 tracking-wider">SAT</p>
+            <div className="w-5 h-24 bg-zinc-900 rounded-full border border-zinc-700 overflow-hidden flex flex-col-reverse">
               <div
                 className="w-full rounded-full transition-all duration-100"
                 style={{
@@ -157,7 +159,7 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
                 }}
               />
             </div>
-            <span className="text-[9px] font-mono text-neutral-400">{Math.round(satPct)}%</span>
+            <span className="text-[9px] font-mono text-zinc-400">{Math.round(satPct)}%</span>
           </div>
 
           {/* Knobs */}

@@ -93,7 +93,7 @@ export const Knob: React.FC<KnobProps> = ({
             cy={center}
             r={radius}
             fill="transparent"
-            stroke="#262626"
+            stroke="#27272a"
             strokeWidth={strokeWidth}
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeLinecap="round"
@@ -115,11 +115,11 @@ export const Knob: React.FC<KnobProps> = ({
 
         {/* Knob Body */}
         <div 
-          className="absolute rounded-full bg-gradient-to-b from-neutral-800 to-neutral-900 border border-neutral-700/80 shadow-inner flex items-center justify-center"
+          className="absolute rounded-full bg-gradient-to-b from-zinc-800 to-zinc-900 border border-zinc-700/80 shadow-inner flex items-center justify-center"
           style={{ 
             width: size - 16, 
             height: size - 16,
-            boxShadow: isDragging ? `0 0 10px ${color}40` : 'inset 0 1px 2px rgba(255,255,255,0.1)'
+            boxShadow: isDragging ? `0 0 10px ${color}40` : 'inset 0 1px 2px rgba(255,255,255,0.08)'
           }}
         >
           {/* Indicator Dot/Line */}
@@ -136,10 +136,10 @@ export const Knob: React.FC<KnobProps> = ({
       </div>
 
       {/* Label and Value */}
-      <span className="text-[11px] font-medium text-neutral-400 mt-1 uppercase tracking-wider">{label}</span>
-      <span className="text-[10px] font-mono text-neutral-200 mt-0.5">
+      <span className="text-[10px] font-medium text-zinc-400 mt-1 uppercase tracking-wider">{label}</span>
+      <span className="text-[10px] font-mono text-white mt-0.5">
         {value}
-        <span className="text-neutral-500 ml-0.5">{unit}</span>
+        <span className="text-zinc-500 ml-0.5">{unit}</span>
       </span>
     </div>
   );
