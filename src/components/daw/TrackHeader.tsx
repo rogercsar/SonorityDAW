@@ -264,13 +264,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                   className="block text-[11px] font-bold text-neutral-200 truncate cursor-pointer hover:text-white leading-tight"
                   title="Duplo clique para renomear"
                 >{track.name}</span>
-                {isSelected && (
-                  <span className={`px-1 py-0.2 rounded text-[7.5px] font-black tracking-wider uppercase flex-shrink-0 ${
-                    track.isArmed
-                      ? 'bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse'
-                      : 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/60'
-                  }`}>
-                    {track.isArmed ? '● REC' : 'FOCO'}
+                {isSelected && track.isArmed && (
+                  <span className="px-1 py-0.2 rounded text-[7.5px] font-black tracking-wider uppercase flex-shrink-0 bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse">
+                    ● REC
                   </span>
                 )}
               </div>

@@ -219,16 +219,11 @@ export const Mixer: React.FC<MixerProps> = ({
                     : 'border-neutral-800 bg-neutral-950/70 hover:border-neutral-700 opacity-90 hover:opacity-100 shadow-md'
                 }`}
               >
-                {/* Active Focus / REC Banner */}
-                {isSelected && (
-                  <div className={`flex items-center justify-between px-1.5 py-0.5 mb-1 rounded text-[8px] font-black uppercase tracking-wider flex-shrink-0 border ${
-                    isArmed
-                      ? 'bg-red-950/90 text-red-200 border-red-500/80 animate-pulse'
-                      : 'bg-indigo-950/90 text-indigo-200 border-indigo-500/80'
-                  }`}>
+                {isSelected && isArmed && (
+                  <div className="flex items-center justify-between px-1.5 py-0.5 mb-1 rounded text-[8px] font-black uppercase tracking-wider flex-shrink-0 border bg-red-950/90 text-red-200 border-red-500/80 animate-pulse">
                     <span className="flex items-center gap-1">
-                      <span className={`w-1.5 h-1.5 rounded-full ${isArmed ? 'bg-red-500 shadow-sm shadow-red-400' : 'bg-indigo-400'}`} />
-                      {isArmed ? 'REC ATIVO' : 'EM FOCO'}
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-sm shadow-red-400" />
+                      REC ATIVO
                     </span>
                     <span className="opacity-80 font-mono text-[7.5px]">CH {tracks.indexOf(track) + 1}</span>
                   </div>
@@ -392,11 +387,9 @@ export const Mixer: React.FC<MixerProps> = ({
                 <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
                   <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                   <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
-                  {isSelected && (
-                    <span className={`px-1 py-px rounded text-[7.5px] font-black uppercase tracking-wider flex-shrink-0 ${
-                      isArmed ? 'bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse' : 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/60'
-                    }`}>
-                      {isArmed ? 'REC' : 'FOCO'}
+                  {isSelected && isArmed && (
+                    <span className="px-1 py-px rounded text-[7.5px] font-black uppercase tracking-wider flex-shrink-0 bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse">
+                      REC
                     </span>
                   )}
                 </div>
