@@ -43,10 +43,24 @@ CREATE TABLE IF NOT EXISTS public.projects (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Compatibilidade: adicionar coluna caso tabela já exista
-ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB DEFAULT '{}'::jsonb;
-NOTIFY pgrst, 'reload schema';
+-- Compatibilidade: garantir que user_profiles exista como VIEW apontando para profiles
+DO $$
+BEGIN
+  -- Se user_profiles já existir como tabela física, migra dados e converte para view
+  IF EXISTS (
+    SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'user_profiles'
+  ) THEN
+    INSERT INTO public.profiles (id, full_name, avatar_url)
+    SELECT id, full_name, avatar_url FROM public.user_profiles
+    ON CONFLICT (id) DO NOTHING;
+
+    DROP TABLE public.user_profiles CASCADE;
+  END IF;
+END $$;
+
+DROP VIEW IF EXISTS public.user_profiles CASCADE;
 CREATE OR REPLACE VIEW public.user_profiles AS SELECT * FROM public.profiles;
+
 
 -- ---------------------------------------------------------
 -- 3. TRACKS (Canais / Pistas de Áudio do Projeto)

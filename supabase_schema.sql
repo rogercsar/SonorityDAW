@@ -4,7 +4,7 @@
 -- ============================================================
 
 -- ─── Tabela de perfis de usuário ───────────────────────────
-CREATE TABLE IF NOT EXISTS public.user_profiles (
+CREATE TABLE IF NOT EXISTS public.profiles (
   id          UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name   TEXT,
   avatar_url  TEXT,
@@ -12,26 +12,46 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- RLS: cada usuário acessa apenas o próprio perfil
-ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;
+-- Compatibilidade: migrar se user_profiles existir como tabela física e criar VIEW
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'user_profiles'
+  ) THEN
+    INSERT INTO public.profiles (id, full_name, avatar_url)
+    SELECT id, full_name, avatar_url FROM public.user_profiles
+    ON CONFLICT (id) DO NOTHING;
 
+    DROP TABLE public.user_profiles CASCADE;
+  END IF;
+END $$;
+
+DROP VIEW IF EXISTS public.user_profiles CASCADE;
+CREATE OR REPLACE VIEW public.user_profiles AS SELECT * FROM public.profiles;
+
+-- RLS: cada usuário acessa apenas o próprio perfil
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
 CREATE POLICY "Users can view own profile"
-  ON public.user_profiles FOR SELECT
+  ON public.profiles FOR SELECT
   USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
 CREATE POLICY "Users can insert own profile"
-  ON public.user_profiles FOR INSERT
+  ON public.profiles FOR INSERT
   WITH CHECK (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile"
-  ON public.user_profiles FOR UPDATE
+  ON public.profiles FOR UPDATE
   USING (auth.uid() = id);
 
 -- Trigger: criar perfil automaticamente ao registrar novo usuário
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
-  INSERT INTO public.user_profiles (id, full_name, avatar_url)
+  INSERT INTO public.profiles (id, full_name, avatar_url)
   VALUES (
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.email),
