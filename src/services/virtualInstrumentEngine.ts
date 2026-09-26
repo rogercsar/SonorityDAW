@@ -552,28 +552,20 @@ class VirtualInstrumentEngine {
     const channel = new Tone.Channel({ volume: 0, pan: 0 });
 
     // Isola o áudio na faixa específica conectando direto ao barramento de entrada da track no AudioEngine
-    let connectedToBus = false;
-    try {
-      let inputNode = audioEngine.getTrackInputNode(trackId);
-      if (!inputNode) {
-        const dummyTrack: any = { id: trackId, volume: 1, pan: 0, isMuted: false, isSoloed: false };
-        audioEngine.setupTrack(dummyTrack);
-        inputNode = audioEngine.getTrackInputNode(trackId);
-      }
-      if (inputNode) {
-        try {
-          channel.connect(inputNode);
-          connectedToBus = true;
-        } catch {
-          Tone.connect(channel, inputNode);
-          connectedToBus = true;
-        }
-      }
-    } catch (e) {
-      console.warn('[VirtualInstrumentEngine] Fallback para Tone.Destination:', e);
+    let inputNode = audioEngine.getTrackInputNode(trackId);
+    if (!inputNode) {
+      const dummyTrack: any = { id: trackId, volume: 1, pan: 0, isMuted: false, isSoloed: false, clips: [] };
+      audioEngine.setupTrack(dummyTrack);
+      inputNode = audioEngine.getTrackInputNode(trackId);
     }
-    if (!connectedToBus) {
-      channel.toDestination();
+    if (inputNode) {
+      try {
+        channel.connect(inputNode);
+      } catch {
+        Tone.connect(channel, inputNode);
+      }
+    } else {
+      console.warn(`[VirtualInstrumentEngine] Não foi possível conectar a trilha ${trackId} a um inputNode isolado.`);
     }
 
     const meter = new Tone.Meter();
@@ -769,6 +761,11 @@ class VirtualInstrumentEngine {
 
   /** Envia Note On para o instrumento da faixa */
   noteOn(trackId: string, midiNote: number, velocity = 100) {
+    if (!trackId) {
+      console.warn('[VirtualInstrumentEngine] noteOn rejeitado: trackId é obrigatório para isolamento da faixa.');
+      return;
+    }
+
     if (Tone.context.state !== 'running') {
       Tone.start().catch(() => {});
       Tone.context.resume().catch(() => {});
@@ -776,6 +773,14 @@ class VirtualInstrumentEngine {
 
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.synth) return;
+
+    // Assegura que o canal do instrumento está conectado ao inputNode isolado da trilha
+    const inputNode = audioEngine.getTrackInputNode(trackId);
+    if (inputNode) {
+      try {
+        vi.channel.connect(inputNode);
+      } catch {}
+    }
 
     this.notifyNoteEvent(trackId, midiNote, true);
 
@@ -835,6 +840,7 @@ class VirtualInstrumentEngine {
 
   /** Envia Note Off para o instrumento da faixa */
   noteOff(trackId: string, midiNote: number) {
+    if (!trackId) return;
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.synth) return;
 

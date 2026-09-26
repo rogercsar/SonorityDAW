@@ -14,17 +14,20 @@ import { UiSchema, UiControl, UserInstrumentRecord } from '../../types/companion
 import { Knob } from './Knob';
 import { MiniKeyboard } from './MiniKeyboard';
 import * as Tone from 'tone';
+import { audioEngine } from '../../services/audioEngine';
 
 interface DynamicInstrumentModalProps {
   instrument: UserInstrumentRecord | { ui_schema: UiSchema; name?: string; id?: string };
   onClose: () => void;
   onSaveParams?: (params: Record<string, number | boolean | string>) => void;
+  trackId?: string;
 }
 
 export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
   instrument,
   onClose,
   onSaveParams,
+  trackId,
 }) => {
   const schema = instrument.ui_schema;
   const instrumentName = (instrument as UserInstrumentRecord).name || schema.plugin_name || 'VST Plugin';
@@ -54,14 +57,25 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
   const [synthNode, setSynthNode] = useState<Tone.PolySynth | null>(null);
   const [filterNode, setFilterNode] = useState<Tone.Filter | null>(null);
 
-  // Inicializa o sintetizador Web Audio para preview sonoro em tempo real
+  // Inicializa o sintetizador Web Audio para preview sonoro isolado na trilha
   useEffect(() => {
     const filter = new Tone.Filter({
       frequency: 2500,
       type: 'lowpass',
       rolloff: -24,
       Q: 1.5,
-    }).toDestination();
+    });
+
+    if (trackId) {
+      const inputNode = audioEngine.getTrackInputNode(trackId);
+      if (inputNode) {
+        try {
+          filter.connect(inputNode);
+        } catch {
+          Tone.connect(filter, inputNode);
+        }
+      }
+    }
 
     const poly = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'sawtooth' },

@@ -646,6 +646,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       {activeDynamicInstrument && (
         <DynamicInstrumentModal
           instrument={activeDynamicInstrument}
+          trackId={track.id}
           onClose={() => setActiveDynamicInstrument(null)}
         />
       )}

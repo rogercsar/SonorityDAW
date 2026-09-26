@@ -266,7 +266,7 @@ export function App() {
           virtualInstrumentEngine.noteOff(targetTrack.id, note);
           return;
         }
-        audioEngine.playMidiNoteOff(note);
+        audioEngine.playMidiNoteOff(note, targetTrack.id);
       }
     },
     [project.tracks, selectedTrackId, activeVITrack]

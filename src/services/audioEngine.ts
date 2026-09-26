@@ -50,7 +50,8 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
-  private activeMidiVoices: Map<number, ActiveMidiVoice> = new Map();
+  // Mapa de vozes ativas isolado estritamente por trilha: trackId -> (midiNote -> voice)
+  private activeMidiVoices: Map<string, Map<number, ActiveMidiVoice>> = new Map();
   private noiseBuffer: AudioBuffer | null = null;
   
   private isPlaying: boolean = false;
@@ -184,6 +185,8 @@ export class AudioEngine {
     const existing = this.trackNodesMap.get(trackId);
     if (!existing) return;
     try {
+      this.allMidiNotesOff(trackId);
+      this.activeMidiVoices.delete(trackId);
       existing.activeSources?.forEach((s) => {
         try { s.stop(); s.disconnect(); } catch {}
       });
@@ -1373,25 +1376,45 @@ export class AudioEngine {
   }
 
   // --- Real-time MIDI Polyphonic Synthesizer ---
-  public playMidiNoteOn(note: number, velocity: number = 100, targetTrackId?: string, instrument?: InstrumentType) {
+  public playMidiNoteOn(note: number, velocity: number = 100, targetTrackId: string, instrument?: InstrumentType) {
     this.init();
     const ctx = this.getContext();
     if (!ctx) return;
+
+    if (!targetTrackId) {
+      console.warn('[AudioEngine] playMidiNoteOn rejeitado: targetTrackId é obrigatório para isolamento estrito de canais.');
+      return;
+    }
 
     // Convert MIDI note number to frequency (A4 = 69 = 440Hz)
     const freq = 440 * Math.pow(2, (note - 69) / 12);
     const velFactor = Math.max(0.05, Math.min(1.0, velocity / 127));
 
-    // Release existing voice for this note if still sounding
-    if (this.activeMidiVoices.has(note)) {
-      this.playMidiNoteOff(note);
+    // Obtém ou inicializa o mapa de vozes ativas exclusivo da trilha
+    let trackVoices = this.activeMidiVoices.get(targetTrackId);
+    if (!trackVoices) {
+      trackVoices = new Map<number, ActiveMidiVoice>();
+      this.activeMidiVoices.set(targetTrackId, trackVoices);
     }
 
-    // Determine target destination (track input bus if available, otherwise master)
-    let destination: AudioNode = this.masterGain!;
-    if (targetTrackId && this.trackNodesMap.has(targetTrackId)) {
-      destination = this.trackNodesMap.get(targetTrackId)!.inputNode;
+    // Release existing voice for this note if still sounding on this specific track
+    if (trackVoices.has(note)) {
+      this.playMidiNoteOff(note, targetTrackId);
     }
+
+    // Determine target destination (EXCLUSIVAMENTE o nó de entrada isolado da trilha)
+    let trackNodes = this.trackNodesMap.get(targetTrackId);
+    if (!trackNodes) {
+      this.setupTrack({ id: targetTrackId, volume: 1.0, pan: 0, isMuted: false, isSoloed: false, clips: [] } as any);
+      trackNodes = this.trackNodesMap.get(targetTrackId);
+    }
+
+    if (!trackNodes?.inputNode) {
+      console.warn(`[AudioEngine] Faixa ${targetTrackId} não possui inputNode configurado. Sinal ignorado para evitar vazamento.`);
+      return;
+    }
+
+    const destination: AudioNode = trackNodes.inputNode;
 
     const now = ctx.currentTime;
     const voiceGain = ctx.createGain();
@@ -1855,11 +1878,11 @@ export class AudioEngine {
       }
     }
 
-    // ── Conexão com o destino da faixa e com o gravador de instrumento ──
+    // ── Conexão EXCLUSIVA com o inputNode da trilha ──
     voiceGain.connect(destination);
 
-    // Se a DAW estiver gravando instrumento virtual, conecta diretamente ao canal gravador isolado
-    if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus) {
+    // Se a DAW estiver gravando instrumento virtual nesta mesma trilha, conecta também ao canal gravador isolado
+    if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus && this.instrumentRecordingTrackId === targetTrackId) {
       try {
         voiceGain.connect(this.instrumentRecordingBus);
       } catch (err) {
@@ -1867,8 +1890,8 @@ export class AudioEngine {
       }
     }
 
-    // Armazenar voz ativa
-    this.activeMidiVoices.set(note, {
+    // Armazenar voz ativa no mapa exclusivo da trilha
+    trackVoices.set(note, {
       gain: voiceGain,
       stopNodes,
       disconnectNodes,
@@ -1876,32 +1899,71 @@ export class AudioEngine {
     });
   }
 
-  public playMidiNoteOff(note: number) {
-    const voice = this.activeMidiVoices.get(note);
-    if (!voice || !this.ctx) return;
+  public playMidiNoteOff(note: number, targetTrackId?: string) {
+    if (!this.ctx) return;
 
-    const ctx = this.ctx;
-    const releaseTime = voice.releaseTime ?? 0.15;
-    voice.gain.gain.cancelScheduledValues(ctx.currentTime);
-    voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), ctx.currentTime);
-    voice.gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + releaseTime);
+    const stopVoice = (voice: ActiveMidiVoice) => {
+      const ctx = this.ctx!;
+      const releaseTime = voice.releaseTime ?? 0.15;
+      voice.gain.gain.cancelScheduledValues(ctx.currentTime);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), ctx.currentTime);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + releaseTime);
 
-    const stopTime = ctx.currentTime + releaseTime + 0.02;
-    for (const node of voice.stopNodes) {
-      try {
-        node.stop?.(stopTime);
-      } catch {}
-    }
-
-    setTimeout(() => {
-      for (const node of voice.disconnectNodes) {
+      const stopTime = ctx.currentTime + releaseTime + 0.02;
+      for (const node of voice.stopNodes) {
         try {
-          node.disconnect();
+          node.stop?.(stopTime);
         } catch {}
       }
-    }, (releaseTime + 0.08) * 1000);
 
-    this.activeMidiVoices.delete(note);
+      setTimeout(() => {
+        for (const node of voice.disconnectNodes) {
+          try {
+            node.disconnect();
+          } catch {}
+        }
+      }, (releaseTime + 0.08) * 1000);
+    };
+
+    if (targetTrackId) {
+      const trackVoices = this.activeMidiVoices.get(targetTrackId);
+      if (trackVoices) {
+        const voice = trackVoices.get(note);
+        if (voice) {
+          stopVoice(voice);
+          trackVoices.delete(note);
+        }
+      }
+    } else {
+      // Se targetTrackId não for especificado, desliga em todas as trilhas onde esta nota estiver ativa
+      this.activeMidiVoices.forEach((trackVoices) => {
+        const voice = trackVoices.get(note);
+        if (voice) {
+          stopVoice(voice);
+          trackVoices.delete(note);
+        }
+      });
+    }
+  }
+
+  public allMidiNotesOff(targetTrackId?: string) {
+    if (targetTrackId) {
+      const trackVoices = this.activeMidiVoices.get(targetTrackId);
+      if (trackVoices) {
+        for (const note of Array.from(trackVoices.keys())) {
+          this.playMidiNoteOff(note, targetTrackId);
+        }
+        trackVoices.clear();
+      }
+    } else {
+      for (const [tId, trackVoices] of this.activeMidiVoices.entries()) {
+        for (const note of Array.from(trackVoices.keys())) {
+          this.playMidiNoteOff(note, tId);
+        }
+        trackVoices.clear();
+      }
+      this.activeMidiVoices.clear();
+    }
   }
 }
 
