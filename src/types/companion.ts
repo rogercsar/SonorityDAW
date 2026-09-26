@@ -114,3 +114,68 @@ export interface ScanOptions {
   scanWavSamples?: boolean;
   recursive?: boolean;
 }
+
+export function isPluginInstrument(item: {
+  category?: string;
+  format?: string;
+  name?: string;
+  file_name?: string;
+}): boolean {
+  if (!item) return false;
+  const name = `${item.name || ''} ${item.file_name || ''}`.toLowerCase();
+  const format = (item.format || '').toLowerCase();
+  const cat = (item.category || '').toLowerCase();
+
+  // Explicit formats that are always instruments
+  if (format === 'soundfont' || format === 'sample_pack') return true;
+
+  // Specific instrument categories
+  if (cat === 'synth' || cat === 'drums' || cat === 'instrument') return true;
+
+  // Keyword check for known instrument types / synth names
+  const instrumentKeywords = [
+    'synth', 'vital', 'sforzando', 'sfz', 'sf2', 'piano', 'keys', 'rhodes',
+    'organ', 'string', 'brass', 'flute', 'bass', 'guitar', 'drum', 'kit',
+    '808', '909', 'sampler', 'kontakt', 'omnisphere', 'nexus', 'spire',
+    'sylenth', 'diva', 'zebra', 'wav', 'flac', 'rompler', 'vsti', 'instrument'
+  ];
+
+  if (instrumentKeywords.some((kw) => name.includes(kw))) {
+    return true;
+  }
+
+  // If category is other/custom, but not effect
+  return cat !== 'effect';
+}
+
+export function isPluginEffect(item: {
+  category?: string;
+  format?: string;
+  name?: string;
+  file_name?: string;
+}): boolean {
+  if (!item) return false;
+  const format = (item.format || '').toLowerCase();
+  if (format === 'soundfont' || format === 'sample_pack') return false;
+
+  const name = `${item.name || ''} ${item.file_name || ''}`.toLowerCase();
+  const cat = (item.category || '').toLowerCase();
+
+  const effectKeywords = [
+    'verb', 'reverb', 'delay', 'echo', 'chorus', 'flanger', 'phaser', 'eq',
+    'equalizer', 'filter', 'q3', 'nova', 'compressor', 'comp', 'limiter',
+    'limit', 'gate', 'saturation', 'distort', 'overdrive', 'autotune', 'tune',
+    'pitch', 'mastering', 'maximizer', 'clipper', 'valhalla', 'fabfilter', 'tdr'
+  ];
+
+  if (effectKeywords.some((kw) => name.includes(kw))) {
+    return true;
+  }
+
+  if (cat === 'effect' && !isPluginInstrument(item)) {
+    return true;
+  }
+
+  return false;
+}
+

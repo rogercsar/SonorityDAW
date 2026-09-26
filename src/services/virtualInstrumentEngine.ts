@@ -508,6 +508,7 @@ export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
 
 class VirtualInstrumentEngine {
   private activeInstruments: Map<string, ActiveVI> = new Map(); // trackId -> ActiveVI
+  private activeTrackNotes: Map<string, Map<number, number>> = new Map(); // trackId -> (midiNote -> timestamp)
   private isStarted = false;
   private noteListeners: Set<(trackId: string, note: number, isNoteOn: boolean) => void> = new Set();
 
@@ -553,8 +554,13 @@ class VirtualInstrumentEngine {
     // Isola o áudio na faixa específica conectando direto ao barramento de entrada da track no AudioEngine
     let connectedToBus = false;
     try {
-      const inputNode = audioEngine.getTrackInputNode(trackId);
-      if (inputNode && (Tone.context as any).rawContext === audioEngine.getContext()) {
+      let inputNode = audioEngine.getTrackInputNode(trackId);
+      if (!inputNode) {
+        const dummyTrack: any = { id: trackId, volume: 1, pan: 0, isMuted: false, isSoloed: false };
+        audioEngine.setupTrack(dummyTrack);
+        inputNode = audioEngine.getTrackInputNode(trackId);
+      }
+      if (inputNode) {
         Tone.connect(channel, inputNode);
         connectedToBus = true;
       }
@@ -594,7 +600,7 @@ class VirtualInstrumentEngine {
           },
           volume: -8,
         } as any);
-        (synth as Tone.PolySynth).maxPolyphony = voices;
+        (synth as Tone.PolySynth).maxPolyphony = Math.max(32, voices || 32);
         synth.connect(filter);
 
         // Store filter reference for real-time parameter updates
@@ -623,7 +629,7 @@ class VirtualInstrumentEngine {
           },
           volume: -8,
         } as any);
-        synth.maxPolyphony = voices;
+        synth.maxPolyphony = Math.max(32, voices || 32);
         synth.connect(channel);
         break;
       }
@@ -648,7 +654,7 @@ class VirtualInstrumentEngine {
           },
           volume: -8,
         } as any);
-        synth.maxPolyphony = voices;
+        synth.maxPolyphony = Math.max(32, voices || 32);
         synth.connect(channel);
         break;
       }
@@ -729,7 +735,7 @@ class VirtualInstrumentEngine {
           },
           volume: -8,
         } as any);
-        (synth as Tone.PolySynth).maxPolyphony = voices;
+        (synth as Tone.PolySynth).maxPolyphony = Math.max(32, voices || 32);
         synth.connect(wtFilter);
 
         // Store filter reference
@@ -779,7 +785,43 @@ class VirtualInstrumentEngine {
       } else if (vi.synth instanceof Tone.MembraneSynth || vi.synth instanceof Tone.MetalSynth) {
         vi.synth.triggerAttack(freq, Tone.now(), vel);
       } else if (vi.synth instanceof Tone.PolySynth) {
-        vi.synth.triggerAttack(freq, Tone.now(), vel);
+        let trackNotes = this.activeTrackNotes.get(trackId);
+        if (!trackNotes) {
+          trackNotes = new Map<number, number>();
+          this.activeTrackNotes.set(trackId, trackNotes);
+        }
+
+        const now = Tone.now();
+
+        // Se a mesma nota já estiver soando nesta faixa, corta a voz anterior para não duplicar alocação
+        if (trackNotes.has(midiNote)) {
+          try {
+            vi.synth.triggerRelease(freq, now);
+          } catch {}
+          trackNotes.delete(midiNote);
+        }
+
+        // Voice Stealing: se aproximar do limite de polifonia (>= 28 vozes ativas), rouba a nota mais antiga
+        if (trackNotes.size >= 28) {
+          let oldestNote = -1;
+          let oldestTime = Infinity;
+          for (const [n, time] of trackNotes.entries()) {
+            if (time < oldestTime) {
+              oldestTime = time;
+              oldestNote = n;
+            }
+          }
+          if (oldestNote !== -1) {
+            try {
+              const oldFreq = Tone.Frequency(oldestNote, 'midi').toFrequency();
+              vi.synth.triggerRelease(oldFreq, now);
+            } catch {}
+            trackNotes.delete(oldestNote);
+          }
+        }
+
+        trackNotes.set(midiNote, Date.now());
+        vi.synth.triggerAttack(freq, now, vel);
       }
     } catch (e) {
       // Polyphony limit hit — ignore
@@ -792,6 +834,11 @@ class VirtualInstrumentEngine {
     if (!vi || !vi.synth) return;
 
     this.notifyNoteEvent(trackId, midiNote, false);
+
+    const trackNotes = this.activeTrackNotes.get(trackId);
+    if (trackNotes) {
+      trackNotes.delete(midiNote);
+    }
 
     const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
     try {
@@ -1006,12 +1053,14 @@ class VirtualInstrumentEngine {
   /** Panic: desliga notas de uma faixa ou de todas as faixas */
   allNotesOff(targetTrackId?: string) {
     if (targetTrackId) {
+      this.activeTrackNotes.delete(targetTrackId);
       const vi = this.activeInstruments.get(targetTrackId);
       if (vi?.synth instanceof Tone.PolySynth) {
         try { vi.synth.releaseAll(); } catch {}
       }
       return;
     }
+    this.activeTrackNotes.clear();
     for (const [, vi] of this.activeInstruments) {
       try {
         if (vi.synth instanceof Tone.PolySynth) {

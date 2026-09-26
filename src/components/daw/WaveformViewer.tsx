@@ -51,10 +51,10 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
 
     const midY = height / 2;
 
-    // ── Use pre-calculated peaks if available (high-performance, zero UI-blocking) ──
-    let resolvedPeaks: number[] = peaks && peaks.length > 0 ? peaks : [];
+    // ── Resolve peaks (prefer audioBuffer if available for pixel-perfect zoom, otherwise peaks array) ──
+    let resolvedPeaks: number[] = [];
 
-    if (resolvedPeaks.length === 0 && audioBuffer && audioBuffer.numberOfChannels > 0) {
+    if (audioBuffer && audioBuffer.numberOfChannels > 0) {
       const numChannels = Math.min(audioBuffer.numberOfChannels, 2);
       const sampleRate = audioBuffer.sampleRate;
       const bufferDuration = audioBuffer.duration;
@@ -66,7 +66,7 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
       const endSample = Math.min(audioBuffer.length, Math.ceil(endSec * sampleRate));
       const totalSamples = Math.max(1, endSample - startSample);
 
-      const numBars = Math.min(Math.max(64, Math.round(width)), 800);
+      const numBars = Math.min(Math.max(48, Math.round(width / 2.5)), 600);
       const samplesPerBar = totalSamples / numBars;
       const step = Math.max(1, Math.floor(samplesPerBar / 25));
 
@@ -88,6 +88,8 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
         }
         resolvedPeaks[i] = maxVal;
       }
+    } else if (peaks && peaks.length > 0) {
+      resolvedPeaks = peaks;
     }
 
     // ── Fallback if no peaks ─────────────────────────────────────────────────
@@ -102,6 +104,14 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
       ctx.setLineDash([]);
       return;
     }
+
+    // ── Studio Dynamic Peak Normalization ────────────────────────────────────
+    // Ensures recorded takes and uploaded tracks both display with optimal visual headroom
+    let maxObservedPeak = 0;
+    for (let i = 0; i < resolvedPeaks.length; i++) {
+      if (resolvedPeaks[i] > maxObservedPeak) maxObservedPeak = resolvedPeaks[i];
+    }
+    const normFactor = maxObservedPeak > 0.02 ? Math.min(3.0, 0.92 / maxObservedPeak) : 1.0;
 
     // ── Parse Color ──────────────────────────────────────────────────────────
     const parseColor = (col: string): [number, number, number] => {
@@ -136,9 +146,8 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
 
     // ── Crisp Waveform Bars ──────────────────────────────────────────────────
     const numBarsToRender = resolvedPeaks.length;
-    const barWidth = Math.max(1.0, (width / numBarsToRender) * 0.7);
-    const gap = Math.max(0.3, (width / numBarsToRender) * 0.3);
     const step = width / numBarsToRender;
+    const barWidth = Math.max(1.2, step * 0.72);
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -150,7 +159,7 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
     ctx.beginPath();
     for (let i = 0; i < numBarsToRender; i++) {
       const x = i * step + step / 2;
-      const peakVal = Math.max(0.01, resolvedPeaks[i]);
+      const peakVal = Math.min(1.0, Math.max(0.015, resolvedPeaks[i] * normFactor));
       const amplitude = peakVal * (height * 0.46);
       const yTop = Math.max(barWidth / 2, midY - amplitude);
       const yBottom = Math.min(height - barWidth / 2, midY + amplitude);
@@ -166,9 +175,6 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
     ctx.moveTo(0, midY);
     ctx.lineTo(width, midY);
     ctx.stroke();
-
-    // suppress unused warning for gap variable
-    void gap;
   }, [peaks, audioBuffer, offset, duration, color, width, height]);
 
   return (

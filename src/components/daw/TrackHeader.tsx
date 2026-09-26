@@ -4,7 +4,9 @@ import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw'
 import { Sliders, Mic, Trash2, Disc, MoreVertical, ChevronDown, GripVertical } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 import { audioEngine } from '../../services/audioEngine';
-import { VI_PRESETS } from '../../services/virtualInstrumentEngine';
+import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
+import { userInstrumentsService } from '../../services/userInstrumentsService';
+import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
 
 interface TrackHeaderProps {
   track: AudioTrack;
@@ -38,10 +40,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [micPermission, setMicPermission] = useState<'idle' | 'granted' | 'denied' | 'not_found'>('idle');
   const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
+  const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const pickerBtnRef = useRef<HTMLButtonElement>(null);
   const { showConfirm } = useDialog();
+
+  useEffect(() => {
+    userInstrumentsService.getUserInstruments().then(setUserInstruments);
+    const unsub = userInstrumentsService.onInstrumentsChanged(setUserInstruments);
+    return unsub;
+  }, []);
 
   const openInstrumentPicker = useCallback(() => {
     if (!pickerBtnRef.current) return;
@@ -124,8 +133,15 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   };
 
   const preset = track.instrument ? INSTRUMENT_PRESETS[track.instrument] : null;
+  const allVIPresets = React.useMemo(() => {
+    const userConverted = userInstruments
+      .filter((i) => isPluginInstrument(i))
+      .map(convertUserInstrumentToPreset);
+    return [...VI_PRESETS, ...userConverted];
+  }, [userInstruments]);
+
   const activeVIPreset = track.viPresetId
-    ? VI_PRESETS.find((p) => p.id === track.viPresetId)
+    ? allVIPresets.find((p) => p.id === track.viPresetId)
     : null;
   const panLabel = track.pan === 0 ? 'C'
     : track.pan < 0 ? `L${Math.abs(Math.round(track.pan * 100))}`
@@ -443,7 +459,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                     onMouseDown={(e) => e.stopPropagation()}
                   >
                     <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-indigo-400 border-b border-zinc-800">
-                      Sintetizadores & Instrumentos Virtuais
+                      Sintetizadores & Instrumentos Nativos
                     </div>
                     {VI_PRESETS.map((vp) => (
                       <button
@@ -463,6 +479,37 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                         <span className="text-[8.5px] font-mono text-zinc-500 uppercase">{vp.category}</span>
                       </button>
                     ))}
+
+                    {userInstruments.filter((i) => isPluginInstrument(i)).length > 0 && (
+                      <>
+                        <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-purple-400 border-t border-b border-zinc-800 mt-1">
+                          Plugins VST & Meus Instrumentos
+                        </div>
+                        {userInstruments
+                          .filter((i) => isPluginInstrument(i))
+                          .map((inst) => {
+                            const vp = convertUserInstrumentToPreset(inst);
+                            return (
+                              <button
+                                key={inst.id}
+                                onClick={() => {
+                                  onUpdateTrack({ ...track, viPresetId: inst.id, instrument: undefined });
+                                  setShowInstrumentPicker(false);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 text-[10.5px] flex items-center gap-2 transition-colors ${
+                                  track.viPresetId === inst.id
+                                    ? 'bg-purple-600/30 text-purple-300 font-bold'
+                                    : 'text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                                }`}
+                              >
+                                <span className="text-sm flex-shrink-0">{vp.icon}</span>
+                                <span className="truncate flex-1">{inst.name}</span>
+                                <span className="text-[8.5px] font-mono text-zinc-500 uppercase">{inst.format}</span>
+                              </button>
+                            );
+                          })}
+                      </>
+                    )}
                     <div className="border-t border-zinc-800 my-1" />
                     <button
                       onClick={() => {

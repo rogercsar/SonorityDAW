@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AudioTrack, TrackPlugins } from '../../types/daw';
 import { userInstrumentsService } from '../../services/userInstrumentsService';
-import { UserInstrumentRecord, UiControl } from '../../types/companion';
+import { UserInstrumentRecord, UiControl, isPluginEffect } from '../../types/companion';
 import { Knob } from '../instruments/Knob';
 import {
   Cpu,
@@ -83,9 +83,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   // Carrega e escuta plugins de efeito do usuário em tempo real
   useEffect(() => {
     const updateEffects = (list: UserInstrumentRecord[]) => {
-      const effectList = list.filter(
-        (i) => i.category === 'effect' || i.format === 'vst2' || i.format === 'vst3'
-      );
+      const effectList = list.filter((i) => isPluginEffect(i));
       setEffects(effectList);
       if (effectList.length > 0) {
         setSelectedEffectId((prev) =>

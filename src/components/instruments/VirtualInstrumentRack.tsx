@@ -24,7 +24,7 @@ import {
   FolderSearch,
 } from 'lucide-react';
 import { userInstrumentsService } from '../../services/userInstrumentsService';
-import { UserInstrumentRecord } from '../../types/companion';
+import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
 import { CompanionScannerModal } from './CompanionScannerModal';
 import { DynamicInstrumentModal } from './DynamicInstrumentModal';
 
@@ -54,7 +54,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
 
   // Todos os presets disponíveis (nativos Tone.js + plugins e instrumentos escaneados do usuário)
   const allPresets = useMemo(() => {
-    const userConverted = userInstruments.map(convertUserInstrumentToPreset);
+    const userConverted = userInstruments.filter(isPluginInstrument).map(convertUserInstrumentToPreset);
     return [...VI_PRESETS, ...userConverted];
   }, [userInstruments]);
 
@@ -194,7 +194,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   const categories = useMemo(() => {
     const set = new Set(VI_PRESETS.map((p) => p.category));
     const list = ['all', ...Array.from(set)];
-    const instOnly = userInstruments.filter((i) => i.category !== 'effect');
+    const instOnly = userInstruments.filter((i) => isPluginInstrument(i));
 
     if (instOnly.some((i) => i.category === 'synth' || i.format === 'vst2' || i.format === 'vst3')) {
       if (!list.includes('Sintetizadores')) list.push('Sintetizadores');
@@ -202,7 +202,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     if (instOnly.some((i) => i.format === 'soundfont')) {
       if (!list.includes('SoundFonts')) list.push('SoundFonts');
     }
-    if (instOnly.some((i) => i.category === 'drums')) {
+    if (instOnly.some((i) => i.category === 'drums' || (i.name && i.name.toLowerCase().includes('drum')))) {
       if (!list.includes('Baterias')) list.push('Baterias');
     }
     if (instOnly.length > 0 && !list.includes('Meus VSTs')) {
@@ -227,10 +227,10 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     });
   }, [selectedCategory, searchQuery]);
 
-  // Instrumentos do usuário separados por categoria (Efeitos VST ficam no PluginRack!)
+  // Instrumentos do usuário separados por categoria
   const filteredUserInstruments = useMemo(() => {
     return userInstruments
-      .filter((inst) => inst.category !== 'effect')
+      .filter((inst) => isPluginInstrument(inst))
       .filter((inst) => {
         let matchCat = selectedCategory === 'all' || selectedCategory === 'Meus VSTs';
         if (selectedCategory === 'Sintetizadores') {
@@ -238,7 +238,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
         } else if (selectedCategory === 'SoundFonts') {
           matchCat = inst.format === 'soundfont';
         } else if (selectedCategory === 'Baterias' || selectedCategory === 'Percussão') {
-          matchCat = inst.category === 'drums';
+          matchCat = inst.category === 'drums' || (inst.name && inst.name.toLowerCase().includes('drum'));
         } else if (selectedCategory === 'Teclas') {
           matchCat = inst.category === 'instrument';
         }

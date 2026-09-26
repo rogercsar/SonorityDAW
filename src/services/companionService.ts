@@ -3,6 +3,7 @@ import {
   VstInspectionResult,
   UiSchema,
   ScanOptions,
+  isPluginInstrument,
 } from '../types/companion';
 
 declare global {
@@ -135,23 +136,16 @@ class CompanionService {
       if (ext === 'dll') {
         format = name.toLowerCase().includes('vst3') ? 'vst3' : 'vst2';
         const lower = name.toLowerCase();
-        if (
-          lower.includes('synth') ||
-          lower.includes('piano') ||
-          lower.includes('keys') ||
-          lower.includes('vital') ||
-          lower.includes('serum') ||
-          lower.includes('organ')
-        ) {
-          category = 'synth';
-        } else if (lower.includes('drum') || lower.includes('808') || lower.includes('kit')) {
+        if (lower.includes('drum') || lower.includes('808') || lower.includes('kit')) {
           category = 'drums';
+        } else if (isPluginInstrument({ name, file_name: name, format: 'vst2' })) {
+          category = 'synth';
         } else {
           category = 'effect';
         }
       } else if (ext === 'vst3') {
         format = 'vst3';
-        category = name.toLowerCase().includes('synth') ? 'synth' : 'effect';
+        category = isPluginInstrument({ name, file_name: name, format: 'vst3' }) ? 'synth' : 'effect';
       } else if (ext === 'sf2' || ext === 'sfz') {
         format = 'soundfont';
         category = 'instrument';
@@ -581,7 +575,9 @@ class CompanionService {
 
   private getSimulatedInspectionResult(dllPath: string): VstInspectionResult {
     const fileName = dllPath.split(/[/\\]/).pop() || 'Plugin.dll';
-    const isSynth = fileName.toLowerCase().includes('synth') || fileName.toLowerCase().includes('vital');
+    const isInstrument = isPluginInstrument({ name: fileName, file_name: fileName });
+    const isDrums = fileName.toLowerCase().includes('drum') || fileName.toLowerCase().includes('kit') || fileName.toLowerCase().includes('808');
+    const pluginCategory = isDrums ? 'drums' : isInstrument ? 'synth' : 'effect';
 
     const parameters = [
       {
@@ -713,7 +709,7 @@ class CompanionService {
       vendor: 'Audio Plugin DSP',
       version: '2.4.1',
       unique_id: '56535431',
-      category: isSynth ? 'synth' : 'effect',
+      category: pluginCategory,
       format: 'vst2',
       sections,
       controls,
@@ -727,8 +723,8 @@ class CompanionService {
       vendor: ui_schema.vendor || 'VST Audio',
       version: ui_schema.version || '1.0',
       unique_id: '56535431',
-      category: isSynth ? 'synth' : 'effect',
-      inputs: isSynth ? 0 : 2,
+      category: pluginCategory,
+      inputs: isInstrument ? 0 : 2,
       outputs: 2,
       parameter_count: parameters.length,
       parameters,

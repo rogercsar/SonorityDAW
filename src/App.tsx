@@ -156,21 +156,19 @@ export function App() {
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
       let targetTrack: AudioTrack | undefined;
-      // 1. Prioridade: Se o rack de uma faixa específica estiver aberto, toca nela
-      if (activeVITrack) {
+      // 1. Prioridade Máxima: Faixa explicitamente armada para gravação
+      const armedTrack = project.tracks.find((t) => t.isArmed);
+      if (armedTrack) {
+        targetTrack = armedTrack;
+      } else if (activeVITrack) {
+        // 2. Prioridade: Se o rack de uma faixa estiver aberto e nenhuma armada
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
+      } else if (selectedTrackId) {
+        // 3. Faixa atualmente selecionada pelo usuário
+        targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
       } else {
-        // 2. Prioridade: Faixa explicitamente armada para gravação
-        const armedTrack = project.tracks.find((t) => t.isArmed);
-        if (armedTrack) {
-          targetTrack = armedTrack;
-        } else if (selectedTrackId) {
-          // 3. Prioridade: Faixa atualmente selecionada pelo usuário
-          targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
-        } else {
-          // 4. Fallback: primeira faixa com instrumento virtual
-          targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
-        }
+        // 4. Fallback: primeira faixa com instrumento virtual
+        targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
       }
 
       if (!targetTrack) return;
@@ -207,7 +205,8 @@ export function App() {
       }
 
       if (presetId) {
-        if (!virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
+        const vi = virtualInstrumentEngine.getActiveVI(targetTrack.id);
+        if (!vi || vi.preset.id !== presetId) {
           // Procura nos presets nativos ou no cache de instrumentos escaneados do usuário
           let preset = VI_PRESETS.find((p) => p.id === presetId);
           if (!preset) {
@@ -241,17 +240,15 @@ export function App() {
   const handleMidiNoteOff = useCallback(
     (note: number) => {
       let targetTrack: AudioTrack | undefined;
-      if (activeVITrack) {
+      const armedTrack = project.tracks.find((t) => t.isArmed);
+      if (armedTrack) {
+        targetTrack = armedTrack;
+      } else if (activeVITrack) {
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
+      } else if (selectedTrackId) {
+        targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
       } else {
-        const armedTrack = project.tracks.find((t) => t.isArmed);
-        if (armedTrack) {
-          targetTrack = armedTrack;
-        } else if (selectedTrackId) {
-          targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
-        } else {
-          targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
-        }
+        targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
       }
 
       if (targetTrack) {
@@ -485,7 +482,7 @@ export function App() {
         recordingStartTimeRef.current = recStart;
         setRecordingStartTime(recStart);
 
-        const isInstrumentTrack = Boolean(armedTrack?.instrument);
+        const isInstrumentTrack = Boolean(armedTrack?.instrument || armedTrack?.viPresetId);
         const recResult = await audioEngine.startRecording(
           armedTrack?.inputDeviceId,
           armedTrack?.id,
@@ -523,6 +520,23 @@ export function App() {
     audioEngine.updateSoloMuteRouting(updatedTracks, true);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
     if (activeVITrack?.id === updated.id) setActiveVITrack(updated);
+
+    // Se mudou o instrumento virtual da faixa, carrega imediatamente na engine
+    if (updated.viPresetId) {
+      const vi = virtualInstrumentEngine.getActiveVI(updated.id);
+      if (!vi || vi.preset.id !== updated.viPresetId) {
+        let preset = VI_PRESETS.find((p) => p.id === updated.viPresetId);
+        if (!preset) {
+          const userInst = userInstrumentsService.getLocalCache().find((i) => i.id === updated.viPresetId);
+          if (userInst) {
+            preset = convertUserInstrumentToPreset(userInst);
+          }
+        }
+        if (preset) {
+          virtualInstrumentEngine.loadInstrument(updated.id, preset);
+        }
+      }
+    }
 
     // Isola e sincroniza o ganho de TODAS as faixas na engine de instrumentos virtuais
     const anySoloed = updatedTracks.some((t) => t.isSoloed);

@@ -1,5 +1,11 @@
 import { supabase, isSupabaseConfigured } from './supabase';
-import { UserInstrumentRecord, VstInspectionResult, UiSchema } from '../types/companion';
+import {
+  UserInstrumentRecord,
+  VstInspectionResult,
+  UiSchema,
+  PluginCategory,
+  isPluginInstrument,
+} from '../types/companion';
 
 const USER_INSTRUMENTS_KEY = 'recdaw_user_instruments_local';
 
@@ -245,7 +251,26 @@ class UserInstrumentsService {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          let hasChanges = false;
+          const normalized = parsed.map((item: UserInstrumentRecord) => {
+            const isInst = isPluginInstrument(item);
+            if (isInst && item.category === 'effect') {
+              hasChanges = true;
+              const nameCombined = (item.name + ' ' + (item.file_name || '')).toLowerCase();
+              const isDrums = nameCombined.includes('drum') || nameCombined.includes('kit') || nameCombined.includes('808');
+              return {
+                ...item,
+                category: (isDrums ? 'drums' : 'synth') as PluginCategory,
+              };
+            }
+            return item;
+          });
+          if (hasChanges) {
+            try {
+              localStorage.setItem(USER_INSTRUMENTS_KEY, JSON.stringify(normalized));
+            } catch {}
+          }
+          return normalized;
         }
       }
     } catch {

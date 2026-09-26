@@ -62,6 +62,7 @@ export class AudioEngine {
   private instrumentRecordingTrackId: string | null = null;
   private instrumentRecordingBus: GainNode | null = null;
   private instrumentStreamDestination: MediaStreamAudioDestinationNode | null = null;
+  private connectedTrackInputNode: AudioNode | null = null;
 
   public static readonly RECORDING_PEAK_INTERVAL = 0.05; // 50ms por amostra (20 amostras por segundo)
   
@@ -935,6 +936,19 @@ export class AudioEngine {
       this.recordingAnalyser.smoothingTimeConstant = 0.2;
       bus.connect(this.recordingAnalyser);
 
+      // Conecta o inputNode da pista diretamente ao bus de gravação isolado
+      if (targetTrackId) {
+        const inputNode = this.getTrackInputNode(targetTrackId);
+        if (inputNode) {
+          try {
+            inputNode.connect(bus);
+            this.connectedTrackInputNode = inputNode;
+          } catch (e) {
+            console.warn('[AudioEngine] Could not connect track inputNode to recording bus:', e);
+          }
+        }
+      }
+
       stream = dest.stream;
     } else {
       // ── GRAVAÇÃO DE MICROFONE / ENTRADA FÍSICA DE ÁUDIO ──
@@ -1102,6 +1116,11 @@ export class AudioEngine {
       try {
         this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
       } catch {}
+
+      if (this.connectedTrackInputNode && this.instrumentRecordingBus) {
+        try { this.connectedTrackInputNode.disconnect(this.instrumentRecordingBus); } catch {}
+        this.connectedTrackInputNode = null;
+      }
 
       if (this.instrumentRecordingBus) {
         try { this.instrumentRecordingBus.disconnect(); } catch {}
