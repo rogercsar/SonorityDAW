@@ -785,6 +785,15 @@ export class AudioEngine {
     return Math.max(max, viPeak);
   }
 
+  /**
+   * Returns the raw AnalyserNode for the given track (post-fader, post-gain).
+   * Used by the VU meter hook to call getByteTimeDomainData at 60fps
+   * without touching React state.
+   */
+  public getTrackAnalyser(trackId: string): AnalyserNode | null {
+    return this.trackNodesMap.get(trackId)?.analyserNode ?? null;
+  }
+
   // --- Metronome ---
   public setBpm(bpm: number) {
     this.bpm = bpm;

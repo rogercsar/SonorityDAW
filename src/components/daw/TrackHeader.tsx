@@ -7,6 +7,7 @@ import { audioEngine } from '../../services/audioEngine';
 import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
 import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
+import { TrackVUMeter } from './TrackVUMeter';
 
 interface TrackHeaderProps {
   track: AudioTrack;
@@ -20,6 +21,8 @@ interface TrackHeaderProps {
   isDragging?: boolean;
   onDragStart?: (e: React.DragEvent, trackId: string) => void;
   height?: number;
+  /** Pass `isPlaying || isRecording` — gates the analyser polling loop. */
+  isActive?: boolean;
 }
 
 export const TrackHeader: React.FC<TrackHeaderProps> = ({
@@ -34,6 +37,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   isDragging,
   onDragStart,
   height,
+  isActive = false,
 }) => {
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameVal, setNameVal] = useState(track.name);
@@ -223,8 +227,19 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         >FX</button>
       </div>
 
-      {/* ══ REAL-TIME VU METER (igual ao Master L/R) ══ */}
-      <TrackVuMeter trackId={track.id} isMuted={track.isMuted} />
+
+      {/* ══ REAL-TIME VU METER — Vertical column (60fps canvas, zero re-renders) ══ */}
+      <div
+        className="flex items-center justify-center py-2 px-0.5 bg-zinc-950/70 border-r border-zinc-800/70 flex-shrink-0"
+        title="VU Meter pós-fader em tempo real"
+      >
+        <TrackVUMeter
+          trackId={track.id}
+          isMuted={track.isMuted}
+          isActive={isActive}
+        />
+      </div>
+
 
       {/* ══ RIGHT SECTION: name + enlarged vol/pan + docked instrument ══ */}
       <div className="flex-1 flex flex-col justify-between min-w-0 px-2 py-1.5 h-full overflow-hidden">
@@ -277,7 +292,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
         >
-          {/* VOL slider */}
+          {/* VOL slider + inline VU Meter */}
           <div className="flex items-center gap-1.5">
             <span
               className="text-[9px] font-black text-zinc-400 w-6 flex-shrink-0 tracking-wide cursor-pointer hover:text-white"
@@ -323,6 +338,13 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
               />
             </div>
+            {/* ── Inline Post-Fader VU Meter (60fps canvas, zero React re-renders) ── */}
+            <TrackVUMeter
+              trackId={track.id}
+              isMuted={track.isMuted}
+              isActive={isActive}
+              height={14}
+            />
             <span
               className="text-[10.5px] font-mono text-zinc-200 w-12 text-right flex-shrink-0 tabular-nums font-bold cursor-pointer hover:text-white"
               title={`Volume: ${volDb === '-inf' ? '-inf' : `${volDb} dB`} (${volPct}%) - Duplo clique para 0dB`}
@@ -549,49 +571,3 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   );
 };
 
-// ── Medidor de Volume em Tempo Real do Canal (estilo Master) ─────────────────
-const TrackVuMeter: React.FC<{ trackId: string; isMuted: boolean }> = ({ trackId, isMuted }) => {
-  const barLRef = useRef<HTMLDivElement>(null);
-  const barRRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let animId: number;
-    const update = () => {
-      if (isMuted) {
-        if (barLRef.current) barLRef.current.style.height = '0%';
-        if (barRRef.current) barRRef.current.style.height = '0%';
-      } else {
-        const peak = audioEngine.getTrackPeak(trackId);
-        const peakL = Math.min(100, Math.round(peak * 125));
-        const peakR = Math.min(100, Math.round(peak * 115));
-        if (barLRef.current) barLRef.current.style.height = `${peakL}%`;
-        if (barRRef.current) barRRef.current.style.height = `${peakR}%`;
-      }
-      animId = requestAnimationFrame(update);
-    };
-    animId = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(animId);
-  }, [trackId, isMuted]);
-
-  return (
-    <div
-      className="flex gap-0.5 h-full py-1.5 px-0.5 items-end flex-shrink-0 bg-zinc-950/70 border-r border-zinc-800/70 select-none"
-      title="Medidor de Volume do Canal em Tempo Real (L / R)"
-    >
-      <div className="w-1.5 h-full max-h-24 bg-neutral-950 rounded-full border border-neutral-800/90 overflow-hidden flex flex-col-reverse p-px">
-        <div
-          ref={barLRef}
-          className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
-          style={{ height: '0%' }}
-        />
-      </div>
-      <div className="w-1.5 h-full max-h-24 bg-neutral-950 rounded-full border border-neutral-800/90 overflow-hidden flex flex-col-reverse p-px">
-        <div
-          ref={barRRef}
-          className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500"
-          style={{ height: '0%' }}
-        />
-      </div>
-    </div>
-  );
-};

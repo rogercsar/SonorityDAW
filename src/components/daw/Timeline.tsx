@@ -2147,6 +2147,7 @@ function sliceAudioBuffer(
                       onOpenVI={onOpenVI}
                       onContextMenu={handleOpenContextMenu}
                       onDragStart={handleTrackDragStart}
+                      isActive={isPlaying || isRecording}
                     />
                   </div>
                   {/* Track Height Resize Handle (específico para esta faixa) */}
