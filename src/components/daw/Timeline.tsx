@@ -441,42 +441,59 @@ export const Timeline: React.FC<TimelineProps> = ({
   useEffect(() => {
     pixelsPerSecondRef.current = pixelsPerSecond;
     const curTime = audioEngine.getCurrentTime();
-    const leftPx = `${curTime * pixelsPerSecond}px`;
-    if (playheadRef.current) playheadRef.current.style.left = leftPx;
-    if (rulerPlayheadRef.current) rulerPlayheadRef.current.style.left = leftPx;
+    const positionPx = curTime * pixelsPerSecond;
+    const transformStr = `translateX(${positionPx}px)`;
+    if (playheadRef.current) playheadRef.current.style.transform = transformStr;
+    if (rulerPlayheadRef.current) rulerPlayheadRef.current.style.transform = transformStr;
   }, [pixelsPerSecond]);
 
-  // Subscribe directly to audio engine — move DOM nodes without triggering React renders
+  // 60fps continuous requestAnimationFrame loop updating needle transform and timeDisplay outside React
   useEffect(() => {
+    let rafId: number;
+    let lastFormattedTime = '';
+
     const formatTimeLocal = (seconds: number) => {
       const mins = Math.floor(seconds / 60);
       const secs = Math.floor(seconds % 60);
       const ms = Math.floor((seconds % 1) * 100);
       return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
     };
-    const unsubscribe = audioEngine.addTimeUpdateListener((time) => {
-      const leftPx = `${time * pixelsPerSecondRef.current}px`;
+
+    const updateNeedles = () => {
+      const curTime = audioEngine.getCurrentTime();
+      const positionPx = curTime * pixelsPerSecondRef.current;
+      const transformStr = `translateX(${positionPx}px)`;
+
       if (playheadRef.current) {
-        playheadRef.current.style.left = leftPx;
+        playheadRef.current.style.transform = transformStr;
       }
       if (rulerPlayheadRef.current) {
-        rulerPlayheadRef.current.style.left = leftPx;
+        rulerPlayheadRef.current.style.transform = transformStr;
       }
       if (timeDisplayRef.current) {
-        timeDisplayRef.current.textContent = formatTimeLocal(time);
+        const formatted = formatTimeLocal(curTime);
+        if (formatted !== lastFormattedTime) {
+          timeDisplayRef.current.textContent = formatted;
+          lastFormattedTime = formatted;
+        }
       }
-    });
-    return () => { unsubscribe(); };
+
+      rafId = requestAnimationFrame(updateNeedles);
+    };
+
+    rafId = requestAnimationFrame(updateNeedles);
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Sync playhead DOM when currentTime prop changes (seek, stop, ruler scrub)
+  // Sync playhead DOM immediately when currentTime prop changes (seek, stop, ruler scrub)
   useEffect(() => {
-    const leftPx = `${currentTime * pixelsPerSecondRef.current}px`;
+    const positionPx = currentTime * pixelsPerSecondRef.current;
+    const transformStr = `translateX(${positionPx}px)`;
     if (playheadRef.current) {
-      playheadRef.current.style.left = leftPx;
+      playheadRef.current.style.transform = transformStr;
     }
     if (rulerPlayheadRef.current) {
-      rulerPlayheadRef.current.style.left = leftPx;
+      rulerPlayheadRef.current.style.transform = transformStr;
     }
     if (timeDisplayRef.current) {
       const mins = Math.floor(currentTime / 60);
@@ -2291,10 +2308,10 @@ function sliceAudioBuffer(
             <div
               ref={rulerPlayheadRef}
               className="absolute top-0 bottom-0 pointer-events-none z-30"
-              style={{ left: `${currentTime * pixelsPerSecond}px` }}
+              style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
             >
-              <div className="w-3.5 h-3.5 bg-rose-500 rotate-45 -ml-[6.5px] -mt-1 shadow-md border border-white/70 pointer-events-none" />
-              <div className="w-0.5 h-full bg-rose-500/80 pointer-events-none" />
+              <div className="w-3.5 h-3.5 bg-red-500 rotate-45 -ml-[6.5px] -mt-1 shadow-sm border border-zinc-300/40 pointer-events-none" />
+              <div className="w-px h-full bg-red-500/80 pointer-events-none" />
             </div>
           </div>
 
@@ -2359,12 +2376,12 @@ function sliceAudioBuffer(
             <div
               ref={playheadRef}
               onMouseDown={handleRulerMouseDown}
-              className="absolute top-0 bottom-0 w-0.5 bg-rose-500 z-30 cursor-ew-resize shadow-[0_0_10px_rgba(244,63,94,0.9)]"
-              style={{ left: `${currentTime * pixelsPerSecond}px` }}
+              className="absolute top-0 bottom-0 w-px bg-red-500 z-30 cursor-ew-resize shadow-[0_0_8px_rgba(239,68,68,0.7)]"
+              style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
             >
               {/* Playhead Top Knob Indicator */}
               <div
-                className="w-4 h-4 bg-rose-500 rotate-45 -ml-[7px] -mt-2 shadow-lg rounded-xs cursor-ew-resize transition-transform hover:scale-125 border border-white/50"
+                className="w-3.5 h-3.5 bg-red-500 rotate-45 -ml-[6.5px] -mt-1.5 shadow-sm rounded-xs cursor-ew-resize transition-transform hover:scale-110 border border-zinc-300/40"
                 title="Marcador de reprodução"
               />
             </div>
@@ -2373,7 +2390,7 @@ function sliceAudioBuffer(
             {isMetronomeActive && (
               <div
                 style={{ height: '68px', width: `${timelineWidth}px` }}
-                className="border-b border-cyan-800/40 bg-cyan-950/[0.05] relative overflow-hidden flex items-center select-none"
+                className="border-b border-zinc-900 bg-cyan-500/5 relative overflow-hidden flex items-center select-none"
               >
                 {/* Rhythmic beat pulses visualization along timeline */}
                 {Array.from({ length: totalBars }).map((_, barIdx) => {
@@ -2399,7 +2416,7 @@ function sliceAudioBuffer(
                             className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center gap-1 pointer-events-none"
                             style={{ left: `${beatX}px` }}
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-500/40" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-500/20 text-zinc-500" />
                             <span className="text-[7px] font-mono text-zinc-500">{beatIdx + 2}</span>
                           </div>
                         );
@@ -2435,7 +2452,7 @@ function sliceAudioBuffer(
                         return (
                           <div
                             key={`mini-clip-${clip.id}`}
-                            className="absolute top-1.5 bottom-1.5 rounded-sm opacity-85 hover:opacity-100 border border-white/20 px-1.5 text-[8px] font-mono text-white truncate flex items-center shadow-xs"
+                            className="absolute top-1.5 bottom-1.5 opacity-40 rounded-sm border border-zinc-800/40 text-[8px] font-mono text-zinc-300 font-medium truncate flex items-center shadow-xs px-1.5"
                             style={{
                               left: `${left}px`,
                               width: `${width}px`,
@@ -2448,7 +2465,7 @@ function sliceAudioBuffer(
                         );
                       })}
                     {item.isCollapsed && (
-                      <div className="absolute right-4 text-[10px] text-zinc-400 font-mono bg-zinc-950/80 px-2 py-0.5 rounded border border-white/10 pointer-events-none">
+                      <div className="absolute right-4 text-[10px] text-zinc-400 font-mono bg-zinc-950/80 px-2 py-0.5 rounded border border-zinc-900 pointer-events-none">
                         {item.group.trackIds.length} faixas recolhidas (áudio ativo)
                       </div>
                     )}
@@ -2990,47 +3007,48 @@ function sliceAudioBuffer(
 
       {/* Modal de Exclusão / Desagrupamento do Grupo */}
       {groupToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 backdrop-blur-md p-4 select-none">
+          <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl shadow-black/80 flex flex-col animate-in fade-in zoom-in-95 duration-150">
             {/* Header */}
-            <div className="px-5 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
+            <div className="px-5 py-3.5 border-b border-zinc-900/60 bg-zinc-950/40 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
-                  <Trash2 size={15} />
+                <div className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center justify-center">
+                  <Trash2 size={14} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Gerenciar Exclusão de Grupo</h3>
-                  <p className="text-[11px] text-neutral-400">Grupo "{groupToDelete.name}"</p>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">Gerenciar Exclusão de Grupo</h3>
+                  <p className="text-[10px] text-zinc-500 font-mono">Grupo "{groupToDelete.name}"</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setGroupToDelete(null)}
-                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+                className="p-1 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 transition-colors cursor-pointer"
               >
-                <X size={16} />
+                <X size={15} />
               </button>
             </div>
 
             {/* Content */}
             <div className="p-5 space-y-3">
-              <p className="text-xs text-neutral-300 leading-relaxed">
-                Este grupo possui <strong className="text-white">{groupToDelete.trackIds.length} faixa(s)</strong> vinculadas. Escolha a ação desejada:
+              <p className="text-xs text-zinc-400 leading-relaxed font-mono">
+                Este grupo possui <strong className="text-zinc-200">{groupToDelete.trackIds.length} faixa(s)</strong> vinculadas. Escolha a ação desejada:
               </p>
 
               {/* Opção 1: Desagrupar mantendo faixas */}
               <button
                 type="button"
                 onClick={() => handleExecuteUngroup(groupToDelete.id)}
-                className="w-full p-3 rounded-xl border border-neutral-700 hover:border-violet-500/50 bg-neutral-800/60 hover:bg-neutral-800 transition-all text-left flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-zinc-800 hover:border-zinc-700 bg-zinc-900/40 hover:bg-zinc-900 transition-all text-left flex items-start gap-3 group cursor-pointer"
               >
-                <div className="w-8 h-8 rounded-lg bg-violet-600/20 border border-violet-500/30 flex items-center justify-center shrink-0 mt-0.5 text-violet-400">
-                  <Folder size={16} />
+                <div className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0 mt-0.5 text-zinc-400">
+                  <Folder size={14} />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-white group-hover:text-violet-300 transition-colors">
+                  <div className="text-xs font-semibold text-zinc-200 group-hover:text-zinc-100 transition-colors">
                     Apenas Desagrupar Faixas
                   </div>
-                  <div className="text-[11px] text-neutral-400 mt-0.5 leading-tight">
+                  <div className="text-[10px] text-zinc-500 mt-0.5 font-mono leading-tight">
                     Remove o grupo da sessão, mantendo todas as {groupToDelete.trackIds.length} faixas e gravações intactas na timeline.
                   </div>
                 </div>
@@ -3040,16 +3058,16 @@ function sliceAudioBuffer(
               <button
                 type="button"
                 onClick={() => handleExecuteDeleteGroupAndTracks(groupToDelete.id)}
-                className="w-full p-3 rounded-xl border border-rose-900/40 hover:border-rose-500/60 bg-rose-950/20 hover:bg-rose-950/40 transition-all text-left flex items-start gap-3 group"
+                className="w-full p-3 rounded-xl border border-rose-900/40 hover:border-rose-500/60 bg-rose-950/20 hover:bg-rose-950/40 transition-all text-left flex items-start gap-3 group cursor-pointer"
               >
-                <div className="w-8 h-8 rounded-lg bg-rose-600/20 border border-rose-500/30 flex items-center justify-center shrink-0 mt-0.5 text-rose-400">
-                  <Trash2 size={16} />
+                <div className="w-7 h-7 rounded-lg bg-rose-600/20 border border-rose-500/30 flex items-center justify-center shrink-0 mt-0.5 text-rose-400">
+                  <Trash2 size={14} />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-rose-300 group-hover:text-rose-200 transition-colors">
+                  <div className="text-xs font-semibold text-rose-300 group-hover:text-rose-200 transition-colors">
                     Excluir Grupo e TODAS as Faixas
                   </div>
-                  <div className="text-[11px] text-neutral-400 mt-0.5 leading-tight">
+                  <div className="text-[10px] text-zinc-500 mt-0.5 font-mono leading-tight">
                     Apaga permanentemente o grupo e remove todas as suas {groupToDelete.trackIds.length} faixas e áudios da sessão.
                   </div>
                 </div>
@@ -3057,11 +3075,11 @@ function sliceAudioBuffer(
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-3 border-t border-neutral-800 bg-neutral-950 flex justify-end">
+            <div className="px-5 py-3 border-t border-zinc-900/60 bg-zinc-950/40 flex justify-end">
               <button
                 type="button"
                 onClick={() => setGroupToDelete(null)}
-                className="px-4 py-1.5 text-xs text-neutral-400 hover:text-white rounded-lg transition-colors"
+                className="px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 rounded-lg hover:bg-zinc-900 transition-colors cursor-pointer"
               >
                 Cancelar
               </button>

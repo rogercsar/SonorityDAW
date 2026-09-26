@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { TrackPlugins } from '../../types/daw';
 import { Knob } from './common/Knob';
-import { Activity, Power } from 'lucide-react';
+import { Activity } from 'lucide-react';
 
 interface ParametricEQProps {
   eq: TrackPlugins['eq'];
@@ -59,159 +59,172 @@ export const ParametricEQ: React.FC<ParametricEQProps> = ({ eq, onChange }) => {
   }, [eq]);
 
   return (
-    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 shadow-xl backdrop-blur-md">
+    <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-4 flex flex-col gap-4">
       {/* Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80 mb-4">
+      <div className="flex items-center justify-between pb-3 border-b border-zinc-900/60">
         <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-indigo-400" />
-          <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
+          <Activity className="w-4 h-4 text-zinc-400" />
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
             EQ Paramétrico Pro 3-Band
           </h4>
         </div>
+        {/* Switch de Console Padronizado com LED */}
         <button
           type="button"
           onClick={() => onChange({ ...eq, enabled: !eq.enabled })}
-          className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-            eq.enabled 
-              ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 shadow-[0_0_10px_rgba(99,102,241,0.2)]' 
-              : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-          }`}
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer"
+          title={eq.enabled ? 'Clique para Bypass' : 'Clique para Ativar'}
         >
-          <Power className="w-3 h-3" />
-          {eq.enabled ? 'ATIVO' : 'BYPASS'}
+          <div
+            className={`w-2 h-2 rounded-full transition-all ${
+              eq.enabled
+                ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400'
+                : 'bg-zinc-700/60 border border-zinc-600'
+            }`}
+          />
+          <span className="text-[10px] font-mono uppercase font-bold text-zinc-400">
+            {eq.enabled ? 'POWER' : 'BYPASS'}
+          </span>
         </button>
       </div>
 
-      {/* Visual EQ Response Graph */}
-      <div className="relative w-full h-[110px] bg-zinc-950 rounded-xl border border-zinc-800/80 overflow-hidden mb-4">
-        {/* Frequency Grid Lines */}
-        <div className="absolute inset-0 flex justify-between px-4 pointer-events-none opacity-20">
-          <div className="border-r border-zinc-500 h-full text-[9px] font-mono text-zinc-400 pt-1">100Hz</div>
-          <div className="border-r border-zinc-500 h-full text-[9px] font-mono text-zinc-400 pt-1">1kHz</div>
-          <div className="border-r border-zinc-500 h-full text-[9px] font-mono text-zinc-400 pt-1">10kHz</div>
-        </div>
-        <div className="absolute top-1/2 left-0 right-0 border-b border-zinc-700/40 pointer-events-none" />
-
-        {/* Dynamic Curve */}
-        <svg className="w-full h-full" preserveAspectRatio="none" viewBox="0 0 360 110">
-          <defs>
-            <linearGradient id="eqGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.4" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.0" />
-            </linearGradient>
-          </defs>
-          <path
-            d={`${curvePath} L 360 110 L 0 110 Z`}
-            fill="url(#eqGradient)"
-            opacity={eq.enabled ? 1 : 0.2}
-          />
-          <path
-            d={curvePath}
-            fill="none"
-            stroke={eq.enabled ? '#818cf8' : '#52525b'}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      </div>
-
-      {/* Control Knobs Grid */}
-      <div className="grid grid-cols-3 gap-3 bg-zinc-950/40 p-3 rounded-xl border border-zinc-800/60">
-        {/* Low Band */}
-        <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/60 rounded-xl border border-zinc-800/50">
-          <span className="text-[10px] font-bold text-rose-400 tracking-wider">LOW SHELF</span>
-          <div className="flex items-center gap-3">
-            <Knob
-              label="Gain"
-              value={eq.lowGain}
-              min={-24}
-              max={24}
-              step={0.5}
-              unit="dB"
-              color="#f43f5e"
-              size={50}
-              onChange={(val) => onChange({ ...eq, lowGain: val })}
-            />
-            <Knob
-              label="Freq"
-              value={eq.lowFreq}
-              min={30}
-              max={500}
-              step={5}
-              unit="Hz"
-              color="#f43f5e"
-              size={50}
-              onChange={(val) => onChange({ ...eq, lowFreq: val })}
-            />
+      {/* Visual EQ Response Graph & Controls Container */}
+      <div
+        className={`flex flex-col gap-4 transition-all duration-200 ${
+          eq.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
+        }`}
+      >
+        {/* Visual EQ Response Graph */}
+        <div className="relative w-full h-[110px] bg-zinc-900/40 rounded-xl border border-zinc-900 overflow-hidden">
+          {/* Frequency Grid Lines */}
+          <div className="absolute inset-0 flex justify-between px-4 pointer-events-none opacity-20">
+            <div className="border-r border-zinc-700 h-full text-[9px] font-mono text-zinc-500 pt-1">100Hz</div>
+            <div className="border-r border-zinc-700 h-full text-[9px] font-mono text-zinc-500 pt-1">1kHz</div>
+            <div className="border-r border-zinc-700 h-full text-[9px] font-mono text-zinc-500 pt-1">10kHz</div>
           </div>
+          <div className="absolute top-1/2 left-0 right-0 border-b border-zinc-800/40 pointer-events-none" />
+
+          {/* Dynamic Curve */}
+          <svg className="w-full h-full" preserveAspectRatio="none" viewBox="0 0 360 110">
+            <defs>
+              <linearGradient id="eqGradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#6366f1" stopOpacity="0.25" />
+                <stop offset="100%" stopColor="#6366f1" stopOpacity="0.0" />
+              </linearGradient>
+            </defs>
+            <path
+              d={`${curvePath} L 360 110 L 0 110 Z`}
+              fill="url(#eqGradient)"
+              opacity={eq.enabled ? 1 : 0.2}
+            />
+            <path
+              d={curvePath}
+              fill="none"
+              stroke={eq.enabled ? '#818cf8' : '#52525b'}
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
 
-        {/* Mid Band */}
-        <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/60 rounded-xl border border-zinc-800/50">
-          <span className="text-[10px] font-bold text-indigo-400 tracking-wider">PEAKING MID</span>
-          <div className="flex items-center gap-3">
-            <Knob
-              label="Gain"
-              value={eq.midGain}
-              min={-24}
-              max={24}
-              step={0.5}
-              unit="dB"
-              color="#818cf8"
-              size={50}
-              onChange={(val) => onChange({ ...eq, midGain: val })}
-            />
-            <Knob
-              label="Freq"
-              value={eq.midFreq}
-              min={200}
-              max={8000}
-              step={50}
-              unit="Hz"
-              color="#818cf8"
-              size={50}
-              onChange={(val) => onChange({ ...eq, midFreq: val })}
-            />
-            <Knob
-              label="Q"
-              value={eq.midQ}
-              min={0.2}
-              max={8}
-              step={0.1}
-              unit=""
-              color="#818cf8"
-              size={50}
-              onChange={(val) => onChange({ ...eq, midQ: val })}
-            />
+        {/* Control Knobs Grid */}
+        <div className="grid grid-cols-3 gap-3 bg-zinc-900/10 border border-zinc-900/40 p-3 rounded-xl">
+          {/* Low Band */}
+          <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/30 rounded-xl border border-zinc-900">
+            <span className="text-[10px] font-mono font-medium text-zinc-400 tracking-wider">LOW SHELF</span>
+            <div className="flex items-center gap-3">
+              <Knob
+                label="Gain"
+                value={eq.lowGain}
+                min={-24}
+                max={24}
+                step={0.5}
+                unit="dB"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, lowGain: val })}
+              />
+              <Knob
+                label="Freq"
+                value={eq.lowFreq}
+                min={30}
+                max={500}
+                step={5}
+                unit="Hz"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, lowFreq: val })}
+              />
+            </div>
           </div>
-        </div>
 
-        {/* High Band */}
-        <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/60 rounded-xl border border-zinc-800/50">
-          <span className="text-[10px] font-bold text-cyan-400 tracking-wider">HIGH SHELF</span>
-          <div className="flex items-center gap-3">
-            <Knob
-              label="Gain"
-              value={eq.highGain}
-              min={-24}
-              max={24}
-              step={0.5}
-              unit="dB"
-              color="#06b6d4"
-              size={50}
-              onChange={(val) => onChange({ ...eq, highGain: val })}
-            />
-            <Knob
-              label="Freq"
-              value={eq.highFreq}
-              min={2000}
-              max={18000}
-              step={100}
-              unit="Hz"
-              color="#06b6d4"
-              size={50}
-              onChange={(val) => onChange({ ...eq, highFreq: val })}
-            />
+          {/* Mid Band */}
+          <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/30 rounded-xl border border-zinc-900">
+            <span className="text-[10px] font-mono font-medium text-zinc-400 tracking-wider">PEAKING MID</span>
+            <div className="flex items-center gap-3">
+              <Knob
+                label="Gain"
+                value={eq.midGain}
+                min={-24}
+                max={24}
+                step={0.5}
+                unit="dB"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, midGain: val })}
+              />
+              <Knob
+                label="Freq"
+                value={eq.midFreq}
+                min={200}
+                max={8000}
+                step={50}
+                unit="Hz"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, midFreq: val })}
+              />
+              <Knob
+                label="Q"
+                value={eq.midQ}
+                min={0.2}
+                max={8}
+                step={0.1}
+                unit=""
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, midQ: val })}
+              />
+            </div>
+          </div>
+
+          {/* High Band */}
+          <div className="flex flex-col items-center gap-2 p-2 bg-zinc-900/30 rounded-xl border border-zinc-900">
+            <span className="text-[10px] font-mono font-medium text-zinc-400 tracking-wider">HIGH SHELF</span>
+            <div className="flex items-center gap-3">
+              <Knob
+                label="Gain"
+                value={eq.highGain}
+                min={-24}
+                max={24}
+                step={0.5}
+                unit="dB"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, highGain: val })}
+              />
+              <Knob
+                label="Freq"
+                value={eq.highFreq}
+                min={2000}
+                max={18000}
+                step={100}
+                unit="Hz"
+                color="#6366f1"
+                size={50}
+                onChange={(val) => onChange({ ...eq, highFreq: val })}
+              />
+            </div>
           </div>
         </div>
       </div>

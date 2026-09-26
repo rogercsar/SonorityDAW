@@ -43,7 +43,6 @@ export const Mixer: React.FC<MixerProps> = ({
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [mixerHeight, setMixerHeight] = useState(280);
-  const [trackPeaks, setTrackPeaks] = useState<{ [id: string]: number }>({});
   const [masterPeak, setMasterPeak] = useState<number>(0);
   const [viewMode, setViewMode] = useState<ViewMode>('standard');
 
@@ -130,27 +129,127 @@ export const Mixer: React.FC<MixerProps> = ({
     window.addEventListener('mouseup', handleMouseUp);
   };
 
+  // ── High-Performance Real-Time Canvas VU Meter Loop (Zero React State Re-renders) ──
   useEffect(() => {
     let animId: number;
+    const trackDecayMap = new Map<string, number>();
+    const dataArrayMap = new Map<string, Uint8Array<ArrayBuffer>>();
+
     const updateMeters = () => {
-      const peaks: { [id: string]: number } = {};
-      tracks.forEach((t) => { peaks[t.id] = audioEngine.getTrackPeak(t.id); });
-      setTrackPeaks(peaks);
       setMasterPeak(audioEngine.getMasterPeak());
+
+      const canvasElements = document.querySelectorAll<HTMLCanvasElement>('canvas[data-track-id]');
+      canvasElements.forEach((canvas) => {
+        const trackId = canvas.getAttribute('data-track-id');
+        if (!trackId) return;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const w = canvas.width;
+        const h = canvas.height;
+
+        // 1. Coleta o sinal isolado da trilha (post-fader / post-gain)
+        let rawPeak = 0;
+        const analyser = audioEngine.getTrackNodes(trackId)?.analyserNode || audioEngine.getTrackAnalyser(trackId);
+        if (analyser) {
+          let dataArray = dataArrayMap.get(trackId);
+          if (!dataArray || dataArray.length !== analyser.frequencyBinCount) {
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            dataArrayMap.set(trackId, dataArray);
+          }
+          analyser.getByteTimeDomainData(dataArray);
+          for (let i = 0; i < dataArray.length; i++) {
+            const v = Math.abs(dataArray[i] - 128) / 128;
+            if (v > rawPeak) rawPeak = v;
+          }
+        }
+
+        // Se houver analisador de monitoramento de microfone/entrada quando armada
+        const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
+        if (inputAnalyser) {
+          const binCount = inputAnalyser.frequencyBinCount;
+          const inputData = new Uint8Array(binCount);
+          inputAnalyser.getByteTimeDomainData(inputData);
+          for (let i = 0; i < binCount; i++) {
+            const v = Math.abs(inputData[i] - 128) / 128;
+            if (v > rawPeak) rawPeak = v;
+          }
+        }
+
+        // 2. Smooth Decay de 0.85 para caimento suave por frame
+        const prevLevel = trackDecayMap.get(trackId) || 0;
+        const newLevel = rawPeak > 0
+          ? Math.max(rawPeak, prevLevel * 0.85)
+          : prevLevel * 0.85;
+        const smoothedLevel = Math.min(1.0, Math.max(0, newLevel));
+        trackDecayMap.set(trackId, smoothedLevel);
+
+        // 3. Renderização no Canvas 2D
+        ctx.clearRect(0, 0, w, h);
+
+        // Fundo dark
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.6)';
+        ctx.fillRect(0, 0, w, h);
+
+        const isHorizontal = canvas.getAttribute('data-orientation') === 'horizontal';
+
+        if (isHorizontal) {
+          // Orientação horizontal (modo compacto)
+          if (smoothedLevel > 0.005) {
+            const barW = smoothedLevel * w;
+            const grad = ctx.createLinearGradient(0, 0, w, 0);
+            grad.addColorStop(0, '#10b981');    // Verde (< -12dB)
+            grad.addColorStop(0.63, '#10b981'); // Verde
+            grad.addColorStop(0.64, '#f59e0b'); // Laranja (-12dB a -3dB)
+            grad.addColorStop(0.90, '#f59e0b'); // Laranja
+            grad.addColorStop(0.91, '#ef4444'); // Vermelho (> -3dB)
+            grad.addColorStop(1.0, '#ef4444');  // Vermelho
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, barW, h);
+          }
+        } else {
+          // Orientação vertical (modo padrão): barra sobe da base para o topo
+          if (smoothedLevel > 0.005) {
+            const barH = smoothedLevel * h;
+            const yTop = h - barH;
+
+            // Gradiente 2D de cima para baixo: Vermelho (topo), Laranja (meio), Verde (base)
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, '#ef4444');    // Acima de -3dB (topo)
+            grad.addColorStop(0.10, '#ef4444');
+            grad.addColorStop(0.11, '#f59e0b'); // -12dB a -3dB
+            grad.addColorStop(0.37, '#f59e0b');
+            grad.addColorStop(0.38, '#10b981'); // Abaixo de -12dB (base)
+            grad.addColorStop(1.0, '#10b981');
+
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, yTop, w, barH);
+
+            // Peak cap sutil
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.fillRect(0, yTop, w, 1);
+          }
+        }
+      });
+
       animId = requestAnimationFrame(updateMeters);
     };
+
     animId = requestAnimationFrame(updateMeters);
-    return () => cancelAnimationFrame(animId);
+    return () => {
+      cancelAnimationFrame(animId);
+    };
   }, [tracks]);
 
   if (isCollapsed) {
     return (
-      <div className="h-8 bg-neutral-900 border-t border-neutral-800 px-4 flex items-center justify-between z-20">
-        <div className="flex items-center gap-2 text-xs font-bold text-neutral-300">
+      <div className="h-8 bg-zinc-900 border-t border-zinc-900 px-4 flex items-center justify-between z-20">
+        <div className="flex items-center gap-2 text-xs font-bold text-zinc-300">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
           <span>Console de Mixagem</span>
         </div>
-        <button onClick={() => setIsCollapsed(false)} className="text-neutral-400 hover:text-white p-1" title="Expandir Mixer">
+        <button onClick={() => setIsCollapsed(false)} className="text-zinc-400 hover:text-white p-1" title="Expandir Mixer">
           <ChevronUp className="w-4 h-4" />
         </button>
       </div>
@@ -160,38 +259,38 @@ export const Mixer: React.FC<MixerProps> = ({
   return (
     <div
       style={{ height: `${mixerHeight}px` }}
-      className="bg-neutral-950 border-t border-neutral-800 flex flex-col z-20 shadow-2xl select-none flex-shrink-0"
+      className="bg-zinc-950 border-t border-zinc-900 flex flex-col z-20 shadow-2xl select-none flex-shrink-0"
     >
       {/* Resizer */}
       <div
         onMouseDown={handleStartResize}
         onDoubleClick={() => setMixerHeight(280)}
-        className="h-1.5 w-full bg-neutral-800 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group z-30 flex-shrink-0"
+        className="h-1.5 w-full bg-zinc-900 hover:bg-indigo-500 cursor-row-resize flex items-center justify-center transition-colors group z-30 flex-shrink-0"
         title="Arraste para ajustar a altura (Duplo clique para 280px)"
       >
-        <div className="w-12 h-1 rounded-full bg-neutral-600 group-hover:bg-white transition-colors" />
+        <div className="w-12 h-1 rounded-full bg-zinc-700 group-hover:bg-white transition-colors" />
       </div>
 
       {/* Header */}
-      <div className="h-7 bg-neutral-900/90 border-b border-neutral-800 px-4 flex items-center justify-between flex-shrink-0">
+      <div className="h-7 bg-zinc-950 border-b border-zinc-900 px-4 flex items-center justify-between flex-shrink-0">
         <div className="flex items-center gap-2">
           <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-          <span className="text-xs font-bold tracking-wider text-neutral-300 uppercase">Console de Mixagem</span>
+          <span className="text-xs font-bold tracking-wider text-zinc-300 uppercase">Console de Mixagem</span>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center bg-neutral-800/80 rounded p-0.5 text-[9px] font-semibold text-neutral-400 border border-neutral-700/50">
+          <div className="flex items-center bg-zinc-900/80 rounded p-0.5 text-[9px] font-semibold text-zinc-400 border border-zinc-800">
             <button
               onClick={() => setViewMode('compact')}
-              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'compact' ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'compact' ? 'bg-indigo-600 text-white' : 'hover:text-zinc-200'}`}
               title="Modo Compacto"
             >Compacto</button>
             <button
               onClick={() => setViewMode('standard')}
-              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'standard' ? 'bg-indigo-600 text-white' : 'hover:text-neutral-200'}`}
+              className={`px-1.5 py-0.5 rounded transition-colors ${viewMode === 'standard' ? 'bg-indigo-600 text-white' : 'hover:text-zinc-200'}`}
               title="Modo Padrão"
             >Padrão</button>
           </div>
-          <button onClick={() => setIsCollapsed(true)} className="text-neutral-400 hover:text-white p-1" title="Recolher Mixer">
+          <button onClick={() => setIsCollapsed(true)} className="text-zinc-400 hover:text-white p-1" title="Recolher Mixer">
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
@@ -201,8 +300,6 @@ export const Mixer: React.FC<MixerProps> = ({
       {viewMode === 'standard' ? (
         <div className="flex-1 flex overflow-x-auto p-2 gap-2">
           {tracks.map((track) => {
-            const peak = trackPeaks[track.id] || 0;
-            const peakPercent = Math.min(100, Math.round(peak * 120));
             const volDb = track.isMuted ? '-inf' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
             const isInstrumentTrack = Boolean(track.viPresetId || track.instrument);
             const isSelected = track.id === selectedTrackId;
@@ -214,9 +311,9 @@ export const Mixer: React.FC<MixerProps> = ({
                 className={`w-28 flex-shrink-0 rounded-xl border flex flex-col p-1.5 transition-all cursor-pointer ${
                   isSelected
                     ? isArmed
-                      ? 'border-red-500 ring-2 ring-red-500/80 bg-neutral-900 shadow-2xl shadow-red-950/70 scale-[1.02] z-10'
-                      : 'border-indigo-400 ring-2 ring-indigo-400/80 bg-neutral-900 shadow-2xl shadow-indigo-950/70 scale-[1.02] z-10'
-                    : 'border-neutral-800 bg-neutral-950/70 hover:border-neutral-700 opacity-90 hover:opacity-100 shadow-md'
+                      ? 'border-red-500/70 bg-red-950/30 ring-1 ring-red-500/50 shadow-xl shadow-red-950/40 z-10'
+                      : 'border-indigo-500/50 bg-zinc-900/40 ring-1 ring-indigo-500/40 shadow-xl shadow-indigo-950/40 z-10'
+                    : 'border-zinc-900 bg-zinc-950 hover:border-zinc-800 opacity-95 hover:opacity-100 shadow-md'
                 }`}
               >
                 {isSelected && isArmed && (
@@ -228,10 +325,10 @@ export const Mixer: React.FC<MixerProps> = ({
                     <span className="opacity-80 font-mono text-[7.5px]">CH {tracks.indexOf(track) + 1}</span>
                   </div>
                 )}
-                <div className="flex items-center justify-between border-b border-neutral-800 pb-1 mb-1 flex-shrink-0">
+                <div className="flex items-center justify-between border-b border-zinc-900 pb-1 mb-1 flex-shrink-0">
                   <div className="flex items-center gap-1.5 overflow-hidden flex-1">
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
-                    <span className="text-[10px] font-bold text-neutral-100 truncate" title={track.name}>
+                    <span className="text-[10px] font-bold text-zinc-100 truncate" title={track.name}>
                       {track.name}
                     </span>
                   </div>
@@ -245,7 +342,7 @@ export const Mixer: React.FC<MixerProps> = ({
                         className={`p-1 rounded border transition-colors ${
                           track.viPresetId
                             ? 'bg-indigo-600 text-white border-indigo-400'
-                            : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
+                            : 'bg-zinc-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-zinc-700/60'
                         }`}
                         title="Instrumentos Virtuais"
                       >
@@ -257,15 +354,15 @@ export const Mixer: React.FC<MixerProps> = ({
                         e.stopPropagation();
                         onOpenPlugins(track);
                       }}
-                      className="p-1 rounded bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
+                      className="p-1 rounded bg-zinc-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-zinc-700/60"
                       title="Abrir Rack de Plugins (FX)"
                     >
                       <Sliders className="w-3 h-3" />
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
-                  <span className="text-[8px] font-bold text-neutral-500">PAN</span>
+                <div className="flex items-center justify-between text-[9px] font-mono text-zinc-400 mb-1.5 bg-zinc-900/60 px-1.5 py-1 rounded border border-zinc-850 flex-shrink-0">
+                  <span className="text-[8px] font-bold text-zinc-500">PAN</span>
                   <input
                     type="range" min="-1" max="1" step="0.05" value={track.pan}
                     onChange={(e) => onUpdateTrack({ ...track, pan: parseFloat(e.target.value) })}
@@ -274,15 +371,15 @@ export const Mixer: React.FC<MixerProps> = ({
                     title="Pan (Duplo clique para Centro)"
                   />
                   <span
-                    className="font-bold text-neutral-300 w-6 text-right cursor-pointer hover:text-white"
+                    className="font-bold text-zinc-300 w-6 text-right cursor-pointer hover:text-white"
                     onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, pan: 0 }); }}
                     title="Duplo clique para Centro"
                   >
                     {track.pan === 0 ? 'C' : track.pan > 0 ? `R${Math.round(track.pan * 100)}` : `L${Math.abs(Math.round(track.pan * 100))}`}
                   </span>
                 </div>
-                <div className="flex-1 flex items-center justify-between px-1 py-1 bg-neutral-950/40 rounded-lg border border-neutral-800/60 relative my-0.5">
-                  <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-neutral-500 select-none py-1">
+                <div className="flex-1 flex items-center justify-between px-1 py-1 bg-zinc-900/30 rounded-lg border border-zinc-900 relative my-0.5">
+                  <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-zinc-500 select-none py-1">
                     <span>+6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-∞</span>
                   </div>
                   <div
@@ -290,7 +387,7 @@ export const Mixer: React.FC<MixerProps> = ({
                     onDoubleClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, volume: 1.0 }); }}
                     title="Fader de Volume (Duplo clique para 0dB)"
                   >
-                    <div className="absolute w-1.5 h-20 bg-neutral-950 rounded-full border border-neutral-800 pointer-events-none" />
+                    <div className="absolute w-1.5 h-20 bg-zinc-950 rounded-full border border-zinc-800 pointer-events-none" />
                     <input
                       type="range" min="0" max="1.5" step="0.01" value={track.volume}
                       onChange={(e) => onUpdateTrack({ ...track, volume: parseFloat(e.target.value) })}
@@ -299,11 +396,16 @@ export const Mixer: React.FC<MixerProps> = ({
                       title={`Volume: ${Math.round(track.volume * 100)}%`}
                     />
                   </div>
-                  <div className="w-2.5 h-24 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex flex-col-reverse p-0.5">
-                    <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakPercent}%` }} />
-                  </div>
+                  <canvas
+                    data-track-id={track.id}
+                    data-orientation="vertical"
+                    width={8}
+                    height={120}
+                    className="bg-zinc-900/60 rounded flex-shrink-0"
+                    title="VU Meter Individual da Trilha"
+                  />
                 </div>
-                <div className="text-center font-mono text-[9.5px] text-neutral-300 font-bold my-0.5 flex-shrink-0">
+                <div className="text-center font-mono text-[9.5px] text-zinc-300 font-bold my-0.5 flex-shrink-0">
                   {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
                 </div>
                 <div className="grid grid-cols-3 gap-0.5 pt-1 border-t border-neutral-800 flex-shrink-0">
@@ -366,8 +468,6 @@ export const Mixer: React.FC<MixerProps> = ({
         /* COMPACT MODE */
         <div className="flex-1 flex flex-col overflow-y-auto overflow-x-hidden p-1.5 gap-1">
           {tracks.map((track) => {
-            const peak = trackPeaks[track.id] || 0;
-            const peakPercent = Math.min(100, Math.round(peak * 120));
             const volDb = track.isMuted ? '-\u221e' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
             const isSelected = track.id === selectedTrackId;
             const isArmed = Boolean(track.isArmed);
@@ -378,15 +478,15 @@ export const Mixer: React.FC<MixerProps> = ({
                 className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${
                   isSelected
                     ? isArmed
-                      ? 'border-red-500 bg-red-950/40 ring-2 ring-red-500/70 shadow-md shadow-red-950/40 z-10'
-                      : 'border-indigo-400 bg-indigo-950/40 ring-2 ring-indigo-400/70 shadow-md shadow-indigo-950/40 z-10'
-                    : 'border-neutral-800 bg-neutral-900/60 hover:border-neutral-700 hover:bg-neutral-800/40 opacity-90 hover:opacity-100'
+                      ? 'border-red-500/70 bg-red-950/30 ring-1 ring-red-500/50 shadow-md shadow-red-950/30 z-10'
+                      : 'border-indigo-500/50 bg-zinc-900/40 ring-1 ring-indigo-500/40 shadow-md shadow-indigo-950/30 z-10'
+                    : 'border-zinc-900 bg-zinc-950 hover:border-zinc-800 opacity-95 hover:opacity-100'
                 }`}
               >
                 {/* Color + name */}
                 <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
                   <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
-                  <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
+                  <span className="text-[11px] font-bold text-zinc-100 truncate" title={track.name}>{track.name}</span>
                   {isSelected && isArmed && (
                     <span className="px-1 py-px rounded text-[7.5px] font-black uppercase tracking-wider flex-shrink-0 bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse">
                       REC
@@ -400,18 +500,18 @@ export const Mixer: React.FC<MixerProps> = ({
                     className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors ${
                       track.viPresetId
                         ? 'bg-indigo-600 text-white border-indigo-400'
-                        : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
+                        : 'bg-zinc-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-zinc-700/60'
                     }`}
                     title="Instrumentos Virtuais (Tone.js)"
                   >VI</button>
                   <button
                     onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-                    className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex-shrink-0"
+                    className="px-1.5 py-0.5 rounded text-[9px] font-black bg-zinc-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-zinc-700/60 flex-shrink-0"
                     title="Abrir Rack de Plugins"
                   >FX</button>
                 </div>
                 {/* PAN */}
-                <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">PAN</span>
+                <span className="text-[8px] font-bold text-zinc-500 flex-shrink-0">PAN</span>
                 <input
                   type="range" min="-1" max="1" step="0.05" value={track.pan}
                   onClick={(e) => e.stopPropagation()}
@@ -420,11 +520,11 @@ export const Mixer: React.FC<MixerProps> = ({
                   className="mixer-slider-cyan w-16 flex-shrink-0"
                   title="Pan"
                 />
-                <span className="text-[9px] font-mono font-bold text-neutral-400 w-8 text-center flex-shrink-0">
+                <span className="text-[9px] font-mono font-bold text-zinc-400 w-8 text-center flex-shrink-0">
                   {track.pan === 0 ? 'C' : track.pan > 0 ? `R${Math.round(track.pan * 100)}` : `L${Math.abs(Math.round(track.pan * 100))}`}
                 </span>
                 {/* VOL */}
-                <span className="text-[8px] font-bold text-neutral-500 flex-shrink-0">VOL</span>
+                <span className="text-[8px] font-bold text-zinc-500 flex-shrink-0">VOL</span>
                 <input
                   type="range" min="0" max="1.5" step="0.01" value={track.volume}
                   onClick={(e) => e.stopPropagation()}
@@ -433,16 +533,18 @@ export const Mixer: React.FC<MixerProps> = ({
                   className="mixer-slider-indigo flex-1 min-w-0"
                   title={`Volume: ${Math.round(track.volume * 100)}%`}
                 />
-                <span className="text-[9px] font-mono font-bold text-neutral-300 w-12 text-right flex-shrink-0">
+                <span className="text-[9px] font-mono font-bold text-zinc-300 w-12 text-right flex-shrink-0">
                   {volDb === '-\u221e' ? 'MUTE' : `${volDb}dB`}
                 </span>
-                {/* Mini VU */}
-                <div className="w-16 h-2 bg-neutral-950 rounded-full border border-neutral-800 overflow-hidden flex-shrink-0">
-                  <div
-                    className="h-full rounded-full transition-all duration-75 bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500"
-                    style={{ width: `${peakPercent}%` }}
-                  />
-                </div>
+                {/* Mini VU Canvas */}
+                <canvas
+                  data-track-id={track.id}
+                  data-orientation="horizontal"
+                  width={64}
+                  height={8}
+                  className="bg-zinc-900/60 rounded flex-shrink-0"
+                  title="VU Meter Individual da Trilha"
+                />
                 {/* M / S / REC */}
                 <div className="flex gap-1 flex-shrink-0">
                   <button

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { Flame, Power } from 'lucide-react';
+import { Flame } from 'lucide-react';
 import { Knob } from './common/Knob';
 
 export interface DistortionSettings {
@@ -26,7 +26,7 @@ function WaveCurve({ drive, mode }: { drive: number; mode: DistortionSettings['m
     ctx.clearRect(0, 0, w, h);
 
     // Grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
@@ -34,17 +34,17 @@ function WaveCurve({ drive, mode }: { drive: number; mode: DistortionSettings['m
     ctx.stroke();
 
     // Diagonal linear reference
-    ctx.strokeStyle = 'rgba(244,63,94,0.15)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, h); ctx.lineTo(w, 0);
     ctx.stroke();
 
     // Saturation curve
-    const satColor = drive > 300 ? '#ff0040' : drive > 150 ? '#f97316' : '#f43f5e';
+    const satColor = drive > 300 ? '#ef4444' : drive > 150 ? '#f59e0b' : '#6366f1';
     ctx.strokeStyle = satColor;
-    ctx.lineWidth = 2.5;
-    ctx.shadowBlur = 6;
+    ctx.lineWidth = 2;
+    ctx.shadowBlur = 4;
     ctx.shadowColor = satColor;
     ctx.beginPath();
     const k = drive / 100;
@@ -72,7 +72,7 @@ function WaveCurve({ drive, mode }: { drive: number; mode: DistortionSettings['m
       ref={canvasRef}
       width={300}
       height={90}
-      className="rounded-lg bg-neutral-950 border border-neutral-800 w-full"
+      className="rounded-xl bg-zinc-900/40 border border-zinc-900 w-full"
     />
   );
 }
@@ -86,42 +86,52 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
     { id: 'fuzz', label: 'Fuzz',      desc: 'Fuzz com assimetria extrema' },
   ];
 
-  const satColor = settings.drive > 300 ? '#ff0040' : settings.drive > 150 ? '#f97316' : '#f43f5e';
+  const satColor = settings.drive > 300 ? '#ef4444' : settings.drive > 150 ? '#f59e0b' : '#6366f1';
   const satPct = (settings.drive / 400) * 100;
 
   return (
-    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 shadow-xl backdrop-blur-md">
+    <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-4 flex flex-col gap-4">
       {/* Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80 mb-4">
+      <div className="flex items-center justify-between pb-3 border-b border-zinc-900/60">
         <div className="flex items-center gap-2">
-          <Flame className="w-4 h-4" style={{ color: satColor }} />
-          <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
+          <Flame className="w-4 h-4 text-zinc-400" />
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
             Distorção / Saturador Drive
           </h4>
           {settings.enabled && settings.drive > 200 && (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-800 animate-pulse">
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-rose-950/50 text-rose-400 border border-rose-800/60">
               CLIP
             </span>
           )}
         </div>
+        {/* Switch de Console Padronizado com LED */}
         <button
           type="button"
           onClick={() => set({ enabled: !settings.enabled })}
-          className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-            settings.enabled
-              ? 'bg-rose-600/20 text-rose-300 border border-rose-500/40 shadow-[0_0_10px_rgba(244,63,94,0.2)]'
-              : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-          }`}
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer"
+          title={settings.enabled ? 'Clique para Bypass' : 'Clique para Ativar'}
         >
-          <Power className="w-3 h-3" />
-          {settings.enabled ? 'ATIVO' : 'BYPASS'}
+          <div
+            className={`w-2 h-2 rounded-full transition-all ${
+              settings.enabled
+                ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400'
+                : 'bg-zinc-700/60 border border-zinc-600'
+            }`}
+          />
+          <span className="text-[10px] font-mono uppercase font-bold text-zinc-400">
+            {settings.enabled ? 'POWER' : 'BYPASS'}
+          </span>
         </button>
       </div>
 
-      <div className={`space-y-4 transition-opacity ${settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'}`}>
+      <div
+        className={`flex flex-col gap-4 transition-all duration-200 ${
+          settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
+        }`}
+      >
         {/* Mode selector */}
         <div>
-          <p className="text-[10px] text-zinc-500 uppercase tracking-widest mb-2 font-semibold">Modo de Saturação</p>
+          <p className="text-[10px] text-zinc-500 font-mono uppercase tracking-wider mb-2">Modo de Saturação</p>
           <div className="flex gap-2">
             {MODES.map((m) => (
               <button
@@ -129,10 +139,10 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
                 type="button"
                 onClick={() => set({ mode: m.id })}
                 title={m.desc}
-                className={`flex-1 py-2 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
+                className={`flex-1 py-1.5 rounded-lg text-[10px] font-mono font-medium border transition-all cursor-pointer ${
                   settings.mode === m.id
-                    ? 'bg-rose-500/20 border-rose-500 text-rose-300 shadow-sm shadow-rose-900/40'
-                    : 'bg-zinc-900 border-zinc-750 text-zinc-400 hover:border-rose-700 hover:text-zinc-200'
+                    ? 'bg-zinc-900 border-indigo-500/60 text-zinc-200 shadow-sm'
+                    : 'bg-zinc-900/40 border-zinc-900 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                 }`}
               >
                 {m.label}
@@ -145,25 +155,24 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
         <WaveCurve drive={settings.drive} mode={settings.mode} />
 
         {/* Saturation bar + Knobs */}
-        <div className="flex items-center gap-4 bg-zinc-950/40 p-3 rounded-xl border border-zinc-800/60">
+        <div className="flex items-center gap-4 bg-zinc-900/10 p-3 rounded-xl border border-zinc-900/40">
           {/* Saturation VU bar */}
           <div className="flex flex-col items-center gap-1 flex-shrink-0">
-            <p className="text-[9px] uppercase font-bold text-zinc-500 tracking-wider">SAT</p>
-            <div className="w-5 h-24 bg-zinc-900 rounded-full border border-zinc-700 overflow-hidden flex flex-col-reverse">
+            <p className="text-[9px] font-mono uppercase font-bold text-zinc-500 tracking-wider">SAT</p>
+            <div className="w-4 h-20 bg-zinc-900 rounded-full border border-zinc-800 overflow-hidden flex flex-col-reverse">
               <div
                 className="w-full rounded-full transition-all duration-100"
                 style={{
                   height: `${satPct}%`,
-                  background: `linear-gradient(to top, #f43f5e, ${satColor})`,
-                  boxShadow: settings.drive > 100 ? `0 0 8px ${satColor}80` : 'none',
+                  background: satColor,
                 }}
               />
             </div>
-            <span className="text-[9px] font-mono text-zinc-400">{Math.round(satPct)}%</span>
+            <span className="text-[9px] font-mono text-zinc-500">{Math.round(satPct)}%</span>
           </div>
 
           {/* Knobs */}
-          <div className="flex-1 grid grid-cols-2 gap-3">
+          <div className="flex-1 flex flex-wrap gap-6 justify-around items-center">
             <Knob
               label="Drive"
               value={Math.round(settings.drive)}
@@ -171,7 +180,7 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
               max={400}
               step={1}
               color={satColor}
-              size={56}
+              size={52}
               onChange={(v) => set({ drive: v })}
             />
             <Knob
@@ -182,7 +191,7 @@ export const DistortionPlugin: React.FC<DistortionPluginProps> = ({ settings, on
               step={50}
               unit="Hz"
               color={satColor}
-              size={56}
+              size={52}
               onChange={(v) => set({ tone: v })}
             />
           </div>

@@ -19,6 +19,13 @@ const LOCAL_BRIDGE_URL = 'http://127.0.0.1:4848';
 class CompanionService {
   private daemonTested = false;
   private daemonAvailable = false;
+  private isCheckingConnection = false;
+  private cachedPaths: string[] | null = null;
+  private lastConnectionResult: {
+    connected: boolean;
+    mode: 'tauri' | 'daemon' | 'simulation';
+    message: string;
+  } | null = null;
 
   private isTauriAvailable(): boolean {
     return typeof window !== 'undefined' && !!window.__TAURI__?.invoke;
@@ -41,14 +48,23 @@ class CompanionService {
       };
     }
 
+    // Se já estiver testando a conexão, retorna o último resultado testado para evitar concorrência
+    if (this.isCheckingConnection && this.lastConnectionResult) {
+      return this.lastConnectionResult;
+    }
+
     // No navegador padrão, inicia em modo Web Companion sem disparar fetch em porta fechada
     if (!forceCheck && !this.daemonAvailable) {
-      return {
+      const result = {
         connected: true,
-        mode: 'simulation',
+        mode: 'simulation' as const,
         message: 'Modo Web Companion Ativo (Seletor Local de Pastas & Emulação)',
       };
+      this.lastConnectionResult = result;
+      return result;
     }
+
+    this.isCheckingConnection = true;
 
     try {
       const controller = new AbortController();
@@ -62,32 +78,46 @@ class CompanionService {
       this.daemonTested = true;
       if (res && res.ok) {
         this.daemonAvailable = true;
-        return {
+        const result = {
           connected: true,
-          mode: 'daemon',
+          mode: 'daemon' as const,
           message: 'Conectado ao RecDAW Companion Daemon local (127.0.0.1:4848)',
         };
+        this.lastConnectionResult = result;
+        return result;
       }
     } catch {
       // Ignora erro
+    } finally {
+      this.isCheckingConnection = false;
     }
 
     this.daemonTested = true;
     this.daemonAvailable = false;
-    return {
+    const fallbackResult = {
       connected: true,
-      mode: 'simulation',
+      mode: 'simulation' as const,
       message: 'Modo Web Companion Ativo (Seletor Local de Pastas & Emulação)',
     };
+    this.lastConnectionResult = fallbackResult;
+    return fallbackResult;
   }
 
   /**
    * Obtém os diretórios padrão do sistema onde plugins costumam residir
    */
   async getDefaultPaths(): Promise<string[]> {
+    if (this.cachedPaths && this.cachedPaths.length > 0) {
+      return this.cachedPaths;
+    }
+
     if (this.isTauriAvailable()) {
       try {
-        return await window.__TAURI__!.invoke<string[]>('get_default_vst_paths');
+        const paths = await window.__TAURI__!.invoke<string[]>('get_default_vst_paths');
+        if (paths && Array.isArray(paths) && paths.length > 0) {
+          this.cachedPaths = paths;
+          return paths;
+        }
       } catch (err) {
         console.warn('Erro ao obter caminhos via Tauri:', err);
       }
@@ -98,7 +128,8 @@ class CompanionService {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/paths`).catch(() => null);
         if (res && res.ok) {
           const data = await res.json();
-          if (data.paths && Array.isArray(data.paths)) {
+          if (data.paths && Array.isArray(data.paths) && data.paths.length > 0) {
+            this.cachedPaths = data.paths;
             return data.paths;
           }
         }
@@ -108,13 +139,15 @@ class CompanionService {
     }
 
     // Caminhos padrão de referência do Windows e macOS
-    return [
+    const defaults = [
       'C:\\Program Files\\Vstplugins',
       'C:\\Program Files\\Common Files\\VST3',
       'C:\\Program Files\\Steinberg\\Vstplugins',
       'C:\\Program Files (x86)\\Vstplugins',
       'C:\\Program Files\\Common Files\\Steinberg\\VST2',
     ];
+    this.cachedPaths = defaults;
+    return defaults;
   }
 
   /**
@@ -260,37 +293,158 @@ class CompanionService {
             {
               id: 'param_0',
               index: 0,
-              name: 'Sub Punch Boost',
+              name: 'Master Volume',
               label: 'dB',
-              type: 'knob',
-              min: -12,
+              type: 'slider',
+              min: -24,
               max: 12,
               step: 0.5,
-              defaultValue: 3,
-              currentValue: 3,
+              defaultValue: 0,
+              currentValue: 0,
               unit: 'dB',
               isLogScale: false,
-              group: 'Drums',
+              group: 'Sampler',
             },
             {
               id: 'param_1',
               index: 1,
-              name: 'Decay Length',
+              name: 'Pitch Shift',
+              label: 'st',
+              type: 'knob',
+              min: -24,
+              max: 24,
+              step: 1,
+              defaultValue: 0,
+              currentValue: 0,
+              unit: 'st',
+              isLogScale: false,
+              group: 'Sampler',
+            },
+            {
+              id: 'param_2',
+              index: 2,
+              name: 'Sample Start',
               label: 'ms',
               type: 'knob',
-              min: 100,
-              max: 3000,
+              min: 0,
+              max: 500,
+              step: 1,
+              defaultValue: 0,
+              currentValue: 0,
+              unit: 'ms',
+              isLogScale: false,
+              group: 'Sampler',
+            },
+            {
+              id: 'param_3',
+              index: 3,
+              name: 'Attack',
+              label: 'ms',
+              type: 'knob',
+              min: 1,
+              max: 1000,
+              step: 1,
+              defaultValue: 5,
+              currentValue: 5,
+              unit: 'ms',
+              isLogScale: false,
+              group: 'Envelope',
+            },
+            {
+              id: 'param_4',
+              index: 4,
+              name: 'Release',
+              label: 'ms',
+              type: 'knob',
+              min: 10,
+              max: 5000,
               step: 10,
               defaultValue: 850,
               currentValue: 850,
               unit: 'ms',
               isLogScale: false,
-              group: 'Drums',
+              group: 'Envelope',
             },
           ],
         },
       ],
-      controls: [],
+      controls: [
+        {
+          id: 'param_0',
+          index: 0,
+          name: 'Master Volume',
+          label: 'dB',
+          type: 'slider',
+          min: -24,
+          max: 12,
+          step: 0.5,
+          defaultValue: 0,
+          currentValue: 0,
+          unit: 'dB',
+          isLogScale: false,
+          group: 'Sampler',
+        },
+        {
+          id: 'param_1',
+          index: 1,
+          name: 'Pitch Shift',
+          label: 'st',
+          type: 'knob',
+          min: -24,
+          max: 24,
+          step: 1,
+          defaultValue: 0,
+          currentValue: 0,
+          unit: 'st',
+          isLogScale: false,
+          group: 'Sampler',
+        },
+        {
+          id: 'param_2',
+          index: 2,
+          name: 'Sample Start',
+          label: 'ms',
+          type: 'knob',
+          min: 0,
+          max: 500,
+          step: 1,
+          defaultValue: 0,
+          currentValue: 0,
+          unit: 'ms',
+          isLogScale: false,
+          group: 'Sampler',
+        },
+        {
+          id: 'param_3',
+          index: 3,
+          name: 'Attack',
+          label: 'ms',
+          type: 'knob',
+          min: 1,
+          max: 1000,
+          step: 1,
+          defaultValue: 5,
+          currentValue: 5,
+          unit: 'ms',
+          isLogScale: false,
+          group: 'Envelope',
+        },
+        {
+          id: 'param_4',
+          index: 4,
+          name: 'Release',
+          label: 'ms',
+          type: 'knob',
+          min: 10,
+          max: 5000,
+          step: 10,
+          defaultValue: 850,
+          currentValue: 850,
+          unit: 'ms',
+          isLogScale: false,
+          group: 'Envelope',
+        },
+      ],
     };
   }
 

@@ -29,15 +29,24 @@ class UserInstrumentsService {
     };
   }
 
+  private isNotifying = false;
+
   private notifyListeners() {
-    const current = this.getLocalCache();
-    this.listeners.forEach((listener) => {
-      try {
-        listener(current);
-      } catch (err) {
-        console.error('Erro ao notificar ouvinte de instrumentos:', err);
+    if (this.isNotifying) return;
+    this.isNotifying = true;
+    try {
+      const current = this.getLocalCache();
+      const currentListeners = Array.from(this.listeners);
+      for (const listener of currentListeners) {
+        try {
+          listener(current);
+        } catch (err) {
+          console.error('Erro ao notificar ouvinte de instrumentos:', err);
+        }
       }
-    });
+    } finally {
+      this.isNotifying = false;
+    }
   }
 
   /**
@@ -253,18 +262,29 @@ class UserInstrumentsService {
         if (Array.isArray(parsed) && parsed.length > 0) {
           let hasChanges = false;
           const normalized = parsed.map((item: UserInstrumentRecord) => {
-            const isInst = isPluginInstrument(item);
-            if (isInst && item.category === 'effect') {
+            const nameCombined = (item.name + ' ' + (item.file_name || '')).toLowerCase();
+            const isDrums = nameCombined.includes('drum') || nameCombined.includes('kit') || nameCombined.includes('beat') || nameCombined.includes('808');
+            const isSynthOrPiano = nameCombined.includes('synth') || nameCombined.includes('lead') || nameCombined.includes('piano') || nameCombined.includes('keys');
+
+            if (isDrums && item.category !== 'drums') {
               hasChanges = true;
-              const nameCombined = (item.name + ' ' + (item.file_name || '')).toLowerCase();
-              const isDrums = nameCombined.includes('drum') || nameCombined.includes('kit') || nameCombined.includes('808');
               return {
                 ...item,
-                category: (isDrums ? 'drums' : 'synth') as PluginCategory,
+                category: 'drums' as PluginCategory,
               };
             }
+
+            if (item.category === 'effect' && (isPluginInstrument(item) || isSynthOrPiano)) {
+              hasChanges = true;
+              return {
+                ...item,
+                category: (isDrums ? 'drums' : isSynthOrPiano ? 'synth' : 'instrument') as PluginCategory,
+              };
+            }
+
             return item;
           });
+
           if (hasChanges) {
             try {
               localStorage.setItem(USER_INSTRUMENTS_KEY, JSON.stringify(normalized));
@@ -283,22 +303,22 @@ class UserInstrumentsService {
     return defaults;
   }
 
-  private saveLocalCache(items: UserInstrumentRecord[]) {
+  private saveLocalCache(instruments: UserInstrumentRecord[]): void {
     try {
-      localStorage.setItem(USER_INSTRUMENTS_KEY, JSON.stringify(items));
+      localStorage.setItem(USER_INSTRUMENTS_KEY, JSON.stringify(instruments));
     } catch {
       // ignore
     }
     this.notifyListeners();
   }
 
-  private addToLocalCache(item: UserInstrumentRecord) {
-    const list = this.getLocalCache().filter((i) => i.id !== item.id && i.file_path !== item.file_path);
-    list.unshift(item);
+  private addToLocalCache(instrument: UserInstrumentRecord): void {
+    const list = this.getLocalCache().filter((i) => i.id !== instrument.id && i.file_path !== instrument.file_path);
+    list.unshift(instrument);
     this.saveLocalCache(list);
   }
 
-  private updateLocalCacheItem(id: string, updates: Partial<UserInstrumentRecord>) {
+  private updateLocalCacheItem(id: string, updates: Partial<UserInstrumentRecord>): void {
     const list = this.getLocalCache().map((i) => (i.id === id ? { ...i, ...updates } : i));
     this.saveLocalCache(list);
   }

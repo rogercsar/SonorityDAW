@@ -70,50 +70,51 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-      <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/80 backdrop-blur-md animate-in fade-in select-none">
+      <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl shadow-black/80 flex flex-col">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-zinc-900/60 bg-zinc-950/40 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30">
-              <Download className="w-4 h-4 text-white" />
+            <div className="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-300">
+              <Download className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
                 Bouncing e Exportação de Áudio
               </h3>
-              <p className="text-xs text-neutral-400">
+              <p className="text-[10px] text-zinc-500 font-mono">
                 Renderização digital offline com qualidade de estúdio
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            className="p-1 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900/60 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Form Controls */}
-        <div className="p-6 space-y-5">
+        <div className="p-5 space-y-4">
           {/* Format selection */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300">
+            <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
               Formato de Saída
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setFormat('wav')}
-                className={`p-3 rounded-xl border text-left flex flex-col transition-all ${
+                className={`p-3 rounded-xl border text-left flex flex-col transition-all cursor-pointer ${
                   format === 'wav'
-                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                    : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
+                    ? 'bg-zinc-900/40 border-indigo-500/60 text-zinc-100 shadow-sm'
+                    : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                 }`}
               >
-                <span className="text-xs font-bold font-mono">WAV (Sem perdas)</span>
-                <span className="text-[10px] text-neutral-400 mt-0.5">
+                <span className="text-xs font-semibold font-mono text-zinc-200">WAV (Sem perdas)</span>
+                <span className="text-[10px] text-zinc-500 font-mono mt-0.5">
                   16-bit / 44.1 kHz PCM Áudio Puro
                 </span>
               </button>
@@ -121,14 +122,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => setFormat('mp3')}
-                className={`p-3 rounded-xl border text-left flex flex-col transition-all ${
+                className={`p-3 rounded-xl border text-left flex flex-col transition-all cursor-pointer ${
                   format === 'mp3'
-                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                    : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
+                    ? 'bg-zinc-900/40 border-indigo-500/60 text-zinc-100 shadow-sm'
+                    : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                 }`}
               >
-                <span className="text-xs font-bold font-mono">MP3 (Streaming)</span>
-                <span className="text-[10px] text-neutral-400 mt-0.5">
+                <span className="text-xs font-semibold font-mono text-zinc-200">MP3 (Streaming)</span>
+                <span className="text-[10px] text-zinc-500 font-mono mt-0.5">
                   320 kbps Compactado
                 </span>
               </button>
@@ -137,21 +138,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           {/* Mode: Master vs Stems */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300">
+            <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
               Tipo de Renderização
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setExportType('master')}
-                className={`p-3 rounded-xl border text-left flex flex-col transition-all ${
+                className={`p-3 rounded-xl border text-left flex flex-col transition-all cursor-pointer ${
                   exportType === 'master'
-                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                    : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
+                    ? 'bg-zinc-900/40 border-indigo-500/60 text-zinc-100 shadow-sm'
+                    : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                 }`}
               >
-                <span className="text-xs font-bold">Mix Final Estéreo</span>
-                <span className="text-[10px] text-neutral-400 mt-0.5">
+                <span className="text-xs font-semibold text-zinc-200">Mix Final Estéreo</span>
+                <span className="text-[10px] text-zinc-500 font-mono mt-0.5">
                   Todas as faixas mescladas em 1 arquivo
                 </span>
               </button>
@@ -159,14 +160,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => setExportType('stems')}
-                className={`p-3 rounded-xl border text-left flex flex-col transition-all ${
+                className={`p-3 rounded-xl border text-left flex flex-col transition-all cursor-pointer ${
                   exportType === 'stems'
-                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                    : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
+                    ? 'bg-zinc-900/40 border-indigo-500/60 text-zinc-100 shadow-sm'
+                    : 'bg-zinc-900/20 border-zinc-900 text-zinc-400 hover:border-zinc-800 hover:text-zinc-200'
                 }`}
               >
-                <span className="text-xs font-bold">Stems Individuais</span>
-                <span className="text-[10px] text-neutral-400 mt-0.5">
+                <span className="text-xs font-semibold text-zinc-200">Stems Individuais</span>
+                <span className="text-[10px] text-zinc-500 font-mono mt-0.5">
                   Faixas separadas para mix externa
                 </span>
               </button>
@@ -175,15 +176,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           {/* Progress bar during rendering */}
           {isExporting && (
-            <div className="space-y-2 pt-2 animate-in fade-in">
-              <div className="flex justify-between text-xs font-mono text-neutral-400">
-                <span className="flex items-center gap-1.5">
+            <div className="space-y-2 pt-1 animate-in fade-in">
+              <div className="flex justify-between text-xs font-mono text-zinc-400">
+                <span className="flex items-center gap-1.5 text-zinc-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
                   Processando via OfflineAudioContext...
                 </span>
-                <span className="text-indigo-400 font-bold">{progress}%</span>
+                <span className="text-zinc-200 font-bold">{progress}%</span>
               </div>
-              <div className="w-full h-2.5 bg-neutral-950 rounded-full overflow-hidden border border-neutral-800">
+              <div className="w-full h-2 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
                 <div
                   className="h-full bg-indigo-500 transition-all duration-150 rounded-full"
                   style={{ width: `${progress}%` }}
@@ -194,8 +195,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           {/* Completed Download State */}
           {downloadUrl && !isExporting && (
-            <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-800/40 space-y-3 animate-in fade-in">
-              <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
+            <div className="p-3.5 rounded-xl bg-zinc-900/40 border border-zinc-800 space-y-3 animate-in fade-in">
+              <div className="flex items-center gap-2 text-emerald-400 text-xs font-medium">
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Renderização Concluída com Sucesso!</span>
               </div>
@@ -204,15 +205,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <a
                   href={downloadUrl}
                   download={exportedFileName}
-                  className="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white bg-emerald-600 hover:bg-emerald-500 flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
+                  className="w-full py-2 px-3 rounded-lg font-medium text-xs text-white bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center gap-2 shadow-md shadow-indigo-600/10 transition-all cursor-pointer"
                 >
-                  <Download className="w-4 h-4" />
-                  Baixar Arquivo ({exportedFileName})
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Baixar Arquivo ({exportedFileName})</span>
                 </a>
 
                 {cloudUrl && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 justify-center">
-                    <CloudUpload className="w-3.5 h-3.5 text-indigo-400" />
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-500 justify-center">
+                    <CloudUpload className="w-3 h-3 text-indigo-400" />
                     <span>Cópia salva com segurança no Supabase Storage</span>
                   </div>
                 )}
@@ -222,21 +223,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-neutral-800 bg-neutral-950 flex items-center justify-end gap-3">
+        <div className="px-5 py-3.5 border-t border-zinc-900/60 bg-zinc-950/40 flex items-center justify-end gap-2.5">
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 transition-colors cursor-pointer"
           >
             Fechar
           </button>
           {!downloadUrl && (
             <button
+              type="button"
               onClick={handleStartExport}
               disabled={isExporting}
-              className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition-all"
+              className="px-4 py-1.5 rounded-lg text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 shadow-md shadow-indigo-600/10 flex items-center gap-2 transition-all cursor-pointer"
             >
-              <Disc className="w-4 h-4" />
-              Iniciar Bouncing
+              <Disc className="w-3.5 h-3.5" />
+              <span>Iniciar Bouncing</span>
             </button>
           )}
         </div>

@@ -56,7 +56,7 @@ export function useTrackVolume(
       let rawPeak = 0;
 
       if (isActive) {
-        // ── Source 1: Web Audio AnalyserNode (audio clips + mic) ─────────────
+        // ── Source 1: Web Audio AnalyserNode (audio clips + playback) ────────
         const analyser = audioEngine.getTrackAnalyser(trackId);
         if (analyser) {
           const binCount = analyser.frequencyBinCount;
@@ -70,7 +70,21 @@ export function useTrackVolume(
           }
         }
 
-        // ── Source 2: Virtual Instrument Engine (Tone.js synths) ─────────────
+        // ── Source 2: Input Monitor Analyser (Microphone / Real-Time Input when armed) ──
+        const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
+        if (inputAnalyser) {
+          const binCount = inputAnalyser.frequencyBinCount;
+          if (!dataArray || dataArray.length !== binCount) {
+            dataArray = new Uint8Array(binCount);
+          }
+          inputAnalyser.getByteTimeDomainData(dataArray);
+          for (let i = 0; i < binCount; i++) {
+            const v = Math.abs(dataArray[i] - 128) / 128;
+            if (v > rawPeak) rawPeak = v;
+          }
+        }
+
+        // ── Source 3: Virtual Instrument Engine (Tone.js synths) ─────────────
         const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
         if (viPeak > rawPeak) rawPeak = viPeak;
       }

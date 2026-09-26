@@ -3,7 +3,7 @@ import { virtualInstrumentEngine } from './virtualInstrumentEngine';
 import * as Tone from 'tone';
 import RecordRTC, { StereoAudioRecorder } from 'recordrtc';
 
-interface TrackAudioNodes {
+export interface TrackAudioNodes {
   inputNode: GainNode;
   eqLow: BiquadFilterNode;
   eqMid: BiquadFilterNode;
@@ -93,9 +93,12 @@ export class AudioEngine {
   private timeUpdateListeners: Set<(time: number) => void> = new Set();
   private animFrameId: number | null = null;
 
-  // Real-time live audio recording visualization
+  // Real-time live audio recording visualization & multichannel routing
   private recordingAnalyser: AnalyserNode | null = null;
   private recordingSourceNode: MediaStreamAudioSourceNode | null = null;
+  private recordingSplitterNode: ChannelSplitterNode | null = null;
+  private recordingChannelMerger: ChannelMergerNode | null = null;
+  private recordingDestinationNode: MediaStreamAudioDestinationNode | null = null;
   private liveRecordingPeaks: number[] = [];
   private liveRecordingTimer: number | null = null;
   private onRecordingPeakCallback: ((peaks: number[], currentLevel: number) => void) | null = null;
@@ -781,6 +784,15 @@ export class AudioEngine {
         if (val > max) max = val;
       }
     }
+    const inputAnalyser = this.trackInputAnalysers.get(trackId);
+    if (inputAnalyser) {
+      const data = new Uint8Array(inputAnalyser.frequencyBinCount);
+      inputAnalyser.getByteTimeDomainData(data);
+      for (let i = 0; i < data.length; i++) {
+        const val = Math.abs(data[i] - 128) / 128;
+        if (val > max) max = val;
+      }
+    }
     const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
     return Math.max(max, viPeak);
   }
@@ -792,6 +804,13 @@ export class AudioEngine {
    */
   public getTrackAnalyser(trackId: string): AnalyserNode | null {
     return this.trackNodesMap.get(trackId)?.analyserNode ?? null;
+  }
+
+  /**
+   * Returns the isolated TrackAudioNodes for the specified track ID, or null if not yet initialized.
+   */
+  public getTrackNodes(trackId: string): TrackAudioNodes | null {
+    return this.trackNodesMap.get(trackId) ?? null;
   }
 
   // --- Metronome ---
@@ -924,20 +943,23 @@ export class AudioEngine {
     return this.noiseBuffer;
   }
 
-  // --- Audio Recording via Microphone or Isolated Virtual Instrument ---
+  // --- Audio Recording via Microphone/Interface or Isolated Virtual Instrument ---
   public async startRecording(
     inputDeviceId?: string,
     targetTrackId?: string,
-    isInstrumentTrack?: boolean
-  ): Promise<{ isVirtual: boolean; error?: string }> {
+    isInstrumentTrack?: boolean,
+    inputChannel?: number
+  ): Promise<{ isVirtual: boolean; error?: string; channelCount?: number }> {
     const ctx = this.getContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
 
     let stream: MediaStream | null = null;
+    let streamToRecord: MediaStream | null = null;
     let isVirtual = false;
     let capturedError: string | undefined;
+    let hardwareChannelCount = 2;
 
     this.liveRecordingPeaks = [];
     if (this.liveRecordingTimer) {
@@ -980,35 +1002,52 @@ export class AudioEngine {
       }
 
       stream = dest.stream;
+      streamToRecord = dest.stream;
     } else {
-      // ── GRAVAÇÃO DE MICROFONE / ENTRADA FÍSICA DE ÁUDIO ──
+      // ── GRAVAÇÃO DE INTERFACE FÍSICA DE ÁUDIO (Behringer UMC404HD 24-bit / 4 Canais) ──
       this.isInstrumentRecording = false;
       this.instrumentRecordingTrackId = null;
 
-      // 1. Tentar microfone físico do computador/interface
       if (inputDeviceId !== 'virtual' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-        if (inputDeviceId) {
+        const selectedDeviceId = (inputDeviceId && inputDeviceId !== 'default') ? inputDeviceId : undefined;
+
+        // Configuração de Constraints de Hardware Profissional
+        // Impede re-amostragem forçada para 16-bit e desativa todo processamento degradante de voz
+        const studioConstraints: MediaStreamConstraints = {
+          audio: {
+            deviceId: selectedDeviceId ? { exact: selectedDeviceId } : undefined,
+            // DESATIVAR PROCESSAMENTO WEB: Crítico para interfaces de estúdio e instrumentos
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            // FORÇAR PARÂMETROS DA BEHRINGER:
+            channelCount: { ideal: 4 }, // Permite mapear os 4 canais físicos (Inputs 1, 2, 3 e 4)
+            sampleRate: { ideal: 48000 }, // Taxa ideal estável para 24-bit nos navegadores
+          },
+        };
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(studioConstraints);
+        } catch (e: any) {
+          // Fallback não-destrutivo: tenta sem o deviceId exato mas mantendo os parâmetros profissionais de estúdio
           try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: { deviceId: { exact: inputDeviceId }, echoCancellation: false, noiseSuppression: false },
-            });
-          } catch (e: any) {
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            } catch (e2: any) {
-              capturedError = e2?.message || e?.message || 'Requested device not found';
-            }
-          }
-        } else {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          } catch (e: any) {
-            capturedError = e?.message || 'Requested device not found';
+            const fallbackConstraints: MediaStreamConstraints = {
+              audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                channelCount: { ideal: 4 },
+                sampleRate: { ideal: ctx.sampleRate || 48000 },
+              },
+            };
+            stream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
+          } catch (e2: any) {
+            capturedError = e2?.message || e?.message || 'Interface de áudio não acessível';
           }
         }
       }
 
-      // 2. Fallback virtual caso nenhum microfone esteja disponível
+      // Fallback virtual apenas se o hardware físico for inexistente ou rejeitado pelo SO
       if (!stream) {
         isVirtual = true;
         const dest = ctx.createMediaStreamDestination();
@@ -1029,19 +1068,62 @@ export class AudioEngine {
         stream = dest.stream;
       }
 
+      // Criação do Buffer de Captura com Alta Resolução e Roteamento Multicanal da Behringer
+      streamToRecord = stream;
+
       try {
+        // MediaStreamAudioSourceNode instanciado a partir do stream da interface (32-bit Float32 linear PCM transparente)
         this.recordingSourceNode = ctx.createMediaStreamSource(stream);
-        this.recordingAnalyser = ctx.createAnalyser();
-        this.recordingAnalyser.fftSize = 512;
-        this.recordingAnalyser.smoothingTimeConstant = 0.25;
-        this.recordingSourceNode.connect(this.recordingAnalyser);
+
+        const audioTrack = stream.getAudioTracks()[0];
+        const settings = audioTrack?.getSettings?.();
+        hardwareChannelCount = settings?.channelCount || 4;
+
+        if (typeof inputChannel === 'number' && inputChannel >= 0 && !isVirtual) {
+          // Mapeia e isola o canal físico selecionado (Input 1=0, Input 2=1, Input 3=2, Input 4=3)
+          const splitterChannels = Math.max(hardwareChannelCount, 4);
+          const splitter = ctx.createChannelSplitter(splitterChannels);
+          this.recordingSplitterNode = splitter;
+          this.recordingSourceNode.connect(splitter);
+
+          const selectedCh = Math.min(inputChannel, splitterChannels - 1);
+
+          // Isolador com ganho unitário transparente (sem saturação ou compressão)
+          const channelGain = ctx.createGain();
+          channelGain.gain.value = 1.0;
+          splitter.connect(channelGain, selectedCh, 0);
+
+          // Roteia para par estéreo L/R limpo no destino de gravação
+          const merger = ctx.createChannelMerger(2);
+          this.recordingChannelMerger = merger;
+          channelGain.connect(merger, 0, 0); // L
+          channelGain.connect(merger, 0, 1); // R
+
+          const dest = ctx.createMediaStreamDestination();
+          this.recordingDestinationNode = dest;
+          merger.connect(dest);
+
+          // Analisador alimentado exclusivamente pelo canal físico selecionado da Behringer
+          this.recordingAnalyser = ctx.createAnalyser();
+          this.recordingAnalyser.fftSize = 512;
+          this.recordingAnalyser.smoothingTimeConstant = 0.25;
+          channelGain.connect(this.recordingAnalyser);
+
+          streamToRecord = dest.stream;
+        } else {
+          // Entrada padrão estéreo sem split
+          this.recordingAnalyser = ctx.createAnalyser();
+          this.recordingAnalyser.fftSize = 512;
+          this.recordingAnalyser.smoothingTimeConstant = 0.25;
+          this.recordingSourceNode.connect(this.recordingAnalyser);
+          streamToRecord = stream;
+        }
       } catch (e) {
-        console.warn('Could not initialize recording analyser:', e);
+        console.warn('[AudioEngine] Could not initialize recording audio graph / splitter:', e);
       }
     }
 
     // Amostragem constante de picos com taxa fixa de 20 amostras por segundo (a cada 50ms)
-    // Cada amostra corresponde a exatamente 0.05 segundos de gravação
     const sampleBuffer = new Uint8Array(256);
     this.liveRecordingTimer = window.setInterval(() => {
       if (this.recordingAnalyser) {
@@ -1059,7 +1141,8 @@ export class AudioEngine {
       }
     }, 50);
 
-    this.recorder = new RecordRTC(stream, {
+    // Instanciação do RecordRTC sem compressão destrutiva, operando em linear PCM WAV de alta resolução
+    this.recorder = new RecordRTC(streamToRecord, {
       type: 'audio',
       mimeType: 'audio/wav',
       recorderType: StereoAudioRecorder,
@@ -1072,7 +1155,7 @@ export class AudioEngine {
     this.recorder.startRecording();
     this.isRecording = true;
 
-    return { isVirtual, error: capturedError };
+    return { isVirtual, error: capturedError, channelCount: hardwareChannelCount };
   }
 
   public async stopRecording(): Promise<{ blob: Blob; buffer: AudioBuffer; wasInstrument: boolean }> {
@@ -1089,6 +1172,18 @@ export class AudioEngine {
       if (this.recordingSourceNode) {
         try { this.recordingSourceNode.disconnect(); } catch {}
         this.recordingSourceNode = null;
+      }
+      if (this.recordingSplitterNode) {
+        try { this.recordingSplitterNode.disconnect(); } catch {}
+        this.recordingSplitterNode = null;
+      }
+      if (this.recordingChannelMerger) {
+        try { this.recordingChannelMerger.disconnect(); } catch {}
+        this.recordingChannelMerger = null;
+      }
+      if (this.recordingDestinationNode) {
+        try { this.recordingDestinationNode.disconnect(); } catch {}
+        this.recordingDestinationNode = null;
       }
       this.recordingAnalyser = null;
 
@@ -1188,6 +1283,21 @@ export class AudioEngine {
 
   public getRecordingAnalyser(): AnalyserNode | null {
     return this.recordingAnalyser;
+  }
+
+  // Mapa de analisadores de monitoramento de entrada em tempo real para faixas armadas
+  private trackInputAnalysers: Map<string, AnalyserNode> = new Map();
+
+  public setTrackInputMonitor(trackId: string, analyser: AnalyserNode | null) {
+    if (analyser) {
+      this.trackInputAnalysers.set(trackId, analyser);
+    } else {
+      this.trackInputAnalysers.delete(trackId);
+    }
+  }
+
+  public getTrackInputAnalyser(trackId: string): AnalyserNode | null {
+    return this.trackInputAnalysers.get(trackId) ?? null;
   }
 
   public getLiveRecordingPeaks(): number[] {

@@ -70,16 +70,27 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     setShowInstrumentPicker(p => !p);
   }, []);
 
+  // ── Input Monitoring em tempo real quando a faixa estiver armada ──
   useEffect(() => {
-    if (!track.isArmed) return;
+    if (!track.isArmed) {
+      audioEngine.setTrackInputMonitor(track.id, null);
+      return;
+    }
 
     if (!navigator?.mediaDevices) {
       setMicPermission('not_found');
       return;
     }
 
+    let activeStream: MediaStream | null = null;
+    let micSource: MediaStreamAudioSourceNode | null = null;
+    let micAnalyser: AnalyserNode | null = null;
+    let isCancelled = false;
+
+    // 1. Enumerar dispositivos de entrada
     navigator.mediaDevices.enumerateDevices?.()
       .then((devices) => {
+        if (isCancelled) return;
         const audioInputs = devices.filter(d => d.kind === 'audioinput');
         if (audioInputs.length === 0) {
           setMicPermission('not_found');
@@ -87,18 +98,60 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           return;
         }
 
-        // Try getting permission to unlock labels
-        return navigator.mediaDevices.getUserMedia({ audio: true })
+        // 2. Conectar stream de interface/microfone para monitoramento visual em tempo real (VU meter)
+        const audioConstraints: MediaTrackConstraints = {
+          deviceId: track.inputDeviceId && track.inputDeviceId !== 'virtual'
+            ? { exact: track.inputDeviceId }
+            : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: { ideal: 4 },
+          sampleRate: { ideal: 48000 },
+        };
+
+        return navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
           .then((stream) => {
-            stream.getTracks().forEach(t => t.stop());
+            if (isCancelled) {
+              stream.getTracks().forEach(t => t.stop());
+              return;
+            }
+            activeStream = stream;
             setMicPermission('granted');
+
+            // Criar nó analisador dedicado de entrada de baixa latência
+            try {
+              const ctx = audioEngine.getContext();
+              micSource = ctx.createMediaStreamSource(stream);
+              micAnalyser = ctx.createAnalyser();
+              micAnalyser.fftSize = 256;
+              micAnalyser.smoothingTimeConstant = 0.3;
+
+              if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
+                const splitter = ctx.createChannelSplitter(4);
+                micSource.connect(splitter);
+                const selCh = Math.min(track.inputChannel, 3);
+                splitter.connect(micAnalyser, selCh, 0);
+              } else {
+                micSource.connect(micAnalyser);
+              }
+
+              // Registra analisador de entrada no audioEngine para alimentação do VU meter sem latência
+              audioEngine.setTrackInputMonitor(track.id, micAnalyser);
+            } catch (err) {
+              console.warn('[TrackHeader] Erro ao conectar micAnalyser:', err);
+            }
+
             return navigator.mediaDevices.enumerateDevices();
           })
           .then((devs) => {
-            if (devs) setAudioInputDevices(devs.filter(d => d.kind === 'audioinput'));
+            if (!isCancelled && devs) {
+              setAudioInputDevices(devs.filter(d => d.kind === 'audioinput'));
+            }
           });
       })
       .catch((err: any) => {
+        if (isCancelled) return;
         if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
           setMicPermission('not_found');
         } else {
@@ -106,7 +159,20 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         }
         setAudioInputDevices([]);
       });
-  }, [track.isArmed]);
+
+    return () => {
+      isCancelled = true;
+      audioEngine.setTrackInputMonitor(track.id, null);
+      if (micSource) {
+        try { micSource.disconnect(); } catch {}
+      }
+      if (activeStream) {
+        try {
+          activeStream.getTracks().forEach(t => t.stop());
+        } catch {}
+      }
+    };
+  }, [track.id, track.isArmed, track.inputDeviceId, track.inputChannel]);
 
   useEffect(() => {
     if (!showInstrumentPicker) return;
@@ -236,7 +302,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         <TrackVUMeter
           trackId={track.id}
           isMuted={track.isMuted}
-          isActive={isActive}
+          isActive={isActive || Boolean(track.isArmed)}
         />
       </div>
 
@@ -338,7 +404,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             <TrackVUMeter
               trackId={track.id}
               isMuted={track.isMuted}
-              isActive={isActive}
+              isActive={isActive || Boolean(track.isArmed)}
               height={14}
             />
             <span
@@ -403,26 +469,45 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           {!track.viPresetId && !track.instrument ? (
             // Faixa de ÁUDIO PURO
             track.isArmed ? (
-              <select
-                value={track.inputDeviceId || ''}
-                onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
-                className="w-full bg-neutral-800 border border-red-500/60 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
-                title="Entrada de Áudio para Gravação"
-              >
-                <option value="">🎙 Entrada padrão</option>
-                {audioInputDevices.map(d => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    🎙 {d.label || `Mic ${d.deviceId.slice(0, 8) || 'padrão'}`}
-                  </option>
-                ))}
-                <option value="virtual">⚡ Entrada Virtual (Teste / Sem Mic Físico)</option>
-                {micPermission === 'not_found' && (
-                  <option disabled>ℹ Nenhum microfone físico detectado</option>
-                )}
-                {micPermission === 'denied' && (
-                  <option disabled>⚠ Permissão de mic negada no navegador</option>
-                )}
-              </select>
+              <div className="flex gap-1 items-center">
+                <select
+                  value={track.inputDeviceId || ''}
+                  onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
+                  className="flex-1 min-w-0 bg-zinc-900 border border-red-500/60 text-[9px] text-zinc-200 rounded px-1 py-0.5 outline-none cursor-pointer truncate"
+                  title="Dispositivo de Entrada (ex: Behringer UMC404HD)"
+                >
+                  <option value="">🎙 Entrada padrão</option>
+                  {audioInputDevices.map(d => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      🎙 {d.label || `Mic ${d.deviceId.slice(0, 8)}`}
+                    </option>
+                  ))}
+                  <option value="virtual">⚡ Entrada Virtual (Teste)</option>
+                  {micPermission === 'not_found' && (
+                    <option disabled>ℹ Nenhum microfone detectado</option>
+                  )}
+                  {micPermission === 'denied' && (
+                    <option disabled>⚠ Permissão negada</option>
+                  )}
+                </select>
+
+                {/* Seletor de canal físico da interface (Input 1, 2, 3 ou 4) */}
+                <select
+                  value={track.inputChannel !== undefined ? String(track.inputChannel) : ''}
+                  onChange={(e) => onUpdateTrack({
+                    ...track,
+                    inputChannel: e.target.value === '' ? undefined : Number(e.target.value)
+                  })}
+                  className="w-14 bg-zinc-900 border border-zinc-800 text-[9px] font-mono text-zinc-300 rounded px-1 py-0.5 outline-none cursor-pointer shrink-0"
+                  title="Canal Físico da Interface (Input 1, 2, 3 ou 4)"
+                >
+                  <option value="">Estéreo</option>
+                  <option value="0">In 1</option>
+                  <option value="1">In 2</option>
+                  <option value="2">In 3</option>
+                  <option value="3">In 4</option>
+                </select>
+              </div>
             ) : (
               // Áudio desarmado: indicador limpo de canal de áudio
               <div className="flex items-center justify-between text-[9px] text-zinc-500 font-medium px-1 py-0.5 border border-zinc-800/40 rounded bg-zinc-900/40 select-none">

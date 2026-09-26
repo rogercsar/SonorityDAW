@@ -83,7 +83,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           const midY = h / 2;
 
           // Linha de centro / referência zero-crossing
-          ctx.strokeStyle = 'rgba(244, 63, 94, 0.25)';
+          ctx.strokeStyle = `${track.color || '#f43f5e'}40`;
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, midY);
@@ -114,7 +114,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           const pps = ppsRef.current;
           const barWidth = 1.5;
 
-          ctx.fillStyle = '#f43f5e';
+          ctx.fillStyle = track.color || '#f43f5e';
 
           for (let i = 0; i < peaks.length; i++) {
             const peak = Math.max(0.03, peaks[i]);
@@ -130,11 +130,11 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
             ctx.fillRect(barX, barY, barWidth, barH);
           }
 
-          // Agulha nítida na cabeça de gravação (ponta direita)
+          // Agulha nítida na cabeça de gravação (ponta direita) em branco puro com brilho para contraste
           const needleX = Math.max(0, w - 2);
           const needleH = Math.max(6, Math.max(instantLevel, 0.1) * (h * 0.92));
           ctx.fillStyle = '#ffffff';
-          ctx.shadowColor = '#f43f5e';
+          ctx.shadowColor = track.color || '#f43f5e';
           ctx.shadowBlur = 4;
           ctx.fillRect(needleX, midY - needleH / 2, 1.5, needleH);
 
@@ -147,32 +147,42 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
 
     animId = requestAnimationFrame(updateLiveView);
     return () => cancelAnimationFrame(animId);
-  }, [height]);
+  }, [height, track.color]);
 
   const leftPx = recordingStartTime * pixelsPerSecond;
 
   return (
     <div
       ref={containerRef}
-      className="absolute top-1 bottom-1 rounded-md overflow-hidden border border-rose-500/80 bg-zinc-900/60 backdrop-blur-sm shadow-lg shadow-rose-950/30 select-none flex flex-col justify-between z-20 pointer-events-none transition-none"
+      className="absolute top-1 bottom-1 rounded-md overflow-hidden bg-zinc-900/60 backdrop-blur-sm select-none flex flex-col justify-between z-20 pointer-events-none transition-none shadow-md"
       style={{
         left: `${leftPx}px`,
         width: '36px',
-        background: 'linear-gradient(180deg, rgba(244, 63, 94, 0.16) 0%, rgba(24, 24, 27, 0.75) 100%)',
+        border: `1px solid ${track.color ? `${track.color}60` : 'rgba(244, 63, 94, 0.5)'}`,
+        background: `linear-gradient(180deg, ${track.color || '#f43f5e'}15 0%, rgba(24, 24, 27, 0.7) 100%)`,
       }}
     >
       {/* ── Borda Superior Fina e Nítida ── */}
-      <div className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-rose-400/30" />
+      <div
+        className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30"
+        style={{ backgroundColor: `${track.color || '#f43f5e'}40` }}
+      />
 
       {/* Top Header bar with blinking record status */}
       <div
-        className="h-4.5 px-2 flex items-center justify-between text-[10px] border-b border-zinc-800/80 bg-zinc-950/80 select-none flex-shrink-0 z-10"
+        className="h-4.5 px-2 flex items-center justify-between text-[10px] bg-zinc-950/40 border-b border-zinc-900/60 select-none flex-shrink-0 z-10"
         style={{ backdropFilter: 'blur(8px)' }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500" />
+            <span
+              className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+              style={{ backgroundColor: track.color || '#f43f5e' }}
+            />
+            <span
+              className="relative inline-flex rounded-full h-1.5 w-1.5"
+              style={{ backgroundColor: track.color || '#f43f5e' }}
+            />
           </span>
           <span className="text-zinc-300 font-mono text-[10px] lowercase truncate">
             rec: {track.name.toLowerCase()}
@@ -181,7 +191,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
 
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {/* Mini VU bar */}
-          <div className="w-1.5 h-2.5 bg-zinc-900 rounded-xs overflow-hidden flex flex-col-reverse border border-zinc-700/50">
+          <div className="w-1.5 h-2.5 bg-zinc-900 rounded-xs overflow-hidden flex flex-col-reverse border border-zinc-800">
             <div
               ref={meterRef}
               className="w-full h-full bg-gradient-to-t from-emerald-400 via-amber-300 to-rose-400 transition-transform origin-bottom"
@@ -190,7 +200,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           </div>
           <span
             ref={timerRef}
-            className="font-mono text-[9px] text-rose-300/90 px-1 py-0.2 rounded"
+            className="font-mono text-[9px] text-zinc-300 px-1 py-0.2 rounded"
           >
             00:00.0s
           </span>
@@ -206,7 +216,12 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
       </div>
 
       {/* Bottom glowing accent line */}
-      <div className="h-0.5 w-full bg-gradient-to-r from-transparent via-rose-500 to-transparent opacity-80" />
+      <div
+        className="h-0.5 w-full opacity-60"
+        style={{
+          background: `linear-gradient(to right, transparent, ${track.color || '#f43f5e'}, transparent)`
+        }}
+      />
     </div>
   );
 };

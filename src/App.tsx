@@ -519,7 +519,8 @@ export function App() {
         const recResult = await audioEngine.startRecording(
           armedTrack?.inputDeviceId,
           armedTrack?.id,
-          isInstrumentTrack
+          isInstrumentTrack,
+          armedTrack?.inputChannel
         );
         setIsRecording(true);
         isRecordingRef.current = true;

@@ -9,7 +9,7 @@ import { VSNewProjectWizard } from './VSNewProjectWizard';
 import { VSPlayer } from './VSPlayer';
 import {
   Plus, Music, ChevronLeft, Trash2, Copy, Play,
-  Clock, Calendar, MoreVertical, Zap, Layers, Layout, Edit
+  Clock, MoreVertical, Zap, Layers, Layout, Edit
 } from 'lucide-react';
 
 interface VSProjectsPageProps {
@@ -52,12 +52,6 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
     setMenuOpenId(null);
   };
 
-  const formatDate = (iso: string) => {
-    try {
-      return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
-    } catch { return iso; }
-  };
-
   const formatDuration = (tracks: VSProject['tracks']) => {
     const total = tracks.reduce((acc, t) => acc + (t.duration || 0), 0);
     const m = Math.floor(total / 60);
@@ -97,65 +91,71 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
   }
 
   return (
-    <div className="dashboard-bg min-h-screen w-full flex flex-col">
+    <div className="bg-zinc-950 min-h-screen w-full flex flex-col text-zinc-100 select-none">
       {/* Header */}
-      <header className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-neutral-950/70 backdrop-blur-md">
+      <header className="flex items-center justify-between px-6 py-3 border-b border-zinc-900 bg-zinc-950/80 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 text-sm text-neutral-400 hover:text-white transition-colors"
+            className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
           >
-            <ChevronLeft size={18} /> Dashboard
+            <ChevronLeft size={16} /> Dashboard
           </button>
-          <span className="text-neutral-600">|</span>
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/20">
-              <Layers size={16} className="text-white" />
+          <span className="text-zinc-800">|</span>
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-300">
+              <Layers size={14} />
             </div>
             <div>
-              <h1 className="text-white font-bold text-sm">Modo VS & Multitrack</h1>
-              <p className="text-[10px] text-neutral-400">Playbacks, Stems e Setlists para Palco e Estúdio</p>
+              <h1 className="text-zinc-200 font-semibold text-xs">Modo VS & Multitrack</h1>
+              <p className="text-[10px] text-zinc-500 font-mono">Playbacks, Stems e Setlists para Palco e Estúdio</p>
             </div>
           </div>
         </div>
+
         <button
+          type="button"
           id="btn-new-vs-project"
           onClick={() => setView('new')}
-          className="flex items-center gap-2 text-sm bg-violet-600 hover:bg-violet-500 text-white px-4 py-2 rounded-xl font-medium transition-colors shadow-lg shadow-violet-500/20 cursor-pointer"
+          className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg font-medium transition-colors shadow-sm cursor-pointer"
         >
-          <Plus size={16} /> Novo Projeto de VS
+          <Plus size={14} />
+          <span>Novo Projeto de VS</span>
         </button>
       </header>
 
       <main className="flex-1 p-6 max-w-7xl mx-auto w-full">
         {projects.length === 0 ? (
           /* Empty state */
-          <div className="flex flex-col items-center justify-center h-full min-h-80 text-center py-20">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-500/20 to-purple-500/20 border border-violet-500/30 flex items-center justify-center mb-4 shadow-xl">
-              <Layers size={30} className="text-violet-400" />
+          <div className="flex flex-col items-center justify-center min-h-80 text-center py-20 bg-zinc-950/40 border border-dashed border-zinc-900 rounded-2xl">
+            <div className="w-12 h-12 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mb-3 text-zinc-400">
+              <Layers size={22} />
             </div>
-            <h2 className="text-white font-bold text-lg mb-2">Nenhum projeto de VS criado</h2>
-            <p className="text-neutral-400 text-sm mb-6 max-w-md">
+            <h2 className="text-zinc-200 font-semibold text-sm mb-1">Nenhum projeto de VS criado</h2>
+            <p className="text-zinc-500 text-xs mb-5 max-w-md font-mono">
               Crie seu primeiro projeto de VS com suporte a faixas multitrack (Click, Guia, Bateria, Baixo, Teclas) e abra no formato de workstation DAW completo.
             </p>
             <button
+              type="button"
               onClick={() => setView('new')}
-              className="flex items-center gap-2 text-sm bg-violet-600 hover:bg-violet-500 text-white px-5 py-2.5 rounded-xl font-medium transition-colors shadow-lg shadow-violet-600/30 cursor-pointer"
+              className="flex items-center gap-2 text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-xl font-medium transition-colors shadow-md shadow-indigo-600/10 cursor-pointer"
             >
-              <Plus size={16} /> Criar Primeiro Projeto VS
+              <Plus size={14} /> Criar Primeiro Projeto VS
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-4">
             {/* New project quick card */}
             <button
+              type="button"
               onClick={() => setView('new')}
-              className="vs-project-card vs-project-card-new border-2 border-dashed border-white/15 hover:border-violet-500/60 bg-white/[0.02] hover:bg-violet-500/5 rounded-2xl p-6 flex flex-col items-center justify-center gap-3 group transition-all min-h-[220px]"
+              className="border border-dashed border-zinc-850 hover:border-zinc-700 bg-zinc-950/40 hover:bg-zinc-900/20 rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 group transition-all min-h-[220px] cursor-pointer"
             >
-              <div className="w-12 h-12 rounded-xl bg-violet-500/10 group-hover:bg-violet-500/20 border border-violet-500/30 flex items-center justify-center transition-all">
-                <Plus size={22} className="text-violet-400" />
+              <div className="w-10 h-10 rounded-xl bg-zinc-900 group-hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-400 group-hover:text-zinc-200 transition-all">
+                <Plus size={18} />
               </div>
-              <span className="text-sm text-neutral-400 group-hover:text-white transition-colors font-semibold">
+              <span className="text-xs text-zinc-400 group-hover:text-zinc-200 transition-colors font-medium">
                 Novo Projeto de VS Multitrack
               </span>
             </button>
@@ -168,115 +168,122 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
               return (
                 <div 
                   key={p.id} 
-                  className="bg-neutral-900/90 border border-white/10 hover:border-violet-500/40 rounded-2xl p-5 flex flex-col justify-between transition-all group hover:shadow-xl hover:shadow-violet-600/10 relative"
+                  className="bg-zinc-900/40 border border-zinc-900 hover:border-zinc-800 rounded-2xl p-4 flex flex-col justify-between transition-all group relative"
                 >
                   <div>
                     {/* Header preview & badges */}
-                    <div className="h-24 rounded-xl bg-gradient-to-br from-violet-600/20 via-purple-700/20 to-neutral-950 border border-violet-500/20 flex flex-col items-center justify-center mb-4 relative overflow-hidden">
-                      <Layers size={28} className="text-violet-400 group-hover:scale-110 transition-transform" />
+                    <div className="h-20 rounded-xl bg-zinc-950/60 border border-zinc-900/80 flex flex-col items-center justify-center mb-3 relative overflow-hidden">
+                      <Layers size={22} className="text-zinc-500 group-hover:text-zinc-300 transition-colors" />
                       
                       <div className="absolute top-2 right-2 flex items-center gap-1.5">
                         {hasMultitrack ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/80 text-white shadow-sm">
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-300 border border-zinc-800">
                             Multitrack
                           </span>
                         ) : (
-                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-400">
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-zinc-900/80 text-zinc-500 border border-zinc-900">
                             Estéreo
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <h3 className="text-white font-bold text-base mb-1 truncate">{p.name}</h3>
+                    <h3 className="text-zinc-200 font-semibold text-sm mb-0.5 truncate">{p.name}</h3>
                     {p.description ? (
-                      <p className="text-neutral-400 text-xs mb-3 line-clamp-2">{p.description}</p>
+                      <p className="text-zinc-500 text-xs mb-3 line-clamp-2">{p.description}</p>
                     ) : (
-                      <p className="text-neutral-500 text-xs mb-3 italic">Sem descrição adicional</p>
+                      <p className="text-zinc-600 text-xs mb-3 italic">Sem descrição adicional</p>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2 text-xs text-neutral-400 bg-black/30 p-2.5 rounded-xl border border-white/5 mb-4">
+                    <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-zinc-400 bg-zinc-950/60 p-2.5 rounded-xl border border-zinc-900 mb-3">
                       <div className="flex items-center gap-1.5">
-                        <Music size={13} className="text-violet-400" />
+                        <Music size={12} className="text-zinc-500" />
                         <span>{p.tracks.length} músicas</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <Layers size={13} className="text-indigo-400" />
-                        <span className="font-semibold text-white">{totalStems} pistas</span>
+                        <Layers size={12} className="text-zinc-500" />
+                        <span className="font-semibold text-zinc-300">{totalStems} pistas</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <Clock size={13} className="text-neutral-500" />
+                        <Clock size={12} className="text-zinc-500" />
                         <span>{formatDuration(p.tracks)}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <Zap size={13} className="text-amber-400" />
+                        <Zap size={12} className="text-zinc-500" />
                         <span>{p.masterBpm || 120} BPM</span>
                       </div>
                     </div>
                   </div>
 
                   {/* Actions */}
-                  <div className="space-y-2 pt-2 border-t border-white/5">
-                    <div className="flex items-center gap-2">
-                      {/* ABRIR NA DAW (Pistas de Áudio Carregadas) */}
+                  <div className="space-y-2 pt-2 border-t border-zinc-900/60">
+                    <div className="flex items-center gap-1.5">
+                      {/* ABRIR NA DAW */}
                       {onOpenProjectInDAW && (
                         <button
+                          type="button"
                           onClick={() => onOpenProjectInDAW(p)}
-                          className="flex-1 flex items-center justify-center gap-1.5 text-xs bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white py-2.5 rounded-xl transition-all font-bold shadow-md shadow-violet-600/20 cursor-pointer"
+                          className="flex-1 flex items-center justify-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white py-1.5 px-3 rounded-lg transition-all font-medium cursor-pointer"
                           title="Abrir no formato de workstation DAW com todas as faixas e waveforms na timeline"
                         >
-                          <Layout size={14} />
-                          <span>Abrir na DAW (Pistas)</span>
+                          <Layout size={13} />
+                          <span>Abrir na DAW</span>
                         </button>
                       )}
 
                       {/* Player de Palco */}
                       <button
+                        type="button"
                         onClick={() => { setActiveProject(p); setView('player'); }}
-                        className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white transition-colors text-xs font-semibold flex items-center gap-1.5"
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900/60 hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800 transition-colors text-xs font-medium flex items-center gap-1 cursor-pointer"
                         title="Abrir reprodutor de setlist simples"
                       >
-                        <Play size={13} />
+                        <Play size={12} />
                         <span>Player</span>
                       </button>
 
                       {/* Editar Projeto */}
                       <button
+                        type="button"
                         onClick={() => { setEditingProject(p); setView('edit'); }}
-                        className="px-2.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white transition-colors text-xs font-semibold flex items-center gap-1.5"
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900/60 hover:bg-zinc-900 text-zinc-300 hover:text-zinc-100 border border-zinc-800 transition-colors text-xs font-medium flex items-center gap-1 cursor-pointer"
                         title="Editar Projeto (renomear, adicionar música, excluir, modificar BPMs)"
                       >
-                        <Edit size={13} />
+                        <Edit size={12} />
                         <span className="hidden sm:inline">Editar</span>
                       </button>
 
                       {/* Menu 3 Pontos */}
                       <div className="relative">
                         <button
+                          type="button"
                           onClick={() => setMenuOpenId(menuOpenId === p.id ? null : p.id)}
-                          className="p-2.5 rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 transition-colors cursor-pointer"
                         >
-                          <MoreVertical size={16} />
+                          <MoreVertical size={14} />
                         </button>
                         {menuOpenId === p.id && (
-                          <div className="absolute right-0 bottom-full mb-1 w-36 bg-neutral-800 border border-white/10 rounded-xl shadow-xl overflow-hidden z-20">
+                          <div className="absolute right-0 bottom-full mb-1 w-36 bg-zinc-950/90 backdrop-blur-md border border-zinc-900 rounded-xl shadow-2xl p-1 z-20 flex flex-col gap-0.5">
                             <button
+                              type="button"
                               onClick={() => { setEditingProject(p); setView('edit'); setMenuOpenId(null); }}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 rounded-lg transition-colors cursor-pointer"
                             >
-                              <Edit size={13} /> Editar
+                              <Edit size={12} /> Editar
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleDuplicate(p.id)}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 rounded-lg transition-colors cursor-pointer"
                             >
-                              <Copy size={13} /> Duplicar
+                              <Copy size={12} /> Duplicar
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleDelete(p.id)}
-                              className="w-full flex items-center gap-2 px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
                             >
-                              <Trash2 size={13} /> Excluir
+                              <Trash2 size={12} /> Excluir
                             </button>
                           </div>
                         )}
