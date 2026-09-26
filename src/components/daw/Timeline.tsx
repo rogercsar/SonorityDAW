@@ -2176,7 +2176,7 @@ function sliceAudioBuffer(
               );
             })}
             {/* Empty zone: right-click hint */}
-            {tracks.length > 0 && (
+            {tracks.length > 0 ? (
               <div
                 className="h-8 flex items-center justify-center text-[10px] text-neutral-700 cursor-default"
                 onContextMenu={(e) => {
@@ -2185,6 +2185,17 @@ function sliceAudioBuffer(
                 }}
               >
                 Clique direito para adicionar faixa
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center p-6 text-center text-zinc-500 gap-2.5 my-auto">
+                <span className="text-xs font-medium text-neutral-400">Nenhuma faixa na sessão</span>
+                <button
+                  type="button"
+                  onClick={() => setIsAddTrackOpen(true)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                >
+                  <Plus size={13} /> Adicionar Faixa
+                </button>
               </div>
             )}
           </div>

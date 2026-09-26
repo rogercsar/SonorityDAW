@@ -149,48 +149,65 @@ export function App() {
     mode: 'login',
   });
 
-  // ─── MIDI ─────────────────────────────────────────────────────────────────────
+  // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
-      // Priority order:
-      // 1. Rack VI aberto explicitamente
-      // 2. Faixa selecionada com VI
-      // 3. Faixa armada com VI
-      // 4. Qualquer faixa com viPresetId
-      // 5. Faixa selecionada com instrumento legacy
-      // 6. Qualquer faixa com instrumento
       let targetTrack: AudioTrack | undefined;
       if (activeVITrack) {
-        targetTrack = project.tracks.find(t => t.id === activeVITrack.id) || activeVITrack;
+        targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
       } else {
-        const selTrack = project.tracks.find(t => t.id === selectedTrackId);
-        const armedTrack = project.tracks.find(t => t.isArmed);
-        // Prefer selected track with VI > armed track with VI > any VI track > selected with instrument > any instrument
+        const armedTrack = project.tracks.find((t) => t.isArmed);
+        const selTrack = project.tracks.find((t) => t.id === selectedTrackId);
+        // Prioridade 1: Faixa armada para gravação
+        // Prioridade 2: Faixa selecionada atualmente
+        // Prioridade 3: Primeira faixa com instrumento virtual
         targetTrack =
-          (selTrack?.viPresetId ? selTrack : undefined) ??
-          (armedTrack?.viPresetId ? armedTrack : undefined) ??
-          project.tracks.find(t => Boolean(t.viPresetId)) ??
-          (selTrack?.instrument ? selTrack : undefined) ??
-          (armedTrack?.instrument ? armedTrack : undefined) ??
-          project.tracks.find(t => Boolean(t.instrument));
-      }
-
-      if (!targetTrack && project.tracks.length > 0) {
-        targetTrack = project.tracks[0];
+          armedTrack ??
+          selTrack ??
+          project.tracks.find((t) => Boolean(t.viPresetId || t.instrument)) ??
+          project.tracks[0];
       }
 
       if (targetTrack) {
-        const hasVI = Boolean(targetTrack.viPresetId || virtualInstrumentEngine.hasInstrument(targetTrack.id));
-        if (hasVI) {
+        // Se a faixa for de áudio puro (sem instrumento virtual configurado), não dispara sintetizadores
+        if (!targetTrack.instrument && !targetTrack.viPresetId) {
+          return;
+        }
+
+        // Mapeia instrumento para o preset adequado do VirtualInstrumentEngine
+        let presetId = targetTrack.viPresetId;
+        if (!presetId && targetTrack.instrument) {
+          const mapping: Record<string, string> = {
+            synth: 'moog-lead',
+            piano: 'dx7-e-piano',
+            bass: 'sub-bass',
+            pad: 'warm-pad',
+            organ: 'am-organ',
+            strings: 'wavetable-strings',
+            guitar: 'guitar-pluck',
+            drums: 'snare-808',
+          };
+          presetId = mapping[targetTrack.instrument] || 'moog-lead';
+        }
+
+        if (presetId) {
           if (!virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
-            const preset = VI_PRESETS.find(p => p.id === targetTrack!.viPresetId) || VI_PRESETS[0];
+            const preset = VI_PRESETS.find((p) => p.id === presetId) || VI_PRESETS[0];
             virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
+
+            // Sincroniza volume e pan do canal da faixa imediatamente
+            const db = targetTrack.isMuted
+              ? -Infinity
+              : targetTrack.volume <= 0.001
+              ? -Infinity
+              : 20 * Math.log10(targetTrack.volume);
+            virtualInstrumentEngine.setChannelVolume(targetTrack.id, db);
+            virtualInstrumentEngine.setChannelPan(targetTrack.id, targetTrack.pan);
           }
           virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
           return;
         }
 
-        // Only call audioEngine if track truly has no VI preset
         const instrument = targetTrack.instrument ?? 'piano';
         audioEngine.playMidiNoteOn(note, velocity, targetTrack.id, instrument);
       }
@@ -202,24 +219,22 @@ export function App() {
     (note: number) => {
       let targetTrack: AudioTrack | undefined;
       if (activeVITrack) {
-        targetTrack = project.tracks.find(t => t.id === activeVITrack.id) || activeVITrack;
+        targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
       } else {
-        const selTrack = project.tracks.find(t => t.id === selectedTrackId);
-        const armedTrack = project.tracks.find(t => t.isArmed);
+        const armedTrack = project.tracks.find((t) => t.isArmed);
+        const selTrack = project.tracks.find((t) => t.id === selectedTrackId);
         targetTrack =
-          (selTrack?.viPresetId ? selTrack : undefined) ??
-          (armedTrack?.viPresetId ? armedTrack : undefined) ??
-          project.tracks.find(t => Boolean(t.viPresetId)) ??
-          (selTrack?.instrument ? selTrack : undefined) ??
-          (armedTrack?.instrument ? armedTrack : undefined) ??
-          project.tracks.find(t => Boolean(t.instrument));
-      }
-
-      if (!targetTrack && project.tracks.length > 0) {
-        targetTrack = project.tracks[0];
+          armedTrack ??
+          selTrack ??
+          project.tracks.find((t) => Boolean(t.viPresetId || t.instrument)) ??
+          project.tracks[0];
       }
 
       if (targetTrack) {
+        if (!targetTrack.instrument && !targetTrack.viPresetId) {
+          return;
+        }
+
         const hasVI = Boolean(targetTrack.viPresetId || virtualInstrumentEngine.hasInstrument(targetTrack.id));
         if (hasVI) {
           virtualInstrumentEngine.noteOff(targetTrack.id, note);
@@ -570,7 +585,6 @@ export function App() {
   };
 
   const handleDeleteTrack = (trackId: string) => {
-    if (project.tracks.length <= 1) return;
     commitToHistory();
     virtualInstrumentEngine.unloadInstrument(trackId);
     const updated = project.tracks.filter((t) => t.id !== trackId);
@@ -581,7 +595,6 @@ export function App() {
   };
 
   const handleDeleteTracks = (trackIds: string[]) => {
-    if (project.tracks.length <= 1) return;
     commitToHistory();
     const idSet = new Set(trackIds);
     let updated = project.tracks.filter((t) => !idSet.has(t.id));

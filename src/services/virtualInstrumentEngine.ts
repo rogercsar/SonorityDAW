@@ -15,6 +15,7 @@ export type VIType =
   | 'pluck'         // Karplus-Strong dedilhado (violão / guitarra)
   | 'membrane'      // Bateria de membrana (bumbo, tom, caixa)
   | 'metalsynth'    // Metal / percussão metálica (hat, cymbal, bell)
+  | 'snare'         // Caixa 808 analógica (tambor + esteira de ruído)
   | 'sampler'       // Sampler com mapeamento de notas (drums kit)
   | 'wavetable';    // Wavetable Synth (Multi-osc + LFO modulation)
 
@@ -40,11 +41,86 @@ export interface VIParameter {
   isLogScale?: boolean;
 }
 
+/** Classe de síntese de Caixa (Snare) realista com corpo de tambor e esteira de ruído */
+export class ToneSnare {
+  body: Tone.MembraneSynth;
+  noise: Tone.NoiseSynth;
+  filter: Tone.Filter;
+  gain: Tone.Gain;
+
+  constructor(channel: Tone.Channel, params: Record<string, any> = {}) {
+    this.gain = new Tone.Gain(1.2).connect(channel);
+
+    // Corpo de tambor da caixa (Tone tonal com pitch drop rápido)
+    this.body = new Tone.MembraneSynth({
+      pitchDecay: 0.04,
+      octaves: 3.5,
+      envelope: {
+        attack: 0.001,
+        decay: 0.16,
+        sustain: 0,
+        release: 0.08,
+      },
+      volume: -2,
+    }).connect(this.gain);
+
+    // Esteira metálica da caixa (ruído branco filtrado passa-altas/banda)
+    this.filter = new Tone.Filter({
+      frequency: Number(params.filter_frequency) || 3200,
+      type: 'highpass',
+    }).connect(this.gain);
+
+    this.noise = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: {
+        attack: 0.001,
+        decay: Number(params.noise_decay) || 0.22,
+        sustain: 0,
+      },
+      volume: -4,
+    }).connect(this.filter);
+  }
+
+  triggerAttack(freq?: any, time?: any, vel = 1) {
+    const t = time || Tone.now();
+    this.body.triggerAttack('E2', t, vel);
+    this.noise.triggerAttack(t, vel);
+  }
+
+  triggerRelease(freq?: any, time?: any) {
+    // Percussão one-shot
+  }
+
+  connect(destination: any) {
+    try {
+      this.gain.connect(destination);
+    } catch {}
+    return this;
+  }
+
+  disconnect() {
+    try {
+      this.gain.disconnect();
+    } catch {}
+    return this;
+  }
+
+  dispose() {
+    try {
+      this.disconnect();
+      this.body.dispose();
+      this.noise.dispose();
+      this.filter.dispose();
+      this.gain.dispose();
+    } catch {}
+  }
+}
+
 export interface ActiveVI {
   id: string;
   trackId: string;
   preset: VIPreset;
-  synth: Tone.PolySynth<any> | Tone.PluckSynth | Tone.MembraneSynth | Tone.MetalSynth | Tone.Sampler | null;
+  synth: Tone.PolySynth<any> | Tone.PluckSynth | Tone.MembraneSynth | Tone.MetalSynth | Tone.Sampler | ToneSnare | null;
   filter?: Tone.Filter | null;
   params: Record<string, number | string | boolean>;
   channel: Tone.Channel;
@@ -263,6 +339,19 @@ export const VI_PRESETS: VIPreset[] = [
     },
   },
   {
+    id: 'snare-808',
+    name: 'Snare 808',
+    icon: '💥',
+    category: 'Percussão',
+    description: 'Caixa 808 clássica com corpo encorpado e esteira de ruído cortante',
+    type: 'snare',
+    color: '#f97316',
+    params: {
+      filter_frequency: 3200,
+      noise_decay: 0.22,
+    },
+  },
+  {
     id: 'metal-hat',
     name: 'Hi-Hat',
     icon: '🔩',
@@ -347,6 +436,10 @@ export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
     { id: 'envelope_attack', label: 'Attack', min: 0.001, max: 0.1, step: 0.001, defaultValue: 0.001, unit: 's' },
     { id: 'envelope_decay', label: 'Decay', min: 0.01, max: 2, step: 0.01, defaultValue: 0.4, unit: 's' },
     { id: 'envelope_release', label: 'Release', min: 0.01, max: 4, step: 0.01, defaultValue: 1.4, unit: 's' },
+  ],
+  snare: [
+    { id: 'filter_frequency', label: 'Brilho Snare', min: 800, max: 10000, step: 100, defaultValue: 3200, unit: 'Hz', isLogScale: true },
+    { id: 'noise_decay', label: 'Decay Esteira', min: 0.05, max: 0.8, step: 0.01, defaultValue: 0.22, unit: 's' },
   ],
   metalsynth: [
     { id: 'frequency', label: 'Frequency', min: 100, max: 8000, step: 1, defaultValue: 400, unit: 'Hz', isLogScale: true },
@@ -546,6 +639,11 @@ class VirtualInstrumentEngine {
         break;
       }
 
+      case 'snare': {
+        synth = new ToneSnare(channel, mergedParams) as any;
+        break;
+      }
+
       case 'wavetable': {
         const voices = (mergedParams.voices as number) || 8;
         const oscType = (mergedParams.oscillator_type as string) || 'fatsawtooth';
@@ -613,7 +711,9 @@ class VirtualInstrumentEngine {
     const vel = velocity / 127;
 
     try {
-      if (vi.synth instanceof Tone.PluckSynth) {
+      if (vi.synth instanceof ToneSnare) {
+        vi.synth.triggerAttack(freq, Tone.now(), vel);
+      } else if (vi.synth instanceof Tone.PluckSynth) {
         vi.synth.triggerAttack(freq, Tone.now());
       } else if (vi.synth instanceof Tone.MembraneSynth || vi.synth instanceof Tone.MetalSynth) {
         vi.synth.triggerAttack(freq, Tone.now(), vel);
@@ -755,6 +855,15 @@ class VirtualInstrumentEngine {
             break;
           case 'attackNoise':
             (synth as any).attackNoise = value;
+            break;
+        }
+      } else if (synth instanceof ToneSnare) {
+        switch (paramId) {
+          case 'filter_frequency':
+            synth.filter.frequency.rampTo(value, 0.02, now);
+            break;
+          case 'noise_decay':
+            (synth.noise as any).set({ envelope: { decay: value } });
             break;
         }
       }

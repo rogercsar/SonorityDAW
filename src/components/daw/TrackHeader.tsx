@@ -349,30 +349,39 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
         {/* Instrument selector OR audio device (docked at the bottom) */}
         <div className="mt-auto" onClick={(e) => e.stopPropagation()}>
-          {/* For instrument tracks: always show the instrument picker, even when armed */}
-          {/* For pure audio tracks: show mic selector when armed */}
-          {track.isArmed && !track.viPresetId && !track.instrument ? (
-            // Audio track armed: show mic input selector
-            <select
-              value={track.inputDeviceId || ''}
-              onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
-              className="w-full bg-neutral-800 border border-red-500/60 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
-              title="Entrada de Áudio para Gravação"
-            >
-              <option value="">🎙 Entrada padrão</option>
-              {audioInputDevices.map(d => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  🎙 {d.label || `Mic ${d.deviceId.slice(0, 8) || 'padrão'}`}
-                </option>
-              ))}
-              <option value="virtual">⚡ Entrada Virtual (Teste / Sem Mic Físico)</option>
-              {micPermission === 'not_found' && (
-                <option disabled>ℹ Nenhum microfone físico detectado</option>
-              )}
-              {micPermission === 'denied' && (
-                <option disabled>⚠ Permissão de mic negada no navegador</option>
-              )}
-            </select>
+          {!track.viPresetId && !track.instrument ? (
+            // Faixa de ÁUDIO PURO
+            track.isArmed ? (
+              <select
+                value={track.inputDeviceId || ''}
+                onChange={(e) => onUpdateTrack({ ...track, inputDeviceId: e.target.value || undefined })}
+                className="w-full bg-neutral-800 border border-red-500/60 text-[9px] text-neutral-200 rounded px-1.5 py-0.5 outline-none cursor-pointer"
+                title="Entrada de Áudio para Gravação"
+              >
+                <option value="">🎙 Entrada padrão</option>
+                {audioInputDevices.map(d => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    🎙 {d.label || `Mic ${d.deviceId.slice(0, 8) || 'padrão'}`}
+                  </option>
+                ))}
+                <option value="virtual">⚡ Entrada Virtual (Teste / Sem Mic Físico)</option>
+                {micPermission === 'not_found' && (
+                  <option disabled>ℹ Nenhum microfone físico detectado</option>
+                )}
+                {micPermission === 'denied' && (
+                  <option disabled>⚠ Permissão de mic negada no navegador</option>
+                )}
+              </select>
+            ) : (
+              // Áudio desarmado: indicador limpo de canal de áudio
+              <div className="flex items-center justify-between text-[9px] text-zinc-500 font-medium px-1 py-0.5 border border-zinc-800/40 rounded bg-zinc-900/40 select-none">
+                <span className="flex items-center gap-1 text-zinc-400">
+                  <Mic className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
+                  <span className="truncate">Faixa de Áudio</span>
+                </span>
+                <span className="text-[7.5px] font-mono text-zinc-600 uppercase">WAV</span>
+              </div>
+            )
           ) : (
             <div className="relative">
               {/* Armed instrument track badge */}
