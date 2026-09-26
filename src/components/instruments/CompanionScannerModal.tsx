@@ -158,6 +158,26 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
           ],
           ui_schema: schema,
         });
+      } else if (item.format === 'sample_pack') {
+        const schema = companionService.generateSamplePackUiSchema(item.file_name);
+        setActiveInspection({
+          file_path: item.file_path,
+          file_name: item.file_name,
+          format: 'sample_pack',
+          name: schema.plugin_name,
+          vendor: schema.vendor || 'Studio Samples',
+          version: '1.0',
+          unique_id: 'sample_pack',
+          category: 'drums',
+          inputs: 0,
+          outputs: 2,
+          parameter_count: 2,
+          parameters: [
+            { index: 0, name: 'Sub Punch Boost', label: 'dB', display_text: '+3 dB', default_value: 0.6, min: -12, max: 12, step: 0.5, category: 'Drums' },
+            { index: 1, name: 'Decay Length', label: 'ms', display_text: '850 ms', default_value: 0.5, min: 100, max: 3000, step: 10, category: 'Drums' },
+          ],
+          ui_schema: schema,
+        });
       } else {
         const result = await companionService.inspectVstDll(item.file_path);
         setActiveInspection(result);
@@ -240,6 +260,26 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
               { index: 1, name: 'Resonance', label: 'Q', display_text: '1.5', default_value: 0.2, min: 0.1, max: 18, step: 0.1, category: 'Filter' },
               { index: 2, name: 'Attack', label: 's', display_text: '0.05 s', default_value: 0.05, min: 0.001, max: 3.0, step: 0.01, category: 'Envelope' },
               { index: 3, name: 'Release', label: 's', display_text: '0.5 s', default_value: 0.3, min: 0.01, max: 5.0, step: 0.01, category: 'Envelope' },
+            ],
+            ui_schema: schema,
+          };
+        } else if (item.format === 'sample_pack') {
+          const schema = companionService.generateSamplePackUiSchema(item.file_name);
+          inspection = {
+            file_path: item.file_path,
+            file_name: item.file_name,
+            format: 'sample_pack',
+            name: schema.plugin_name,
+            vendor: schema.vendor || 'Studio Samples',
+            version: '1.0',
+            unique_id: 'sample_pack',
+            category: 'drums',
+            inputs: 0,
+            outputs: 2,
+            parameter_count: 2,
+            parameters: [
+              { index: 0, name: 'Sub Punch Boost', label: 'dB', display_text: '+3 dB', default_value: 0.6, min: -12, max: 12, step: 0.5, category: 'Drums' },
+              { index: 1, name: 'Decay Length', label: 'ms', display_text: '850 ms', default_value: 0.5, min: 100, max: 3000, step: 10, category: 'Drums' },
             ],
             ui_schema: schema,
           };

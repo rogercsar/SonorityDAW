@@ -226,23 +226,78 @@ class CompanionService {
       }
     }
 
-    try {
-      const res = await fetch(`${LOCAL_BRIDGE_URL}/api/inspect?path=${encodeURIComponent(dllPath)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (!data.error) {
-          return data as VstInspectionResult;
+    if (this.daemonAvailable) {
+      try {
+        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/inspect?path=${encodeURIComponent(dllPath)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!data.error) {
+            return data as VstInspectionResult;
+          }
+          throw new Error(data.error);
         }
-        throw new Error(data.error);
-      }
-    } catch (e: any) {
-      if (e.message && !e.message.includes('Failed to fetch')) {
-        throw e;
+      } catch (e: any) {
+        if (e.message && !e.message.includes('Failed to fetch')) {
+          throw e;
+        }
       }
     }
 
-    // Modo simulado / fallback com parâmetros realistas
+    // Modo simulado / fallback com parâmetros realistas (sem disparar requisições em porta fechada)
     return this.getSimulatedInspectionResult(dllPath);
+  }
+
+  /**
+   * Gera ui_schema para Packs de Samples / Baterias (.wav / .flac)
+   */
+  generateSamplePackUiSchema(fileName: string): UiSchema {
+    return {
+      plugin_name: fileName.replace(/\.[^/.]+$/, ''),
+      vendor: 'Studio Samples Engine',
+      version: '1.0',
+      unique_id: 'sample_pack_drum',
+      category: 'drums',
+      format: 'sample_pack',
+      sections: [
+        {
+          id: 'drum_controls',
+          title: 'Controles de Amostra e Bateria',
+          controls: [
+            {
+              id: 'param_0',
+              index: 0,
+              name: 'Sub Punch Boost',
+              label: 'dB',
+              type: 'knob',
+              min: -12,
+              max: 12,
+              step: 0.5,
+              defaultValue: 3,
+              currentValue: 3,
+              unit: 'dB',
+              isLogScale: false,
+              group: 'Drums',
+            },
+            {
+              id: 'param_1',
+              index: 1,
+              name: 'Decay Length',
+              label: 'ms',
+              type: 'knob',
+              min: 100,
+              max: 3000,
+              step: 10,
+              defaultValue: 850,
+              currentValue: 850,
+              unit: 'ms',
+              isLogScale: false,
+              group: 'Drums',
+            },
+          ],
+        },
+      ],
+      controls: [],
+    };
   }
 
   /**
