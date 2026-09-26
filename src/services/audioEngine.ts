@@ -381,6 +381,10 @@ export class AudioEngine {
     }
   }
 
+  public getTrackInputNode(trackId: string): AudioNode | undefined {
+    return this.trackNodesMap.get(trackId)?.inputNode;
+  }
+
   public updateTrackParams(track: AudioTrack, allTracks?: AudioTrack[]) {
     const nodes = this.trackNodesMap.get(track.id);
     if (!nodes || !this.ctx) return;

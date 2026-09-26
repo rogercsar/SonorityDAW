@@ -5,6 +5,8 @@
  */
 
 import * as Tone from 'tone';
+import { audioEngine } from './audioEngine';
+import { UserInstrumentRecord } from '../types/companion';
 
 // ─── Tipos ───────────────────────────────────────────────────────────────────
 
@@ -28,6 +30,43 @@ export interface VIPreset {
   type: VIType;
   color: string;
   params: Record<string, number | string | boolean>;
+}
+
+/** Converte um registro de instrumento do usuário/VST em um VIPreset da engine */
+export function convertUserInstrumentToPreset(inst: UserInstrumentRecord): VIPreset {
+  const isDrum = inst.category === 'drums';
+  const isSoundfont = inst.format === 'soundfont';
+  const type: VIType = isDrum ? 'membrane' : isSoundfont ? 'wavetable' : 'polysynth';
+
+  // Parâmetros base de síntese
+  const params: Record<string, number | string | boolean> = {
+    oscillator_type: isSoundfont ? 'fatsawtooth' : 'sawtooth',
+    filter_frequency: 2400,
+    filter_Q: 2,
+    envelope_attack: isDrum ? 0.001 : 0.02,
+    envelope_decay: isDrum ? 0.15 : 0.3,
+    envelope_sustain: isDrum ? 0 : 0.7,
+    envelope_release: isDrum ? 0.1 : 0.5,
+  };
+
+  // Mapeia parâmetros extraídos do VST/DLL para os controles
+  if (Array.isArray(inst.parameters)) {
+    inst.parameters.forEach((p) => {
+      const key = p.name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      params[key] = p.default_value;
+    });
+  }
+
+  return {
+    id: inst.id,
+    name: inst.name,
+    icon: isSoundfont ? '🎹' : isDrum ? '🥁' : '⚡',
+    category: isSoundfont ? 'SoundFonts' : isDrum ? 'Percussão' : 'Sintetizador',
+    description: `${inst.vendor || 'VST Local'} • ${inst.format.toUpperCase()} (${inst.parameters?.length || 0} controles)`,
+    type,
+    color: '#8b5cf6',
+    params,
+  };
 }
 
 export interface VIParameter {
@@ -488,6 +527,12 @@ class VirtualInstrumentEngine {
   private async ensureStarted() {
     if (!this.isStarted || Tone.context.state !== 'running') {
       try {
+        const dawCtx = audioEngine.getContext();
+        if (dawCtx && (Tone.context as any).rawContext !== dawCtx) {
+          try {
+            Tone.setContext(dawCtx);
+          } catch {}
+        }
         await Tone.start();
         await Tone.context.resume();
       } catch {}
@@ -503,7 +548,23 @@ class VirtualInstrumentEngine {
     this.unloadInstrument(trackId);
 
     const mergedParams = { ...preset.params, ...params };
-    const channel = new Tone.Channel({ volume: 0, pan: 0 }).toDestination();
+    const channel = new Tone.Channel({ volume: 0, pan: 0 });
+
+    // Isola o áudio na faixa específica conectando direto ao barramento de entrada da track no AudioEngine
+    let connectedToBus = false;
+    try {
+      const inputNode = audioEngine.getTrackInputNode(trackId);
+      if (inputNode && (Tone.context as any).rawContext === audioEngine.getContext()) {
+        Tone.connect(channel, inputNode);
+        connectedToBus = true;
+      }
+    } catch (e) {
+      console.warn('[VirtualInstrumentEngine] Fallback para Tone.Destination:', e);
+    }
+    if (!connectedToBus) {
+      channel.toDestination();
+    }
+
     const meter = new Tone.Meter();
     channel.connect(meter);
     let synth: ActiveVI['synth'] = null;
@@ -880,10 +941,16 @@ class VirtualInstrumentEngine {
     }
   }
 
-  /** Define volume/pan do canal de saída da faixa */
+  /** Define volume/pan do canal de saída da faixa (com corte instantâneo de mute) */
   setChannelVolume(trackId: string, dB: number) {
     const vi = this.activeInstruments.get(trackId);
-    if (vi) vi.channel.volume.rampTo(dB, 0.05);
+    if (vi) {
+      if (!isFinite(dB) || dB <= -80) {
+        vi.channel.volume.value = -Infinity;
+      } else {
+        vi.channel.volume.rampTo(dB, 0.03);
+      }
+    }
   }
 
   setChannelPan(trackId: string, pan: number) {
@@ -936,8 +1003,15 @@ class VirtualInstrumentEngine {
     return this.activeInstruments;
   }
 
-  /** Panic: desliga todas as notas ativas */
-  allNotesOff() {
+  /** Panic: desliga notas de uma faixa ou de todas as faixas */
+  allNotesOff(targetTrackId?: string) {
+    if (targetTrackId) {
+      const vi = this.activeInstruments.get(targetTrackId);
+      if (vi?.synth instanceof Tone.PolySynth) {
+        try { vi.synth.releaseAll(); } catch {}
+      }
+      return;
+    }
     for (const [, vi] of this.activeInstruments) {
       try {
         if (vi.synth instanceof Tone.PolySynth) {

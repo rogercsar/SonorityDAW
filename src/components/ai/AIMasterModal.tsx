@@ -1,7 +1,19 @@
 import React, { useState } from 'react';
 import { AudioTrack, AIMixRecommendation } from '../../types/daw';
 import { requestAIMixAnalysis } from '../../services/aiService';
-import { Sparkles, Check, X, Loader2, ArrowRight, Activity, Sliders, ShieldCheck } from 'lucide-react';
+import {
+  Sparkles,
+  Check,
+  X,
+  Loader2,
+  Activity,
+  Sliders,
+  ShieldCheck,
+  Mic2,
+  Waves,
+  Flame,
+  ShieldAlert,
+} from 'lucide-react';
 
 interface AIMasterModalProps {
   tracks: AudioTrack[];
@@ -50,35 +62,37 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-      <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+      <div className="bg-neutral-900 border border-neutral-750 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/30">
               <Sparkles className="w-5 h-5 text-white" />
             </div>
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
                 Sonority AI Smart Mix & Master
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
-                  Neural Audio Engine
+                  Neural DSP Engine v3.5
                 </span>
                 {targetTrack && (
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                    isMasterFocus 
-                      ? 'bg-emerald-900/50 text-emerald-300 border-emerald-600/50' 
-                      : 'bg-cyan-900/50 text-cyan-300 border-cyan-600/50'
-                  }`}>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isMasterFocus
+                        ? 'bg-emerald-900/50 text-emerald-300 border-emerald-600/50'
+                        : 'bg-cyan-900/50 text-cyan-300 border-cyan-600/50'
+                    }`}
+                  >
                     {isMasterFocus ? '🎚 Master Bus' : `Canal: ${targetTrack.name}`}
                   </span>
                 )}
               </h3>
               <p className="text-xs text-neutral-400">
-                {isMasterFocus 
-                  ? 'Análise espectral global, nivelamento LUFS e cadeia dinâmica da saída master'
-                  : targetTrack 
-                  ? `Análise harmônica de mascaramento e otimização de FX para "${targetTrack.name}"`
-                  : 'Renderização offline, análise espectral e otimização dinâmica automática'}
+                {isMasterFocus
+                  ? 'Análise espectral global, nivelamento LUFS e cadeia dinâmica de plugins na saída master'
+                  : targetTrack
+                  ? `Análise harmônica, seleção inteligente de plugins e parâmetros para "${targetTrack.name}"`
+                  : 'Análise espectral inteligente, seleção automática dos melhores plugins e parametrização dinâmica'}
               </p>
             </div>
           </div>
@@ -99,20 +113,21 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
               </div>
               <div className="max-w-md mx-auto space-y-2">
                 <h4 className="text-base font-semibold text-neutral-100">
-                  Pronto para otimizar sua faixa
+                  Otimização Automática de Mix & Master
                 </h4>
                 <p className="text-xs text-neutral-400 leading-relaxed">
-                  O assistente de IA irá renderizar o projeto em segundo plano via Web Audio API Offline,
-                  analisar picos de transientes, balanço estéreo e mascaramento de frequências, sugerindo ajustes de EQ e Compressão sob medida.
+                  A IA inspecionará os canais do projeto, identificará vocais, baterias, baixos e instrumentos,
+                  selecionará os melhores plugins para cada canal (incluindo <b>AutoTune</b>, <b>Compressor</b>, <b>EQ Cirúrgico</b> e <b>Ambiência</b>)
+                  e calibrará os parâmetros ideais com base na acústica de cada um.
                 </p>
               </div>
 
               <div className="pt-2">
                 <button
                   onClick={handleStartAnalysis}
-                  className="px-6 py-2.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 hover:opacity-95 shadow-lg shadow-indigo-600/30 glow-indigo transition-all"
+                  className="px-6 py-2.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 hover:opacity-95 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
                 >
-                  Iniciar Análise de IA
+                  Analisar e Selecionar Melhores Plugins
                 </button>
               </div>
             </div>
@@ -123,10 +138,10 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
               <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mx-auto" />
               <div className="space-y-1">
                 <h4 className="text-sm font-semibold text-neutral-200">
-                  Renderizando e analisando faixas com IA...
+                  Renderizando espectro e calibrando plugins com IA...
                 </h4>
                 <p className="text-xs text-neutral-500 font-mono">
-                  Calculando RMS, LUFS e balanço espectral via Netlify Function...
+                  Calculando resposta em frequência, correções dinâmicas e afinação vocal...
                 </p>
               </div>
             </div>
@@ -145,7 +160,7 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                 <ShieldCheck className="w-5 h-5 text-indigo-400 flex-shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <h5 className="text-xs font-bold text-indigo-200 uppercase tracking-wider">
-                    Diagnóstico Acústico Global
+                    Diagnóstico Acústico & Seleção de Plugins
                   </h5>
                   <p className="text-xs text-neutral-300 leading-relaxed">
                     {recommendation.overallAssessment}
@@ -154,77 +169,145 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
               </div>
 
               {/* Master Target Specs */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="bg-neutral-950/60 p-3 rounded-lg border border-neutral-800 text-center">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-neutral-950/60 p-3 rounded-xl border border-neutral-800 text-center">
                   <span className="text-[10px] text-neutral-400 uppercase font-mono">Target Loudness</span>
-                  <div className="text-sm font-bold font-mono text-cyan-400 mt-0.5">
+                  <div className="text-base font-bold font-mono text-cyan-400 mt-0.5">
                     {recommendation.masterSuggestions.targetLufs} LUFS
                   </div>
+                  <span className="text-[9px] text-neutral-500">Padrão Spotify/Apple Music</span>
                 </div>
-                <div className="bg-neutral-950/60 p-3 rounded-lg border border-neutral-800 text-center">
+                <div className="bg-neutral-950/60 p-3 rounded-xl border border-neutral-800 text-center">
                   <span className="text-[10px] text-neutral-400 uppercase font-mono">Headroom Seguro</span>
-                  <div className="text-sm font-bold font-mono text-emerald-400 mt-0.5">
+                  <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
                     {recommendation.masterSuggestions.headroomDb} dB True Peak
                   </div>
+                  <span className="text-[9px] text-neutral-500">Sem distorção inter-sample</span>
                 </div>
-                <div className="bg-neutral-950/60 p-3 rounded-lg border border-neutral-800 text-center">
-                  <span className="text-[10px] text-neutral-400 uppercase font-mono">Curva de Master</span>
-                  <div className="text-[11px] font-semibold text-neutral-300 truncate mt-1">
-                    Streaming Standard
+                <div className="bg-neutral-950/60 p-3 rounded-xl border border-neutral-800 text-center">
+                  <span className="text-[10px] text-neutral-400 uppercase font-mono">Cadeia Master Selecionada</span>
+                  <div className="flex items-center justify-center gap-1 mt-1 flex-wrap">
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-600/30 text-indigo-300 border border-indigo-500/40">EQ Master</span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-600/30 text-emerald-300 border border-emerald-500/40">Glue Comp</span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-teal-600/30 text-teal-300 border border-teal-500/40">Peak Limiter</span>
                   </div>
                 </div>
               </div>
 
               {/* Track by Track Suggestions */}
               <div>
-                <h5 className="text-xs font-bold text-neutral-400 uppercase tracking-wider mb-2">
-                  Ajustes Propostos por Canal ({recommendation.trackSuggestions.length})
+                <h5 className="text-xs font-bold text-neutral-400 uppercase tracking-wider mb-2.5 flex items-center justify-between">
+                  <span>Plugins Selecionados & Parâmetros por Pista ({recommendation.trackSuggestions.length})</span>
+                  <span className="text-[10px] text-indigo-400 lowercase font-normal">calibração paramétrica sob medida</span>
                 </h5>
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                   {recommendation.trackSuggestions.map((sug) => {
                     const isTarget = sug.trackId === targetTrack?.id;
+                    const hasAutotune = sug.recommendedPlugins.includes('autotune');
+                    const hasComp = sug.recommendedPlugins.includes('compressor');
+                    const hasEQ = sug.recommendedPlugins.includes('eq');
+                    const hasReverb = sug.recommendedPlugins.includes('delay-reverb');
+                    const hasDist = sug.recommendedPlugins.includes('distortion');
+                    const hasLimiter = sug.recommendedPlugins.includes('limiter');
+
                     return (
                       <div
                         key={sug.trackId}
-                        className={`p-3 rounded-lg border flex items-center justify-between gap-4 transition-all ${
+                        className={`p-3.5 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${
                           isTarget
                             ? 'bg-cyan-950/30 border-cyan-500/60 ring-1 ring-cyan-500/50 shadow-sm'
-                            : 'bg-neutral-950/50 border-neutral-800'
+                            : 'bg-neutral-950/60 border-neutral-800'
                         }`}
                       >
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-bold text-white truncate">
                               {sug.trackName}
                             </span>
                             {isTarget && (
                               <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-cyan-600 text-white">
-                                Foco do FX
+                                Canal Ativo
                               </span>
                             )}
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400">
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-300">
                               {sug.gainAdjustmentDb > 0 ? `+${sug.gainAdjustmentDb}` : sug.gainAdjustmentDb} dB
                             </span>
+                            {sug.recommendedPan !== 0 && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-300">
+                                Pan {sug.recommendedPan > 0 ? `R${Math.round(sug.recommendedPan * 100)}` : `L${Math.round(Math.abs(sug.recommendedPan) * 100)}`}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-[11px] text-neutral-400 mt-0.5 truncate">
+                          <p className="text-[11px] text-neutral-300 mt-1 leading-snug">
                             {sug.notes}
                           </p>
                         </div>
 
-                      {/* Quick EQ & Comp Badges */}
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <span className="text-[10px] font-mono flex items-center gap-1 bg-indigo-950/50 text-indigo-300 border border-indigo-800/50 px-2 py-0.5 rounded">
-                          <Activity className="w-3 h-3" />
-                          EQ: {sug.eqSettings.lowGain > 0 ? `+${sug.eqSettings.lowGain}` : sug.eqSettings.lowGain}dB L
-                        </span>
-                        <span className="text-[10px] font-mono flex items-center gap-1 bg-emerald-950/50 text-emerald-300 border border-emerald-800/50 px-2 py-0.5 rounded">
-                          <Sliders className="w-3 h-3" />
-                          Comp: {sug.compressorSettings.threshold}dB
-                        </span>
+                        {/* Badges de Plugins Selecionados pela IA */}
+                        <div className="flex items-center gap-1.5 flex-wrap flex-shrink-0">
+                          {hasAutotune && sug.autotuneSettings && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-pink-950/60 text-pink-300 border border-pink-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title={`AutoTune: ${sug.autotuneSettings.speed}ms Retune Speed, ${sug.autotuneSettings.amount}% Amount`}
+                            >
+                              <Mic2 className="w-3 h-3 text-pink-400" />
+                              AutoTune ({sug.autotuneSettings.speed}ms)
+                            </span>
+                          )}
+
+                          {hasEQ && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-indigo-950/60 text-indigo-300 border border-indigo-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title={`EQ: Low ${sug.eqSettings.lowGain}dB, Mid ${sug.eqSettings.midGain}dB, High ${sug.eqSettings.highGain}dB`}
+                            >
+                              <Activity className="w-3 h-3 text-indigo-400" />
+                              EQ ({sug.eqSettings.highGain > 0 ? `+${sug.eqSettings.highGain}` : sug.eqSettings.highGain}dB)
+                            </span>
+                          )}
+
+                          {hasComp && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-emerald-950/60 text-emerald-300 border border-emerald-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title={`Compressor: ${sug.compressorSettings.threshold}dB, Ratio ${sug.compressorSettings.ratio}:1`}
+                            >
+                              <Sliders className="w-3 h-3 text-emerald-400" />
+                              Comp ({sug.compressorSettings.threshold}dB)
+                            </span>
+                          )}
+
+                          {hasReverb && sug.reverbSettings && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-cyan-950/60 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title={`Reverb: Decay ${sug.reverbSettings.reverbDecay}s, Mix ${Math.round(sug.reverbSettings.mix * 100)}%`}
+                            >
+                              <Waves className="w-3 h-3 text-cyan-400" />
+                              Reverb ({sug.reverbSettings.reverbDecay}s)
+                            </span>
+                          )}
+
+                          {hasDist && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-rose-950/60 text-rose-300 border border-rose-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title="Saturação analógica suave"
+                            >
+                              <Flame className="w-3 h-3 text-rose-400" />
+                              Warmth
+                            </span>
+                          )}
+
+                          {hasLimiter && (
+                            <span
+                              className="text-[10px] font-mono flex items-center gap-1 bg-teal-950/60 text-teal-300 border border-teal-700/60 px-2 py-0.5 rounded-lg shadow-sm"
+                              title="Limitador dinâmico de pico"
+                            >
+                              <ShieldAlert className="w-3 h-3 text-teal-400" />
+                              Limiter
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -232,23 +315,29 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-3 border-t border-neutral-800 bg-neutral-950 flex items-center justify-end gap-3">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
-          >
-            Cancelar
-          </button>
+        <div className="px-6 py-3.5 border-t border-neutral-800 bg-neutral-950 flex items-center justify-between">
+          <div className="text-[11px] text-neutral-400">
+            {recommendation ? 'Clique em Aplicar para injetar os plugins e ajustes nos canais.' : ''}
+          </div>
 
-          {recommendation && (
+          <div className="flex items-center gap-3">
             <button
-              onClick={handleApply}
-              className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 transition-all"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer"
             >
-              <Check className="w-4 h-4" />
-              Aplicar à Mixagem
+              Cancelar
             </button>
-          )}
+
+            {recommendation && (
+              <button
+                onClick={handleApply}
+                className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 hover:opacity-95 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Aplicar Plugins & Configurações da IA
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

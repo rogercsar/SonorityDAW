@@ -23,7 +23,8 @@ import { AuthModal } from './components/auth/AuthModal';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
 import { useDialog } from './context/DialogContext';
-import { virtualInstrumentEngine, VI_PRESETS } from './services/virtualInstrumentEngine';
+import { virtualInstrumentEngine, VI_PRESETS, convertUserInstrumentToPreset } from './services/virtualInstrumentEngine';
+import { userInstrumentsService } from './services/userInstrumentsService';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
 
@@ -155,64 +156,84 @@ export function App() {
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number) => {
       let targetTrack: AudioTrack | undefined;
+      // 1. Prioridade: Se o rack de uma faixa específica estiver aberto, toca nela
       if (activeVITrack) {
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
       } else {
+        // 2. Prioridade: Faixa explicitamente armada para gravação
         const armedTrack = project.tracks.find((t) => t.isArmed);
-        const selTrack = project.tracks.find((t) => t.id === selectedTrackId);
-        // Prioridade 1: Faixa armada para gravação
-        // Prioridade 2: Faixa selecionada atualmente
-        // Prioridade 3: Primeira faixa com instrumento virtual
-        targetTrack =
-          armedTrack ??
-          selTrack ??
-          project.tracks.find((t) => Boolean(t.viPresetId || t.instrument)) ??
-          project.tracks[0];
+        if (armedTrack) {
+          targetTrack = armedTrack;
+        } else if (selectedTrackId) {
+          // 3. Prioridade: Faixa atualmente selecionada pelo usuário
+          targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
+        } else {
+          // 4. Fallback: primeira faixa com instrumento virtual
+          targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
+        }
       }
 
-      if (targetTrack) {
-        // Se a faixa for de áudio puro (sem instrumento virtual configurado), não dispara sintetizadores
-        if (!targetTrack.instrument && !targetTrack.viPresetId) {
-          return;
-        }
+      if (!targetTrack) return;
 
-        // Mapeia instrumento para o preset adequado do VirtualInstrumentEngine
-        let presetId = targetTrack.viPresetId;
-        if (!presetId && targetTrack.instrument) {
-          const mapping: Record<string, string> = {
-            synth: 'moog-lead',
-            piano: 'dx7-e-piano',
-            bass: 'sub-bass',
-            pad: 'warm-pad',
-            organ: 'am-organ',
-            strings: 'wavetable-strings',
-            guitar: 'guitar-pluck',
-            drums: 'snare-808',
-          };
-          presetId = mapping[targetTrack.instrument] || 'moog-lead';
-        }
+      // Se a faixa estiver mutada, silêncio absoluto
+      if (targetTrack.isMuted) return;
 
-        if (presetId) {
-          if (!virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
-            const preset = VI_PRESETS.find((p) => p.id === presetId) || VI_PRESETS[0];
-            virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
+      // Se houver alguma faixa em SOLO e esta não for solo, silêncio absoluto
+      const anySoloed = project.tracks.some((t) => t.isSoloed);
+      if (anySoloed && !targetTrack.isSoloed) return;
 
-            // Sincroniza volume e pan do canal da faixa imediatamente
-            const db = targetTrack.isMuted
-              ? -Infinity
-              : targetTrack.volume <= 0.001
-              ? -Infinity
-              : 20 * Math.log10(targetTrack.volume);
-            virtualInstrumentEngine.setChannelVolume(targetTrack.id, db);
-            virtualInstrumentEngine.setChannelPan(targetTrack.id, targetTrack.pan);
+      // Se a faixa for de áudio puro (sem instrumento configurado), não dispara sintetizadores
+      if (!targetTrack.instrument && !targetTrack.viPresetId) {
+        return;
+      }
+
+      // Garante barramento de áudio configurado no AudioEngine
+      audioEngine.setupTrack(targetTrack, project.tracks);
+
+      // Mapeia instrumento para o preset adequado do VirtualInstrumentEngine
+      let presetId = targetTrack.viPresetId;
+      if (!presetId && targetTrack.instrument) {
+        const mapping: Record<string, string> = {
+          synth: 'moog-lead',
+          piano: 'dx7-e-piano',
+          bass: 'sub-bass',
+          pad: 'warm-pad',
+          organ: 'am-organ',
+          strings: 'wavetable-strings',
+          guitar: 'guitar-pluck',
+          drums: 'snare-808',
+        };
+        presetId = mapping[targetTrack.instrument] || 'moog-lead';
+      }
+
+      if (presetId) {
+        if (!virtualInstrumentEngine.hasInstrument(targetTrack.id)) {
+          // Procura nos presets nativos ou no cache de instrumentos escaneados do usuário
+          let preset = VI_PRESETS.find((p) => p.id === presetId);
+          if (!preset) {
+            const userInst = userInstrumentsService.getLocalCache().find((i) => i.id === presetId);
+            if (userInst) {
+              preset = convertUserInstrumentToPreset(userInst);
+            }
           }
-          virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
-          return;
+          if (!preset) {
+            preset = VI_PRESETS[0];
+          }
+          virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
         }
 
-        const instrument = targetTrack.instrument ?? 'piano';
-        audioEngine.playMidiNoteOn(note, velocity, targetTrack.id, instrument);
+        // Sincroniza volume e pan estritamente para o canal isolado da faixa alvo
+        const db = targetTrack.volume <= 0.001 ? -Infinity : 20 * Math.log10(targetTrack.volume);
+        virtualInstrumentEngine.setChannelVolume(targetTrack.id, db);
+        virtualInstrumentEngine.setChannelPan(targetTrack.id, targetTrack.pan);
+
+        // Dispara nota EXCLUSIVAMENTE para a faixa alvo
+        virtualInstrumentEngine.noteOn(targetTrack.id, note, velocity);
+        return;
       }
+
+      const instrument = targetTrack.instrument ?? 'piano';
+      audioEngine.playMidiNoteOn(note, velocity, targetTrack.id, instrument);
     },
     [project.tracks, selectedTrackId, activeVITrack]
   );
@@ -224,12 +245,13 @@ export function App() {
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
       } else {
         const armedTrack = project.tracks.find((t) => t.isArmed);
-        const selTrack = project.tracks.find((t) => t.id === selectedTrackId);
-        targetTrack =
-          armedTrack ??
-          selTrack ??
-          project.tracks.find((t) => Boolean(t.viPresetId || t.instrument)) ??
-          project.tracks[0];
+        if (armedTrack) {
+          targetTrack = armedTrack;
+        } else if (selectedTrackId) {
+          targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
+        } else {
+          targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
+        }
       }
 
       if (targetTrack) {
@@ -248,6 +270,16 @@ export function App() {
     [project.tracks, selectedTrackId, activeVITrack]
   );
   const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff);
+
+  // Garante barramentos e nós de áudio isolados para todas as pistas desde o início
+  useEffect(() => {
+    if (project?.tracks) {
+      project.tracks.forEach((t) => {
+        audioEngine.setupTrack(t, project.tracks);
+      });
+      audioEngine.updateSoloMuteRouting(project.tracks, true);
+    }
+  }, [project.id]);
 
   // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────
   useEffect(() => {
@@ -491,9 +523,15 @@ export function App() {
     audioEngine.updateSoloMuteRouting(updatedTracks, true);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
     if (activeVITrack?.id === updated.id) setActiveVITrack(updated);
-    const db = updated.volume === 0 ? -Infinity : 20 * Math.log10(updated.volume);
-    virtualInstrumentEngine.setChannelVolume(updated.id, db);
-    virtualInstrumentEngine.setChannelPan(updated.id, updated.pan);
+
+    // Isola e sincroniza o ganho de TODAS as faixas na engine de instrumentos virtuais
+    const anySoloed = updatedTracks.some((t) => t.isSoloed);
+    updatedTracks.forEach((t) => {
+      const isMuted = t.isMuted || (anySoloed && !t.isSoloed);
+      const db = isMuted || t.volume <= 0.001 ? -Infinity : 20 * Math.log10(t.volume);
+      virtualInstrumentEngine.setChannelVolume(t.id, db);
+      virtualInstrumentEngine.setChannelPan(t.id, t.pan);
+    });
   }, [project.tracks, activePluginTrack, activeVITrack]);
 
   const handleUpdateTracks = useCallback((updatedList: AudioTrack[]) => {
@@ -501,13 +539,17 @@ export function App() {
     const updatedMap = new Map(updatedList.map((t) => [t.id, t]));
     setProject((prev) => {
       const nextTracks = prev.tracks.map((t) => updatedMap.get(t.id) || t);
+      const anySoloed = nextTracks.some((t) => t.isSoloed);
+      nextTracks.forEach((t) => {
+        const isMuted = t.isMuted || (anySoloed && !t.isSoloed);
+        const db = isMuted || t.volume <= 0.001 ? -Infinity : 20 * Math.log10(t.volume);
+        virtualInstrumentEngine.setChannelVolume(t.id, db);
+        virtualInstrumentEngine.setChannelPan(t.id, t.pan);
+      });
       return { ...prev, tracks: nextTracks };
     });
     updatedList.forEach((updated) => {
       audioEngine.updateTrackParams(updated, project.tracks);
-      const db = updated.volume === 0 ? -Infinity : 20 * Math.log10(updated.volume);
-      virtualInstrumentEngine.setChannelVolume(updated.id, db);
-      virtualInstrumentEngine.setChannelPan(updated.id, updated.pan);
     });
   }, [project.tracks]);
 
@@ -780,25 +822,109 @@ export function App() {
     if (project.id === projectId) setProject((prev) => ({ ...prev, name: newName }));
   };
 
-  // ─── AI Mix ───────────────────────────────────────────────────────────────────
+  // ─── AI Mix & Master ──────────────────────────────────────────────────────────
   const handleApplyAIMixRecommendations = (rec: AIMixRecommendation) => {
     const updatedTracks = project.tracks.map((track) => {
       const sug = rec.trackSuggestions.find((s) => s.trackId === track.id);
       if (!sug) return track;
       const gainMultiplier = Math.pow(10, sug.gainAdjustmentDb / 20);
+
+      const ep = track.plugins;
+      const newPlugins: TrackPlugins = {
+        ...ep,
+        eq: {
+          ...ep.eq,
+          enabled: true,
+          lowGain: sug.eqSettings?.lowGain ?? sug.pluginSettings?.eq?.lowGain ?? 0,
+          lowFreq: sug.pluginSettings?.eq?.lowFreq ?? ep.eq?.lowFreq ?? 100,
+          midGain: sug.eqSettings?.midGain ?? sug.pluginSettings?.eq?.midGain ?? 0,
+          midFreq: sug.pluginSettings?.eq?.midFreq ?? ep.eq?.midFreq ?? 1000,
+          midQ: sug.pluginSettings?.eq?.midQ ?? ep.eq?.midQ ?? 1.0,
+          highGain: sug.eqSettings?.highGain ?? sug.pluginSettings?.eq?.highGain ?? 0,
+          highFreq: sug.pluginSettings?.eq?.highFreq ?? ep.eq?.highFreq ?? 8000,
+        },
+        compressor: {
+          ...ep.compressor,
+          enabled: true,
+          threshold: sug.compressorSettings?.threshold ?? sug.pluginSettings?.compressor?.threshold ?? -18,
+          ratio: sug.compressorSettings?.ratio ?? sug.pluginSettings?.compressor?.ratio ?? 3,
+          attack: sug.compressorSettings?.attack ?? sug.pluginSettings?.compressor?.attack ?? 0.02,
+          release: sug.compressorSettings?.release ?? sug.pluginSettings?.compressor?.release ?? 0.2,
+          knee: 10,
+        },
+        delay: ep.delay || { enabled: false, delayMs: 250, feedback: 0.3, cutoff: 4000, mix: 0.2, syncToBpm: true },
+        flanger: ep.flanger || { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.2 },
+        delayReverb: sug.pluginSettings?.delayReverb
+          ? {
+              enabled: sug.pluginSettings.delayReverb.enabled,
+              delayTime: sug.pluginSettings.delayReverb.delayTime ?? 0.25,
+              feedback: sug.pluginSettings.delayReverb.feedback ?? 0.2,
+              reverbDecay: sug.pluginSettings.delayReverb.reverbDecay ?? 1.8,
+              mix: sug.pluginSettings.delayReverb.mix ?? 0.15,
+            }
+          : ep.delayReverb,
+        distortion: sug.pluginSettings?.distortion
+          ? {
+              enabled: sug.pluginSettings.distortion.enabled,
+              drive: sug.pluginSettings.distortion.drive ?? 15,
+              tone: sug.pluginSettings.distortion.tone ?? 3500,
+              mode: sug.pluginSettings.distortion.mode ?? 'soft',
+            }
+          : ep.distortion,
+        limiter: sug.pluginSettings?.limiter
+          ? {
+              enabled: sug.pluginSettings.limiter.enabled,
+              ceiling: sug.pluginSettings.limiter.ceiling ?? -0.3,
+              release: sug.pluginSettings.limiter.release ?? 0.05,
+            }
+          : ep.limiter,
+        autotune: sug.autotuneSettings
+          ? {
+              enabled: sug.autotuneSettings.enabled,
+              key: sug.autotuneSettings.key || 'C',
+              scale: (sug.autotuneSettings.scale as any) || 'major',
+              speed: sug.autotuneSettings.speed ?? 20,
+              amount: sug.autotuneSettings.amount ?? 85,
+              humanize: sug.autotuneSettings.humanize ?? 25,
+              formantCorrection: true,
+              preset: 'IA Calibrada',
+            }
+          : ep.autotune,
+      };
+
       return {
         ...track,
         volume: Number(Math.min(1.5, Math.max(0, track.volume * gainMultiplier)).toFixed(2)),
         pan: sug.recommendedPan !== undefined ? sug.recommendedPan : track.pan,
-        plugins: {
-          ...track.plugins,
-          eq: { ...track.plugins.eq, enabled: true, lowGain: sug.eqSettings.lowGain, midGain: sug.eqSettings.midGain, highGain: sug.eqSettings.highGain },
-          compressor: { ...track.plugins.compressor, enabled: true, threshold: sug.compressorSettings.threshold, ratio: sug.compressorSettings.ratio, attack: sug.compressorSettings.attack, release: sug.compressorSettings.release },
-        },
+        plugins: newPlugins,
       };
     });
+
     setProject((prev) => ({ ...prev, tracks: updatedTracks }));
-    updatedTracks.forEach((t) => audioEngine.updateTrackParams(t));
+    updatedTracks.forEach((t) => audioEngine.updateTrackParams(t, updatedTracks));
+
+    // Aplica plugins do Master Bus recomendados pela IA (Cola de Buss, Air EQ, True Peak Limiter)
+    if (rec.masterSuggestions?.masterPluginSettings) {
+      const ms = rec.masterSuggestions.masterPluginSettings;
+      setMasterTrack((prev) => {
+        const updatedPlugins: TrackPlugins = {
+          ...prev.plugins,
+          eq: ms.eq ? { ...prev.plugins.eq, ...ms.eq, enabled: true } : prev.plugins.eq,
+          compressor: ms.compressor ? { ...prev.plugins.compressor, ...ms.compressor, enabled: true } : prev.plugins.compressor,
+          limiter: ms.limiter ? { ...prev.plugins.limiter, ...ms.limiter, enabled: true } : prev.plugins.limiter,
+        };
+        return {
+          ...prev,
+          plugins: updatedPlugins,
+        };
+      });
+    }
+
+    showAlert(
+      'IA Mix & Master Aplicada',
+      'Cadeia de plugins inteligente (AutoTune, EQ, Compressor, Reverb, Saturação e Limiter) calibrada com sucesso para todas as faixas e Master Bus!',
+      'success'
+    );
   };
 
   // ─── Auth helpers ─────────────────────────────────────────────────────────────

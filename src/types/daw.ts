@@ -191,16 +191,40 @@ export interface AIMixRecommendation {
     trackName: string;
     gainAdjustmentDb: number;
     recommendedPan: number;
+    recommendedPlugins: Array<'eq' | 'compressor' | 'autotune' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx'>;
+    pluginSettings?: Partial<TrackPlugins>;
     eqSettings: {
       lowGain: number;
       midGain: number;
       highGain: number;
+      lowFreq?: number;
+      midFreq?: number;
+      midQ?: number;
+      highFreq?: number;
     };
     compressorSettings: {
       threshold: number;
       ratio: number;
       attack: number;
       release: number;
+      knee?: number;
+    };
+    autotuneSettings?: {
+      enabled: boolean;
+      key: string;
+      scale: 'chromatic' | 'major' | 'minor' | 'pentatonic';
+      speed: number;
+      amount: number;
+      humanize: number;
+      formantCorrection: boolean;
+      preset?: string;
+    };
+    reverbSettings?: {
+      enabled: boolean;
+      delayTime: number;
+      feedback: number;
+      reverbDecay: number;
+      mix: number;
     };
     notes: string;
   }[];
@@ -208,5 +232,7 @@ export interface AIMixRecommendation {
     targetLufs: number;
     headroomDb: number;
     eqCurve: string;
+    recommendedPlugins: Array<'eq' | 'compressor' | 'limiter' | 'delay-reverb'>;
+    masterPluginSettings?: Partial<TrackPlugins>;
   };
 }

@@ -94,17 +94,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="hidden sm:inline">Salvar</span>
         </button>
 
-        {/* Quick VST Scanner Button */}
-        {onOpenCompanionScanner && (
-          <button
-            onClick={onOpenCompanionScanner}
-            className="px-2.5 py-1.5 rounded-lg bg-neutral-900 text-neutral-200 border border-neutral-800 hover:border-neutral-700 hover:text-white hover:bg-neutral-800 transition-all flex items-center gap-1.5 text-xs font-semibold shadow-xs cursor-pointer"
-            title="Abrir Scanner de VSTs Locais (Companion App)"
-          >
-            <Cpu className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="hidden md:inline">VST Host</span>
-          </button>
-        )}
+
 
         {/* Minimalist Dropdown Menu Toggle */}
         <div className="relative">

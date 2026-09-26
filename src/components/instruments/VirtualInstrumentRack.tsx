@@ -5,6 +5,7 @@ import {
   VI_PRESETS,
   VI_PARAMETER_DEFS,
   VIPreset,
+  convertUserInstrumentToPreset,
 } from '../../services/virtualInstrumentEngine';
 import { Knob } from './Knob';
 import { MiniKeyboard } from './MiniKeyboard';
@@ -51,26 +52,44 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     return unsub;
   }, []);
 
+  // Todos os presets disponíveis (nativos Tone.js + plugins e instrumentos escaneados do usuário)
+  const allPresets = useMemo(() => {
+    const userConverted = userInstruments.map(convertUserInstrumentToPreset);
+    return [...VI_PRESETS, ...userConverted];
+  }, [userInstruments]);
+
   // Encontra preset ativo pelo ID ou seleciona o primeiro padrão
   const currentPreset = useMemo(() => {
     return (
-      VI_PRESETS.find((p) => p.id === track.viPresetId) ||
-      VI_PRESETS[0] // Fallback Moog Lead
+      allPresets.find((p) => p.id === track.viPresetId) ||
+      allPresets[0] ||
+      VI_PRESETS[0]
     );
-  }, [track.viPresetId]);
+  }, [allPresets, track.viPresetId]);
 
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(currentPreset.id);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(track.viPresetId || currentPreset.id);
+
+  const activePreset = useMemo(() => {
+    return allPresets.find((p) => p.id === selectedPresetId) || currentPreset;
+  }, [allPresets, selectedPresetId, currentPreset]);
+
+  // Registro de VST do usuário caso o preset ativo seja de um arquivo escaneado
+  const selectedUserInstrument = useMemo(() => {
+    return userInstruments.find((i) => i.id === activePreset.id);
+  }, [userInstruments, activePreset.id]);
+
   const [params, setParams] = useState<Record<string, number | string | boolean>>(
-    currentPreset.params
+    activePreset.params
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [controllerMode, setControllerMode] = useState<'auto' | 'keys' | 'pads'>('auto');
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
 
-  const activePreset = useMemo(() => {
-    return VI_PRESETS.find((p) => p.id === selectedPresetId) || currentPreset;
-  }, [selectedPresetId, currentPreset]);
+  // Sincroniza params quando muda activePreset
+  useEffect(() => {
+    setParams(activePreset.params);
+  }, [activePreset.id]);
 
   // Carrega instrumento na engine quando monta ou quando muda preset
   useEffect(() => {
@@ -121,9 +140,11 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       setSelectedPresetId(preset.id);
       setParams(preset.params);
       virtualInstrumentEngine.loadInstrument(track.id, preset, preset.params);
+      const isDrum = preset.category === 'Percussão' || preset.category === 'Baterias' || preset.type === 'membrane' || preset.type === 'snare';
       onUpdateTrack({
         ...track,
         viPresetId: preset.id,
+        instrument: isDrum ? 'drums' : 'synth',
       });
     },
     [track, onUpdateTrack]
@@ -405,31 +426,45 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
                     <Cpu className="w-3 h-3 text-indigo-400" />
                     <span>Plugins & VSTs do Usuário ({filteredUserInstruments.length})</span>
                   </div>
-                  {filteredUserInstruments.map((inst) => (
-                    <button
-                      key={inst.id}
-                      type="button"
-                      onClick={() => setActiveDynamicInstrument(inst)}
-                      className="w-full text-left p-2 mt-1 rounded-xl border border-indigo-500/30 bg-indigo-950/20 hover:bg-indigo-900/30 hover:border-indigo-500/60 transition-all flex items-center gap-2.5 group cursor-pointer"
-                    >
-                      <span className="text-lg flex-shrink-0 p-1 rounded-lg bg-indigo-900/40 text-indigo-300">
-                        ⚡
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-neutral-100 truncate group-hover:text-indigo-200">
-                            {inst.name}
-                          </span>
-                          <span className="text-[9px] font-mono text-indigo-300 uppercase px-1 rounded bg-indigo-500/20">
-                            {inst.format}
-                          </span>
+                  {filteredUserInstruments.map((inst) => {
+                    const isSelected = inst.id === activePreset.id;
+                    return (
+                      <button
+                        key={inst.id}
+                        type="button"
+                        onClick={() => {
+                          const preset = convertUserInstrumentToPreset(inst);
+                          handleSelectPreset(preset);
+                        }}
+                        className={`w-full text-left p-2 mt-1 rounded-xl border transition-all flex items-center gap-2.5 group cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-600/25 border-indigo-500 shadow-sm ring-1 ring-indigo-500/40'
+                            : 'border-indigo-500/30 bg-indigo-950/20 hover:bg-indigo-900/30 hover:border-indigo-500/60'
+                        }`}
+                      >
+                        <span className="text-lg flex-shrink-0 p-1 rounded-lg bg-indigo-900/40 text-indigo-300">
+                          {inst.format === 'soundfont' ? '🎹' : inst.category === 'drums' ? '🥁' : '⚡'}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`text-xs font-bold truncate ${
+                                isSelected ? 'text-indigo-300' : 'text-neutral-100 group-hover:text-indigo-200'
+                              }`}
+                            >
+                              {inst.name}
+                            </span>
+                            <span className="text-[9px] font-mono text-indigo-300 uppercase px-1 rounded bg-indigo-500/20">
+                              {inst.format}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-neutral-400 truncate leading-tight mt-0.5">
+                            {inst.vendor || 'VST Local'} • {inst.parameters?.length || 0} controles
+                          </p>
                         </div>
-                        <p className="text-[10px] text-neutral-400 truncate leading-tight mt-0.5">
-                          {inst.vendor || 'VST Local'} • {inst.parameters?.length || 0} controles
-                        </p>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -458,6 +493,11 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
                     >
                       {activePreset.type}
                     </span>
+                    {selectedUserInstrument && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                        VST Escaneado
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-neutral-400 mt-0.5">
                     {activePreset.description}
@@ -479,17 +519,57 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
 
             {/* Área de Knobs e Sliders */}
             <div className="flex-1 p-5 overflow-y-auto">
-              {parameterDefs.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-xs text-neutral-500">
-                  Nenhum parâmetro ajustável para este instrumento.
-                </div>
-              ) : (
-                <div className="flex flex-col gap-6">
-                  {/* Seção Sintetizador */}
+              <div className="flex flex-col gap-6">
+                {/* Se for VST escaneado com parâmetros extraídos, exibe controles dinâmicos de DLL */}
+                {selectedUserInstrument && selectedUserInstrument.parameters && selectedUserInstrument.parameters.length > 0 && (
+                  <div className="bg-neutral-950/80 rounded-xl p-4 border border-indigo-500/40 shadow-lg">
+                    <div className="flex items-center justify-between mb-4 pb-2 border-b border-neutral-800">
+                      <div className="flex items-center gap-2">
+                        <Cpu className="w-4 h-4 text-indigo-400" />
+                        <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider">
+                          Parâmetros VST / DLL Extraídos ({selectedUserInstrument.parameters.length})
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                        Host VST Ativo
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
+                      {selectedUserInstrument.parameters.slice(0, 18).map((p) => {
+                        const paramKey = p.name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                        const currentVal =
+                          typeof params[paramKey] === 'number'
+                            ? (params[paramKey] as number)
+                            : p.default_value;
+                        return (
+                          <div key={p.index} className="flex flex-col items-center">
+                            <Knob
+                              label={p.name}
+                              value={currentVal}
+                              min={p.min ?? 0}
+                              max={p.max ?? 1}
+                              step={p.step ?? 0.01}
+                              unit={p.label || ''}
+                              color="#8b5cf6"
+                              onChange={(newVal) => handleParamChange(paramKey, newVal)}
+                            />
+                            <span className="text-[9px] font-mono text-neutral-400 mt-1 truncate max-w-[85px]">
+                              {p.display_text || currentVal.toFixed(2)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Seção Sintetizador Base */}
+                {parameterDefs.length > 0 && (
                   <div className="bg-neutral-950/60 rounded-xl p-4 border border-neutral-800/80">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-300 uppercase tracking-wider mb-4 pb-2 border-b border-neutral-850">
                       <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>Parâmetros de Síntese & Filtro</span>
+                      <span>{selectedUserInstrument ? 'Modelagem Sonora & Envoltória' : 'Parâmetros de Síntese & Filtro'}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-start gap-6">
@@ -515,8 +595,8 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
                       })}
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Área Inferior: Performance (Keyboard ou Drum Pad) */}
@@ -546,8 +626,18 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
         <CompanionScannerModal
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
-          onSelectInstrument={() => {
-            userInstrumentsService.getUserInstruments().then(setUserInstruments);
+          onSelectInstrument={async (inspection) => {
+            const list = await userInstrumentsService.getUserInstruments();
+            setUserInstruments(list);
+            const inspectionName = 'name' in inspection ? inspection.name : (inspection as any).plugin_name;
+            const inspectionPath = 'file_path' in inspection ? inspection.file_path : '';
+            const found = list.find(
+              (it) => (inspectionPath && it.file_path === inspectionPath) || it.name === inspectionName
+            );
+            if (found) {
+              const preset = convertUserInstrumentToPreset(found);
+              handleSelectPreset(preset);
+            }
           }}
         />
       )}
