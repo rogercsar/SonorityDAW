@@ -19,7 +19,13 @@ import {
   Piano,
   AlertOctagon,
   RefreshCw,
+  Cpu,
+  FolderSearch,
 } from 'lucide-react';
+import { userInstrumentsService } from '../../services/userInstrumentsService';
+import { UserInstrumentRecord } from '../../types/companion';
+import { CompanionScannerModal } from './CompanionScannerModal';
+import { DynamicInstrumentModal } from './DynamicInstrumentModal';
 
 interface VirtualInstrumentRackProps {
   track: AudioTrack;
@@ -32,6 +38,15 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   onClose,
   onUpdateTrack,
 }) => {
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
+  const [activeDynamicInstrument, setActiveDynamicInstrument] = useState<UserInstrumentRecord | null>(null);
+
+  // Carrega instrumentos e VSTs do usuário sincronizados
+  useEffect(() => {
+    userInstrumentsService.getUserInstruments().then(setUserInstruments);
+  }, []);
+
   // Encontra preset ativo pelo ID ou seleciona o primeiro padrão
   const currentPreset = useMemo(() => {
     return (
@@ -153,8 +168,12 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   // Categorias disponíveis
   const categories = useMemo(() => {
     const set = new Set(VI_PRESETS.map((p) => p.category));
-    return ['all', ...Array.from(set)];
-  }, []);
+    const list = ['all', ...Array.from(set)];
+    if (userInstruments.length > 0) {
+      list.push('Meus VSTs');
+    }
+    return list;
+  }, [userInstruments.length]);
 
   // Presets filtrados por busca e categoria
   const filteredPresets = useMemo(() => {
@@ -166,6 +185,17 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       return matchCat && matchSearch;
     });
   }, [selectedCategory, searchQuery]);
+
+  // VSTs do usuário filtrados
+  const filteredUserInstruments = useMemo(() => {
+    return userInstruments.filter((inst) => {
+      const matchCat = selectedCategory === 'all' || selectedCategory === 'Meus VSTs';
+      const matchSearch =
+        inst.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (inst.vendor && inst.vendor.toLowerCase().includes(searchQuery.toLowerCase()));
+      return matchCat && matchSearch;
+    });
+  }, [userInstruments, selectedCategory, searchQuery]);
 
   // Decisão sobre exibir Pads ou Teclas
   const isDrumPreset =
@@ -200,6 +230,17 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Botão Escanear VSTs Locais */}
+            <button
+              type="button"
+              onClick={() => setIsScannerOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 transition-colors cursor-pointer"
+              title="Abrir Scanner de VSTs Locais e Companion App"
+            >
+              <FolderSearch className="w-3.5 h-3.5" />
+              <span>Escanear VSTs</span>
+            </button>
+
             {/* Panic button */}
             <button
               type="button"
@@ -289,6 +330,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
 
             {/* Lista com scroll de Presets */}
             <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {/* Presets Nativos Tone.js */}
               {filteredPresets.map((preset) => {
                 const isSelected = preset.id === activePreset.id;
                 return (
@@ -323,6 +365,41 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
                   </button>
                 );
               })}
+
+              {/* VSTs & SoundFonts do Usuário */}
+              {filteredUserInstruments.length > 0 && (
+                <div className="pt-2">
+                  <div className="px-2 py-1 text-[10px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1">
+                    <Cpu className="w-3 h-3 text-indigo-400" />
+                    <span>Plugins & VSTs do Usuário ({filteredUserInstruments.length})</span>
+                  </div>
+                  {filteredUserInstruments.map((inst) => (
+                    <button
+                      key={inst.id}
+                      type="button"
+                      onClick={() => setActiveDynamicInstrument(inst)}
+                      className="w-full text-left p-2 mt-1 rounded-xl border border-indigo-500/30 bg-indigo-950/20 hover:bg-indigo-900/30 hover:border-indigo-500/60 transition-all flex items-center gap-2.5 group cursor-pointer"
+                    >
+                      <span className="text-lg flex-shrink-0 p-1 rounded-lg bg-indigo-900/40 text-indigo-300">
+                        ⚡
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-neutral-100 truncate group-hover:text-indigo-200">
+                            {inst.name}
+                          </span>
+                          <span className="text-[9px] font-mono text-indigo-300 uppercase px-1 rounded bg-indigo-500/20">
+                            {inst.format}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-neutral-400 truncate leading-tight mt-0.5">
+                          {inst.vendor || 'VST Local'} • {inst.parameters?.length || 0} controles
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -431,6 +508,25 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal do Scanner de VSTs / Companion App */}
+      {isScannerOpen && (
+        <CompanionScannerModal
+          isOpen={isScannerOpen}
+          onClose={() => setIsScannerOpen(false)}
+          onSelectInstrument={() => {
+            userInstrumentsService.getUserInstruments().then(setUserInstruments);
+          }}
+        />
+      )}
+
+      {/* Modal Dinâmico para VSTs/SoundFonts do Usuário */}
+      {activeDynamicInstrument && (
+        <DynamicInstrumentModal
+          instrument={activeDynamicInstrument}
+          onClose={() => setActiveDynamicInstrument(null)}
+        />
+      )}
     </div>
   );
 };

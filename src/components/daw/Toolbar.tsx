@@ -9,7 +9,8 @@ import {
   Piano,
   Menu,
   ChevronDown,
-  Home
+  Home,
+  Cpu
 } from 'lucide-react';
 
 interface ToolbarProps {
@@ -23,6 +24,7 @@ interface ToolbarProps {
   onOpenSettings: () => void;
   onOpenProfile: () => void;
   onGoHome: () => void;
+  onOpenCompanionScanner?: () => void;
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
@@ -35,6 +37,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenSettings,
   onOpenProfile,
   onGoHome,
+  onOpenCompanionScanner,
 }: ToolbarProps) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -91,6 +94,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="hidden sm:inline">Salvar</span>
         </button>
 
+        {/* Quick VST Scanner Button */}
+        {onOpenCompanionScanner && (
+          <button
+            onClick={onOpenCompanionScanner}
+            className="px-2.5 py-1.5 rounded-lg bg-neutral-900 text-neutral-200 border border-neutral-800 hover:border-neutral-700 hover:text-white hover:bg-neutral-800 transition-all flex items-center gap-1.5 text-xs font-semibold shadow-xs cursor-pointer"
+            title="Abrir Scanner de VSTs Locais (Companion App)"
+          >
+            <Cpu className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden md:inline">VST Host</span>
+          </button>
+        )}
+
         {/* Minimalist Dropdown Menu Toggle */}
         <div className="relative">
           <button
@@ -129,6 +144,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                   <span className="text-[10px] text-neutral-400 font-normal">Masterização Inteligente</span>
                 </div>
               </button>
+
+              {/* VST Scanner & Companion Host */}
+              {onOpenCompanionScanner && (
+                <button
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onOpenCompanionScanner();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-neutral-200 hover:bg-neutral-800/80 hover:text-white transition-colors group text-left"
+                >
+                  <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-500 to-purple-600 flex items-center justify-center text-white shrink-0 shadow-sm">
+                    <Cpu className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="font-bold text-white">Scanner VST & Host</span>
+                    <span className="text-[10px] text-neutral-400 font-normal">Importar DLLs e SoundFonts</span>
+                  </div>
+                </button>
+              )}
 
               {/* Export */}
               <button

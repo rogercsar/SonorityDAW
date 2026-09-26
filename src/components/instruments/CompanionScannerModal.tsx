@@ -1,0 +1,513 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  FolderSearch,
+  Cpu,
+  RefreshCw,
+  CheckCircle2,
+  UploadCloud,
+  FileCode,
+  Music2,
+  Sliders,
+  ExternalLink,
+  X,
+  Plus,
+  Trash2,
+  Check,
+  AlertTriangle,
+  Play,
+  Layers,
+} from 'lucide-react';
+import { companionService } from '../../services/companionService';
+import { userInstrumentsService } from '../../services/userInstrumentsService';
+import { ScannedPluginItem, VstInspectionResult, UiSchema } from '../../types/companion';
+
+interface CompanionScannerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectInstrument?: (inspection: VstInspectionResult | UiSchema) => void;
+}
+
+export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
+  isOpen,
+  onClose,
+  onSelectInstrument,
+}) => {
+  const [connectionStatus, setConnectionStatus] = useState<{
+    connected: boolean;
+    mode: 'tauri' | 'daemon' | 'simulation';
+    message: string;
+  }>({
+    connected: false,
+    mode: 'simulation',
+    message: 'Verificando conexão...',
+  });
+
+  const [scanPaths, setScanPaths] = useState<string[]>([]);
+  const [newPathInput, setNewPathInput] = useState('');
+  const [isScanning, setIsScanning] = useState(false);
+  const [scannedItems, setScannedItems] = useState<ScannedPluginItem[]>([]);
+  const [selectedItem, setSelectedItem] = useState<ScannedPluginItem | null>(null);
+  const [activeInspection, setActiveInspection] = useState<VstInspectionResult | null>(null);
+  const [isInspecting, setIsInspecting] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncSuccessId, setSyncSuccessId] = useState<string | null>(null);
+  const [filterFormat, setFilterFormat] = useState<'all' | 'vst2' | 'vst3' | 'soundfont' | 'sample_pack'>('all');
+
+  // Inicializa caminhos e conexão
+  useEffect(() => {
+    if (!isOpen) return;
+
+    companionService.checkConnection().then(setConnectionStatus);
+    companionService.getDefaultPaths().then(setScanPaths);
+  }, [isOpen]);
+
+  // Inicia varredura dos diretórios
+  const handleStartScan = useCallback(async () => {
+    setIsScanning(true);
+    setSelectedItem(null);
+    setActiveInspection(null);
+    try {
+      const items = await companionService.scanDirectories({
+        customPaths: scanPaths,
+      });
+      setScannedItems(items);
+      if (items.length > 0) {
+        setSelectedItem(items[0]);
+      }
+    } catch (err) {
+      console.error('Erro na varredura:', err);
+    } finally {
+      setIsScanning(false);
+    }
+  }, [scanPaths]);
+
+  // Adiciona novo caminho personalizado
+  const handleAddPath = () => {
+    if (newPathInput.trim() && !scanPaths.includes(newPathInput.trim())) {
+      setScanPaths([...scanPaths, newPathInput.trim()]);
+      setNewPathInput('');
+    }
+  };
+
+  const handleRemovePath = (index: number) => {
+    setScanPaths(scanPaths.filter((_, i) => i !== index));
+  };
+
+  // Inspeciona um item (.dll ou SoundFont)
+  const handleInspect = useCallback(async (item: ScannedPluginItem) => {
+    setSelectedItem(item);
+    setIsInspecting(true);
+    setActiveInspection(null);
+    setSyncSuccessId(null);
+
+    try {
+      if (item.format === 'soundfont') {
+        const schema = companionService.generateSoundfontUiSchema(item.file_name);
+        setActiveInspection({
+          file_path: item.file_path,
+          file_name: item.file_name,
+          format: 'soundfont',
+          name: schema.plugin_name,
+          vendor: schema.vendor || 'SoundFont Audio',
+          version: '2.0',
+          unique_id: 'sf2_bank',
+          category: 'instrument',
+          inputs: 0,
+          outputs: 2,
+          parameter_count: 8,
+          parameters: [
+            { index: 0, name: 'Cutoff', label: 'Hz', display_text: '8.5 kHz', default_value: 0.7, min: 20, max: 20000, step: 10, category: 'Filter' },
+            { index: 1, name: 'Resonance', label: 'Q', display_text: '1.5', default_value: 0.2, min: 0.1, max: 18, step: 0.1, category: 'Filter' },
+            { index: 2, name: 'Attack', label: 's', display_text: '0.05 s', default_value: 0.05, min: 0.001, max: 3.0, step: 0.01, category: 'Envelope' },
+            { index: 3, name: 'Release', label: 's', display_text: '0.5 s', default_value: 0.3, min: 0.01, max: 5.0, step: 0.01, category: 'Envelope' },
+          ],
+          ui_schema: schema,
+        });
+      } else {
+        const result = await companionService.inspectVstDll(item.file_path);
+        setActiveInspection(result);
+      }
+    } catch (err) {
+      console.error('Falha ao inspecionar VST:', err);
+    } finally {
+      setIsInspecting(false);
+    }
+  }, []);
+
+  // Sincroniza com o Supabase
+  const handleSyncToSupabase = useCallback(async () => {
+    if (!activeInspection) return;
+    setIsSyncing(true);
+    try {
+      const record = await userInstrumentsService.syncInspectionToSupabase(activeInspection);
+      setSyncSuccessId(record.id);
+
+      // Marca o item na lista como sincronizado
+      setScannedItems((prev) =>
+        prev.map((it) =>
+          it.file_path === activeInspection.file_path ? { ...it, is_synced: true, is_inspected: true } : it
+        )
+      );
+    } catch (err) {
+      console.error('Erro ao sincronizar com Supabase:', err);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [activeInspection]);
+
+  if (!isOpen) return null;
+
+  const filteredItems = scannedItems.filter(
+    (item) => filterFormat === 'all' || item.format === filterFormat
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="w-full max-w-5xl h-[90vh] flex flex-col bg-neutral-925 border border-neutral-750 rounded-2xl shadow-2xl overflow-hidden text-neutral-100">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-800 bg-neutral-950/80">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 shadow-inner">
+              <FolderSearch className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-neutral-100">
+                  Varredura de Plugins & VST Companion Host
+                </h2>
+                <span
+                  className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                    connectionStatus.mode === 'tauri'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                      : connectionStatus.mode === 'daemon'
+                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
+                      : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                  }`}
+                >
+                  {connectionStatus.mode === 'tauri'
+                    ? 'Tauri Host IPC'
+                    : connectionStatus.mode === 'daemon'
+                    ? 'Daemon Local (127.0.0.1:4848)'
+                    : 'Modo Web Companion'}
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                Varredura de arquivos (.dll, .sf2, .wav), leitura de binários e geração automática do ui_schema
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Content Body */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Coluna Esquerda: Configuração de Pastas & Lista Escaneada */}
+          <div className="w-full lg:w-7/12 border-b lg:border-b-0 lg:border-r border-neutral-800 flex flex-col min-h-0 bg-neutral-950/40">
+            {/* Seção Pastas de Busca */}
+            <div className="p-4 border-b border-neutral-800 bg-neutral-900/30">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-indigo-400" />
+                  Diretórios de Busca de Plugins
+                </span>
+                <button
+                  type="button"
+                  onClick={handleStartScan}
+                  disabled={isScanning}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-md transition-all cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+                  <span>{isScanning ? 'Escaneando...' : 'Iniciar Varredura'}</span>
+                </button>
+              </div>
+
+              {/* Lista compacta de caminhos */}
+              <div className="space-y-1.5 max-h-24 overflow-y-auto mb-2 pr-1">
+                {scanPaths.map((p, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between px-2.5 py-1 bg-neutral-900 border border-neutral-800 rounded-md text-[11px] text-neutral-300 font-mono"
+                  >
+                    <span className="truncate pr-2">{p}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePath(idx)}
+                      className="text-neutral-500 hover:text-rose-400 p-0.5"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Input para adicionar pasta */}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Adicionar caminho personalizado (ex: D:\Plugins\VST)..."
+                  value={newPathInput}
+                  onChange={(e) => setNewPathInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleAddPath()}
+                  className="flex-1 px-3 py-1.5 bg-neutral-900 border border-neutral-800 rounded-lg text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPath}
+                  className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-medium flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Adicionar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Filtros de Formato */}
+            <div className="px-4 py-2 border-b border-neutral-800/80 flex items-center justify-between bg-neutral-900/10">
+              <span className="text-[11px] text-neutral-400">
+                {scannedItems.length} arquivo(s) detectado(s)
+              </span>
+              <div className="flex items-center gap-1">
+                {(['all', 'vst2', 'vst3', 'soundfont', 'sample_pack'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setFilterFormat(fmt)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                      filterFormat === fmt
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-neutral-200'
+                    }`}
+                  >
+                    {fmt === 'all' ? 'Todos' : fmt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Lista de Resultados Escaneados */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {scannedItems.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center text-neutral-500">
+                  <FolderSearch className="w-10 h-10 mb-2 opacity-40 text-neutral-400" />
+                  <p className="text-sm font-medium text-neutral-400">Nenhum plugin escaneado ainda</p>
+                  <p className="text-xs text-neutral-500 mt-1 max-w-sm">
+                    Clique em "Iniciar Varredura" para ler as pastas do sistema em busca de DLLs de VST2/3, SoundFonts e Samples.
+                  </p>
+                </div>
+              ) : (
+                filteredItems.map((item) => {
+                  const isSelected = selectedItem?.file_path === item.file_path;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => handleInspect(item)}
+                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                        isSelected
+                          ? 'bg-indigo-600/15 border-indigo-500/70 shadow-md ring-1 ring-indigo-500/30'
+                          : 'bg-neutral-900/60 border-neutral-800 hover:bg-neutral-850 hover:border-neutral-750'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`p-2 rounded-lg ${
+                            item.format === 'vst2' || item.format === 'vst3'
+                              ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
+                              : item.format === 'soundfont'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                          }`}
+                        >
+                          {item.format === 'soundfont' ? (
+                            <Music2 className="w-4 h-4" />
+                          ) : item.format === 'sample_pack' ? (
+                            <Layers className="w-4 h-4" />
+                          ) : (
+                            <FileCode className="w-4 h-4" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-neutral-100 truncate">
+                              {item.file_name}
+                            </span>
+                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded uppercase font-semibold bg-neutral-800 text-neutral-300">
+                              {item.format}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-neutral-400 truncate mt-0.5 font-mono">
+                            {item.file_path}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                        {item.is_synced ? (
+                          <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/60">
+                            <Check className="w-3 h-3" />
+                            Sincronizado
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleInspect(item);
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg transition-colors"
+                          >
+                            Inspecionar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Coluna Direita: Painel de Inspeção VST, ui_schema e Envio Supabase */}
+          <div className="w-full lg:w-5/12 flex flex-col min-h-0 bg-neutral-900/40">
+            {isInspecting ? (
+              <div className="h-full flex flex-col items-center justify-center p-8 text-center">
+                <RefreshCw className="w-8 h-8 text-indigo-400 animate-spin mb-3" />
+                <h3 className="text-sm font-bold text-neutral-200">
+                  Inspecionando Binário & Extraindo Parâmetros...
+                </h3>
+                <p className="text-xs text-neutral-400 mt-1">
+                  Carregando cabeçalho VST (info.name, unique_id) e mapeando controles.
+                </p>
+              </div>
+            ) : activeInspection ? (
+              <div className="flex-1 flex flex-col min-h-0">
+                {/* Header da Inspeção */}
+                <div className="p-4 border-b border-neutral-800 bg-neutral-950/60">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base font-bold text-neutral-100">
+                          {activeInspection.name}
+                        </h3>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                          {activeInspection.format.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-400 mt-0.5">
+                        Fabricante: {activeInspection.vendor} • ID Único: {activeInspection.unique_id}
+                      </p>
+                    </div>
+
+                    <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300">
+                      {activeInspection.parameter_count} Parâmetros
+                    </span>
+                  </div>
+
+                  {/* Botões de Ação: Sincronizar Supabase e Usar na DAW */}
+                  <div className="flex items-center gap-2 mt-4">
+                    <button
+                      type="button"
+                      onClick={handleSyncToSupabase}
+                      disabled={isSyncing}
+                      className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-lg transition-all"
+                    >
+                      {isSyncing ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : syncSuccessId ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                      ) : (
+                        <UploadCloud className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isSyncing
+                          ? 'Enviando ao Supabase...'
+                          : syncSuccessId
+                          ? 'Sincronizado no Supabase!'
+                          : 'Sincronizar no Supabase (Database + Storage)'}
+                      </span>
+                    </button>
+
+                    {onSelectInstrument && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectInstrument(activeInspection);
+                          onClose();
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition-all"
+                        title="Carregar diretamente no Rack da DAW"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Usar na DAW</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* ui_schema JSON Gerado & Lista de Controles Dinâmicos */}
+                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                  <div>
+                    <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+                      Controles Mapeados no ui_schema
+                    </h4>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {activeInspection.parameters.map((param) => (
+                        <div
+                          key={param.index}
+                          className="p-2.5 rounded-lg bg-neutral-950/80 border border-neutral-850 flex flex-col justify-between"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-neutral-200 truncate">
+                              {param.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-indigo-400 font-bold">
+                              {param.label || 'Val'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-neutral-400 mt-1">
+                            <span>Index {param.index}</span>
+                            <span className="font-mono text-neutral-300">
+                              {param.display_text || `${Math.round(param.default_value * 100)}%`}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Pré-visualização do Schema JSON Estruturado */}
+                  <div>
+                    <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <FileCode className="w-3.5 h-3.5 text-indigo-400" />
+                      ui_schema (JSON Estruturado)
+                    </h4>
+                    <pre className="p-3 rounded-xl bg-neutral-950 border border-neutral-850 text-[11px] font-mono text-neutral-300 overflow-x-auto max-h-48 no-scrollbar">
+                      {JSON.stringify(activeInspection.ui_schema, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-neutral-500">
+                <Sliders className="w-8 h-8 mb-2 opacity-40 text-neutral-400" />
+                <p className="text-sm font-medium text-neutral-400">Nenhum plugin selecionado</p>
+                <p className="text-xs text-neutral-500 mt-1">
+                  Selecione um arquivo da lista para inspecionar os parâmetros e gerar o ui_schema dinâmico.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -25,12 +25,14 @@ import { useMIDI } from './hooks/useMIDI';
 import { useDialog } from './context/DialogContext';
 import { virtualInstrumentEngine, VI_PRESETS } from './services/virtualInstrumentEngine';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
+import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
 
 export function App() {
   const { showAlert } = useDialog();
+  const [isCompanionScannerOpen, setIsCompanionScannerOpen] = useState(false);
   // ─── Navigation ─────────────────────────────────────────────────────────────
   const [currentView, setCurrentView] = useState<AppView>(() => {
     try {
@@ -975,6 +977,7 @@ export function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => navigateTo('profile')}
         onGoHome={() => navigateTo('dashboard')}
+        onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
       />
 
       <Timeline
@@ -1086,6 +1089,11 @@ export function App() {
         initialMode={authModalConfig.mode}
         onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
         onSuccess={handleLoginSuccess}
+      />
+
+      <CompanionScannerModal
+        isOpen={isCompanionScannerOpen}
+        onClose={() => setIsCompanionScannerOpen(false)}
       />
     </div>
   );

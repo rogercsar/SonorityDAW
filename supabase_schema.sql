@@ -85,23 +85,40 @@ CREATE POLICY "Users can delete own projects"
 -- Índice por usuário para consultas rápidas
 CREATE INDEX IF NOT EXISTS projects_user_id_idx ON public.projects (user_id, updated_at DESC);
 
--- ─── Bucket de áudio no Storage ────────────────────────────
+-- ─── Tabela de instrumentos e VSTs do usuário ───────────────
+CREATE TABLE IF NOT EXISTS public.user_instruments (
+  id              TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id         UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  name            TEXT NOT NULL,
+  format          TEXT NOT NULL CHECK (format IN ('vst2', 'vst3', 'soundfont', 'sample_pack', 'custom')),
+  category        TEXT NOT NULL DEFAULT 'instrument',
+  vendor          TEXT DEFAULT '',
+  version         TEXT DEFAULT '1.0',
+  unique_id       TEXT DEFAULT '',
+  file_name       TEXT NOT NULL,
+  file_path       TEXT,
+  file_size_bytes BIGINT DEFAULT 0,
+  storage_path    TEXT,
+  storage_url     TEXT,
+  ui_schema       JSONB NOT NULL DEFAULT '{"controls": [], "sections": []}'::jsonb,
+  parameters      JSONB NOT NULL DEFAULT '[]'::jsonb,
+  metadata        JSONB DEFAULT '{}'::jsonb,
+  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.user_instruments ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users can manage own instruments"
+  ON public.user_instruments FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_instruments_user_id ON public.user_instruments(user_id, updated_at DESC);
+
+-- ─── Buckets de Storage ─────────────────────────────────────
 -- (Execute separadamente no dashboard Storage > New bucket)
--- Nome: project-audio | Public: false | File size limit: 500MB
--- Política RLS de storage (aplicar após criar o bucket):
-/*
-CREATE POLICY "Authenticated users can upload audio"
-  ON storage.objects FOR INSERT
-  TO authenticated
-  WITH CHECK (bucket_id = 'project-audio' AND auth.uid()::text = (storage.foldername(name))[1]);
+-- Nome: project-audio | Public: true
+-- Nome: user-instruments | Public: true
 
-CREATE POLICY "Users can read own audio"
-  ON storage.objects FOR SELECT
-  TO authenticated
-  USING (bucket_id = 'project-audio' AND auth.uid()::text = (storage.foldername(name))[1]);
-
-CREATE POLICY "Users can delete own audio"
-  ON storage.objects FOR DELETE
-  TO authenticated
-  USING (bucket_id = 'project-audio' AND auth.uid()::text = (storage.foldername(name))[1]);
-*/

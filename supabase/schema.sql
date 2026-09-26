@@ -407,6 +407,48 @@ CREATE TRIGGER update_plugin_presets_updated_at
   BEFORE UPDATE ON public.plugin_presets
   FOR EACH ROW EXECUTE PROCEDURE public.handle_updated_at();
 
+-- ---------------------------------------------------------
+-- 9. USER_INSTRUMENTS (Instrumentos e Plugins VST / SoundFonts do Usuário)
+-- Sincronizados a partir do Companion App local via scanner/inspeção
+-- ---------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.user_instruments (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+  name TEXT NOT NULL,
+  format TEXT NOT NULL CHECK (format IN ('vst2', 'vst3', 'soundfont', 'sample_pack', 'custom')),
+  category TEXT NOT NULL DEFAULT 'instrument' CHECK (category IN ('instrument', 'effect', 'synth', 'drums', 'other')),
+  vendor TEXT DEFAULT '',
+  version TEXT DEFAULT '1.0',
+  unique_id TEXT DEFAULT '',
+  file_name TEXT NOT NULL,
+  file_path TEXT,
+  file_size_bytes BIGINT DEFAULT 0,
+  storage_path TEXT,
+  storage_url TEXT,
+  ui_schema JSONB NOT NULL DEFAULT '{"controls": [], "sections": []}'::jsonb,
+  parameters JSONB NOT NULL DEFAULT '[]'::jsonb,
+  metadata JSONB DEFAULT '{}'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_instruments_user_id ON public.user_instruments(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_instruments_format ON public.user_instruments(format);
+
+ALTER TABLE public.user_instruments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can manage own instruments" ON public.user_instruments;
+CREATE POLICY "Users can manage own instruments"
+  ON public.user_instruments FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP TRIGGER IF EXISTS update_user_instruments_updated_at ON public.user_instruments;
+CREATE TRIGGER update_user_instruments_updated_at
+  BEFORE UPDATE ON public.user_instruments
+  FOR EACH ROW EXECUTE PROCEDURE public.handle_updated_at();
+
 -- =========================================================
 -- CONFIGURAÇÃO DE BUCKETS DO SUPABASE STORAGE
 -- =========================================================
@@ -417,20 +459,21 @@ VALUES
   ('project-audio', 'project-audio', true),
   ('renders', 'renders', true),
   ('vs-tracks', 'vs-tracks', true),
-  ('avatars', 'avatars', true)
+  ('avatars', 'avatars', true),
+  ('user-instruments', 'user-instruments', true)
 ON CONFLICT (id) DO NOTHING;
 
 -- Políticas de Storage para upload e download
 DROP POLICY IF EXISTS "Public Audio Access" ON storage.objects;
 CREATE POLICY "Public Audio Access"
   ON storage.objects FOR SELECT
-  USING (bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars'));
+  USING (bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars', 'user-instruments'));
 
 DROP POLICY IF EXISTS "Authenticated Users Can Upload Audio" ON storage.objects;
 CREATE POLICY "Authenticated Users Can Upload Audio"
   ON storage.objects FOR INSERT
   WITH CHECK (
-    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars')
+    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars', 'user-instruments')
     AND auth.role() = 'authenticated'
   );
 
@@ -438,7 +481,7 @@ DROP POLICY IF EXISTS "Users Can Update Own Audio" ON storage.objects;
 CREATE POLICY "Users Can Update Own Audio"
   ON storage.objects FOR UPDATE
   USING (
-    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars')
+    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars', 'user-instruments')
     AND auth.role() = 'authenticated'
   );
 
@@ -446,6 +489,6 @@ DROP POLICY IF EXISTS "Users Can Delete Own Audio" ON storage.objects;
 CREATE POLICY "Users Can Delete Own Audio"
   ON storage.objects FOR DELETE
   USING (
-    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars')
+    bucket_id IN ('project-audio', 'renders', 'vs-tracks', 'avatars', 'user-instruments')
     AND auth.role() = 'authenticated'
   );
