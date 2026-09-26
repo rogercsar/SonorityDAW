@@ -411,7 +411,7 @@ export function App() {
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
-      const { buffer } = await audioEngine.stopRecording();
+      const { blob, buffer } = await audioEngine.stopRecording();
       setIsRecording(false);
       isRecordingRef.current = false;
       setRecordingStartTime(null);
@@ -419,18 +419,22 @@ export function App() {
       const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
       if (targetTrack) {
         const peaks = audioEngine.extractPeaks(buffer);
+        const takeIndex = (targetTrack.clips.length + 1).toString().padStart(2, '0');
+        const now = new Date();
+        const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
         const clipTitle = targetTrack.instrument
-          ? `Gravação ${INSTRUMENT_PRESETS[targetTrack.instrument]?.name || 'Instrumento'} ${new Date().toLocaleTimeString()}`
-          : `Gravação Áudio ${new Date().toLocaleTimeString()}`;
+          ? `rec_${targetTrack.instrument}_take_${takeIndex}.wav`
+          : `audio_take_${takeIndex}_${timeTag}.wav`;
 
         const newClip = {
           id: `clip-rec-${Date.now()}`,
           trackId: targetTrack.id,
-          name: clipTitle,
+          name: clipTitle.toLowerCase(),
           startTime: recStart,
           duration: buffer.duration,
           offset: 0,
           audioBuffer: buffer,
+          audioUrl: blob ? URL.createObjectURL(blob) : undefined,
           peaks,
         };
         const updatedTracks = project.tracks.map((t) =>

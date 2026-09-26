@@ -82,8 +82,8 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
 
           const midY = h / 2;
 
-          // Linha de centro / referência
-          ctx.strokeStyle = 'rgba(244, 63, 94, 0.3)';
+          // Linha de centro / referência zero-crossing
+          ctx.strokeStyle = 'rgba(244, 63, 94, 0.25)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, midY);
@@ -107,36 +107,36 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
             meterRef.current.style.transform = `scaleY(${Math.max(0.08, instantLevel)})`;
           }
 
-          // ── DESENHO TEMPORAL EXATO DOS PICOS ACUMULADOS (1:1 COM A TIMELINE) ──
-          // Cada amostra de pico foi capturada no intervalo fixo RECORDING_PEAK_INTERVAL (0.05s = 50ms)
+          // ── DESENHO TEMPORAL EXATO DOS PICOS ACUMULADOS (ESTILO ABLETON LIVE 12) ──
+          // Desenho simétrico com linhas verticais finas de 1.5px e espaçamento de 1px
           const peaks = audioEngine.getLiveRecordingPeaks();
           const peakInterval = AudioEngine.RECORDING_PEAK_INTERVAL;
           const pps = ppsRef.current;
-          const barWidth = Math.max(1.8, peakInterval * pps - 0.8);
+          const barWidth = 1.5;
 
           ctx.fillStyle = '#f43f5e';
 
           for (let i = 0; i < peaks.length; i++) {
             const peak = Math.max(0.03, peaks[i]);
             const peakTimeSec = i * peakInterval;
-            const barX = peakTimeSec * pps;
+            const barX = Math.round(peakTimeSec * pps);
 
             // Se o pico estiver além da largura atual visível, interrompe
             if (barX > w) break;
 
-            const barH = Math.max(3, peak * (h * 0.88));
-            const barY = midY - barH / 2;
+            const barH = Math.max(2, Math.round(peak * (h * 0.90)));
+            const barY = Math.round(midY - barH / 2);
 
             ctx.fillRect(barX, barY, barWidth, barH);
           }
 
-          // Agulha vibrante em tempo real na cabeça de gravação (ponta direita)
+          // Agulha nítida na cabeça de gravação (ponta direita)
           const needleX = Math.max(0, w - 2);
           const needleH = Math.max(6, Math.max(instantLevel, 0.1) * (h * 0.92));
           ctx.fillStyle = '#ffffff';
           ctx.shadowColor = '#f43f5e';
-          ctx.shadowBlur = 6;
-          ctx.fillRect(needleX, midY - needleH / 2, 2, needleH);
+          ctx.shadowBlur = 4;
+          ctx.fillRect(needleX, midY - needleH / 2, 1.5, needleH);
 
           ctx.restore();
         }
@@ -154,28 +154,34 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
   return (
     <div
       ref={containerRef}
-      className="absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden border-2 border-rose-500 bg-rose-950/85 backdrop-blur-md shadow-[0_0_20px_rgba(244,63,94,0.4)] select-none flex flex-col justify-between z-20 pointer-events-none transition-none"
+      className="absolute top-1 bottom-1 rounded-md overflow-hidden border border-rose-500/80 bg-zinc-900/60 backdrop-blur-sm shadow-lg shadow-rose-950/30 select-none flex flex-col justify-between z-20 pointer-events-none transition-none"
       style={{
         left: `${leftPx}px`,
         width: '36px',
-        background: 'linear-gradient(180deg, rgba(244, 63, 94, 0.28) 0%, rgba(18, 12, 16, 0.94) 100%)',
+        background: 'linear-gradient(180deg, rgba(244, 63, 94, 0.16) 0%, rgba(24, 24, 27, 0.75) 100%)',
       }}
     >
+      {/* ── Borda Superior Fina e Nítida ── */}
+      <div className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-rose-400/30" />
+
       {/* Top Header bar with blinking record status */}
-      <div className="h-5 px-2 flex items-center justify-between text-[10px] font-bold border-b border-rose-500/40 bg-rose-950/70 select-none flex-shrink-0">
+      <div
+        className="h-4.5 px-2 flex items-center justify-between text-[10px] border-b border-zinc-800/80 bg-zinc-950/80 select-none flex-shrink-0 z-10"
+        style={{ backdropFilter: 'blur(8px)' }}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="relative flex h-2 w-2">
+          <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500" />
           </span>
-          <span className="text-rose-200 tracking-wider font-mono text-[9px] uppercase truncate">
-            REC: {track.name}
+          <span className="text-zinc-300 font-mono text-[10px] lowercase truncate">
+            rec: {track.name.toLowerCase()}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {/* Mini VU bar */}
-          <div className="w-1.5 h-3 bg-neutral-900 rounded-sm overflow-hidden flex flex-col-reverse border border-rose-500/30">
+          <div className="w-1.5 h-2.5 bg-zinc-900 rounded-xs overflow-hidden flex flex-col-reverse border border-zinc-700/50">
             <div
               ref={meterRef}
               className="w-full h-full bg-gradient-to-t from-emerald-400 via-amber-300 to-rose-400 transition-transform origin-bottom"
@@ -184,7 +190,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           </div>
           <span
             ref={timerRef}
-            className="font-mono text-[9px] text-rose-300 bg-black/60 px-1.5 py-0.5 rounded border border-rose-500/30"
+            className="font-mono text-[9px] text-rose-300/90 px-1 py-0.2 rounded"
           >
             00:00.0s
           </span>

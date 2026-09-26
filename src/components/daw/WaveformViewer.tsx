@@ -13,15 +13,14 @@ interface WaveformViewerProps {
 }
 
 /**
- * Crisp, high-definition studio-grade DAW Waveform Renderer.
+ * High-Definition Studio-Grade DAW Waveform Renderer (Ableton Live 12 Style).
  *
- * Features:
- * - Ultra-sharp, crisp rounded stroke bars without blurry glows
- * - High-DPI physical-to-logical resolution scaling for pixel-perfect sharpness
- * - When `audioBuffer` is provided, extracts peaks directly from raw PCM data at
- *   the exact resolution needed for the current zoom level (no interpolation artifacts)
- * - Falls back to smooth interpolated peaks[] array when no buffer is available
- * - Memoized with React.memo — only redraws when props genuinely change
+ * Características:
+ * - Renderização 100% simétrica espelhada a partir do centro (ponto zero-cross / 0dB)
+ * - Linhas verticais ultrafinas de 1.5px com espaçamento sutil de 1px (passo de 2.5px)
+ * - Escalação em alta definição para telas Retina/High-DPI sem borrões ou serrilhados
+ * - Saturação moderada e balanceada derivada da cor da trilha para baixa fadiga visual
+ * - Extração de picos diretamente dos dados PCM brutos em Float32 quando disponível
  */
 const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
   peaks = [],
@@ -40,7 +39,7 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // ── High-DPI scaling ─────────────────────────────────────────────────────
+    // ── High-DPI physical scaling para máxima nitidez gráfica ────────────────
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const physW = Math.min(Math.round(width * dpr), 8192);
     const physH = Math.round(height * dpr);
@@ -51,9 +50,16 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
 
     const midY = height / 2;
 
-    // ── Resolve peaks (prefer audioBuffer if available for pixel-perfect zoom, otherwise peaks array) ──
+    // ── Configuração das linhas ultrafinas estilo Ableton Live 12 ────────────
+    // Espessura exata de 1.5px e espaçamento de 1px entre cada barra (passo = 2.5px)
+    const barWidth = 1.5;
+    const barSpacing = 1.0;
+    const barStep = barWidth + barSpacing; // 2.5px
+    const numBars = Math.max(1, Math.floor(width / barStep));
+
     let resolvedPeaks: number[] = [];
 
+    // Extrai picos diretamente do buffer de áudio Float32 na resolução exata necessária
     if (audioBuffer && audioBuffer.numberOfChannels > 0) {
       const numChannels = Math.min(audioBuffer.numberOfChannels, 2);
       const sampleRate = audioBuffer.sampleRate;
@@ -66,9 +72,8 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
       const endSample = Math.min(audioBuffer.length, Math.ceil(endSec * sampleRate));
       const totalSamples = Math.max(1, endSample - startSample);
 
-      const numBars = Math.min(Math.max(48, Math.round(width / 2.5)), 600);
       const samplesPerBar = totalSamples / numBars;
-      const step = Math.max(1, Math.floor(samplesPerBar / 25));
+      const step = Math.max(1, Math.floor(samplesPerBar / 30));
 
       const ch0 = audioBuffer.getChannelData(0);
       const ch1 = numChannels > 1 ? audioBuffer.getChannelData(1) : null;
@@ -89,14 +94,19 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
         resolvedPeaks[i] = maxVal;
       }
     } else if (peaks && peaks.length > 0) {
-      resolvedPeaks = peaks;
+      // Interpolação suave a partir da lista de picos existente
+      resolvedPeaks = new Array(numBars);
+      for (let i = 0; i < numBars; i++) {
+        const idx = Math.min(peaks.length - 1, Math.floor((i / numBars) * peaks.length));
+        resolvedPeaks[i] = peaks[idx] || 0;
+      }
     }
 
-    // ── Fallback if no peaks ─────────────────────────────────────────────────
+    // ── Linha guia se não houver áudio ───────────────────────────────────────
     if (!resolvedPeaks || resolvedPeaks.length === 0) {
-      ctx.strokeStyle = 'rgba(161, 161, 170, 0.25)';
+      ctx.strokeStyle = 'rgba(161, 161, 170, 0.2)';
       ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(0, midY);
       ctx.lineTo(width, midY);
@@ -105,15 +115,14 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
       return;
     }
 
-    // ── Studio Dynamic Peak Normalization ────────────────────────────────────
-    // Ensures recorded takes and uploaded tracks both display with optimal visual headroom
+    // ── Normalização Dinâmica Profissional ───────────────────────────────────
     let maxObservedPeak = 0;
     for (let i = 0; i < resolvedPeaks.length; i++) {
       if (resolvedPeaks[i] > maxObservedPeak) maxObservedPeak = resolvedPeaks[i];
     }
-    const normFactor = maxObservedPeak > 0.02 ? Math.min(3.0, 0.92 / maxObservedPeak) : 1.0;
+    const normFactor = maxObservedPeak > 0.02 ? Math.min(2.8, 0.94 / maxObservedPeak) : 1.0;
 
-    // ── Parse Color ──────────────────────────────────────────────────────────
+    // ── Tratamento de Cor: Saturação Moderada estilo Ableton Live 12 ────────
     const parseColor = (col: string): [number, number, number] => {
       if (col.startsWith('#')) {
         let hex = col.slice(1);
@@ -131,49 +140,51 @@ const WaveformViewerInner: React.FC<WaveformViewerProps> = ({
     };
 
     const [r, g, b] = parseColor(color);
-    const clamp = (v: number) => Math.min(255, Math.max(0, Math.round(v)));
-    const rBright = clamp(r * 1.3 + 35);
-    const gBright = clamp(g * 1.3 + 35);
-    const bBright = clamp(b * 1.3 + 35);
 
-    // ── Vertical Gradient ────────────────────────────────────────────────────
+    // Ajusta a saturação para um tom de estúdio refinado, evitando cores gritantes
+    const gray = r * 0.299 + g * 0.587 + b * 0.114;
+    const sat = 0.72; // saturação moderada
+    const rMod = Math.round(gray + (r - gray) * sat);
+    const gMod = Math.round(gray + (g - gray) * sat);
+    const bMod = Math.round(gray + (b - gray) * sat);
+
+    // Gradiente sutil do centro para as extremidades
     const grad = ctx.createLinearGradient(0, 0, 0, height);
-    grad.addColorStop(0.0, `rgba(${rBright}, ${gBright}, ${bBright}, 1.0)`);
-    grad.addColorStop(0.35, `rgba(${r}, ${g}, ${b}, 0.95)`);
-    grad.addColorStop(0.50, `rgba(${r}, ${g}, ${b}, 0.75)`);
-    grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.95)`);
-    grad.addColorStop(1.0, `rgba(${rBright}, ${gBright}, ${bBright}, 1.0)`);
+    grad.addColorStop(0.0, `rgba(${rMod}, ${gMod}, ${bMod}, 0.96)`);
+    grad.addColorStop(0.48, `rgba(${rMod}, ${gMod}, ${bMod}, 0.75)`);
+    grad.addColorStop(0.50, `rgba(${rMod}, ${gMod}, ${bMod}, 0.60)`);
+    grad.addColorStop(0.52, `rgba(${rMod}, ${gMod}, ${bMod}, 0.75)`);
+    grad.addColorStop(1.0, `rgba(${rMod}, ${gMod}, ${bMod}, 0.96)`);
 
-    // ── Crisp Waveform Bars ──────────────────────────────────────────────────
-    const numBarsToRender = resolvedPeaks.length;
-    const step = width / numBarsToRender;
-    const barWidth = Math.max(1.2, step * 0.72);
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = barWidth;
-    ctx.strokeStyle = grad;
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = 'transparent';
-
-    ctx.beginPath();
-    for (let i = 0; i < numBarsToRender; i++) {
-      const x = i * step + step / 2;
-      const peakVal = Math.min(1.0, Math.max(0.015, resolvedPeaks[i] * normFactor));
-      const amplitude = peakVal * (height * 0.46);
-      const yTop = Math.max(barWidth / 2, midY - amplitude);
-      const yBottom = Math.min(height - barWidth / 2, midY + amplitude);
-      ctx.moveTo(x, yTop);
-      ctx.lineTo(x, yBottom);
-    }
-    ctx.stroke();
-
-    // ── Center Zero-Crossing Baseline ────────────────────────────────────────
-    ctx.lineWidth = 0.75;
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.28)`;
+    // ── Linha Central Zero-Crossing (0dB) ────────────────────────────────────
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(${rMod}, ${gMod}, ${bMod}, 0.25)`;
     ctx.beginPath();
     ctx.moveTo(0, midY);
     ctx.lineTo(width, midY);
+    ctx.stroke();
+
+    // ── Renderização Simétrica Espelhada (Linhas de 1.5px / 1px Espaçamento) ──
+    ctx.lineWidth = barWidth;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = grad;
+
+    const maxAmplitude = Math.max(2, (height / 2) - 2);
+
+    ctx.beginPath();
+    for (let i = 0; i < numBars; i++) {
+      // Posiciona no centro de cada barra
+      const x = i * barStep + barWidth / 2;
+      const peakVal = Math.min(1.0, Math.max(0.02, (resolvedPeaks[i] || 0) * normFactor));
+      const amplitude = peakVal * maxAmplitude;
+
+      // Espelhamento vertical perfeito a partir de midY (zero-crossing)
+      const yTop = midY - amplitude;
+      const yBottom = midY + amplitude;
+
+      ctx.moveTo(x, yTop);
+      ctx.lineTo(x, yBottom);
+    }
     ctx.stroke();
   }, [peaks, audioBuffer, offset, duration, color, width, height]);
 

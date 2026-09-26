@@ -1,6 +1,7 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 import { virtualInstrumentEngine } from './virtualInstrumentEngine';
 import * as Tone from 'tone';
+import RecordRTC, { StereoAudioRecorder } from 'recordrtc';
 
 interface TrackAudioNodes {
   inputNode: GainNode;
@@ -56,8 +57,7 @@ export class AudioEngine {
   
   private isPlaying: boolean = false;
   private isRecording: boolean = false;
-  private mediaRecorder: MediaRecorder | null = null;
-  private recordedChunks: Blob[] = [];
+  private recorder: RecordRTC | null = null;
 
   // Gravação isolada de instrumento virtual (sem abrir microfone acústico)
   private isInstrumentRecording: boolean = false;
@@ -1050,16 +1050,17 @@ export class AudioEngine {
       }
     }, 50);
 
-    this.recordedChunks = [];
-    this.mediaRecorder = new MediaRecorder(stream);
+    this.recorder = new RecordRTC(stream, {
+      type: 'audio',
+      mimeType: 'audio/wav',
+      recorderType: StereoAudioRecorder,
+      numberOfAudioChannels: 2,
+      desiredSampRate: ctx.sampleRate || 48000,
+      bufferSize: 4096,
+      disableLogs: true,
+    });
 
-    this.mediaRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        this.recordedChunks.push(e.data);
-      }
-    };
-
-    this.mediaRecorder.start();
+    this.recorder.startRecording();
     this.isRecording = true;
 
     return { isVirtual, error: capturedError };
@@ -1067,8 +1068,8 @@ export class AudioEngine {
 
   public async stopRecording(): Promise<{ blob: Blob; buffer: AudioBuffer; wasInstrument: boolean }> {
     return new Promise((resolve, reject) => {
-      if (!this.mediaRecorder) {
-        reject(new Error('MediaRecorder not initialized'));
+      if (!this.recorder) {
+        reject(new Error('Recorder not initialized'));
         return;
       }
 
@@ -1083,10 +1084,11 @@ export class AudioEngine {
       this.recordingAnalyser = null;
 
       const wasInstrument = this.isInstrumentRecording;
+      const rec = this.recorder;
 
-      this.mediaRecorder.onstop = async () => {
+      rec.stopRecording(async () => {
         try {
-          const audioBlob = new Blob(this.recordedChunks, { type: 'audio/webm' });
+          const audioBlob = rec.getBlob(); // Pure Lossless .wav (linear PCM)
           const arrayBuffer = await audioBlob.arrayBuffer();
           const ctx = this.getContext();
           const rawBuffer = await ctx.decodeAudioData(arrayBuffer);
@@ -1115,27 +1117,33 @@ export class AudioEngine {
             }
           }
 
+          try {
+            rec.destroy();
+          } catch {}
+          this.recorder = null;
+
           resolve({ blob: audioBlob, buffer: finalBuffer, wasInstrument });
         } catch {
-          // Fallback if browser codec decoding fails
+          // Fallback if browser audio decoding fails
           const ctx = this.getContext();
           const sampleRate = ctx.sampleRate;
-          const duration = Math.max(1, (this.recordedChunks.length * 0.1) || 2);
+          const duration = 2;
           const numSamples = Math.floor(sampleRate * duration);
           const audioBuffer = ctx.createBuffer(1, numSamples, sampleRate);
           const channelData = audioBuffer.getChannelData(0);
           for (let i = 0; i < numSamples; i++) {
             channelData[i] = Math.sin((i / sampleRate) * 329.63 * 2 * Math.PI) * 0.15;
           }
-          const audioBlob = new Blob(this.recordedChunks, { type: 'audio/webm' });
+          const audioBlob = new Blob([], { type: 'audio/wav' });
           this.isRecording = false;
+          try { rec.destroy(); } catch {}
+          this.recorder = null;
           resolve({ blob: audioBlob, buffer: audioBuffer, wasInstrument });
         }
-      };
+      });
 
-      this.mediaRecorder.stop();
       try {
-        this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
+        (rec.getInternalRecorder() as any)?.stream?.getTracks().forEach((track: MediaStreamTrack) => track.stop());
       } catch {}
 
       if (this.connectedTrackInputNode && this.instrumentRecordingBus) {

@@ -2517,69 +2517,69 @@ function sliceAudioBuffer(
                           e.stopPropagation();
                           handleOpenContextMenu(e, track);
                         }}
-                        className={`audio-clip-block group absolute top-1.5 bottom-1.5 rounded-xl overflow-hidden cursor-grab active:cursor-grabbing border border-white/10 bg-zinc-900/80 backdrop-blur-md shadow-lg shadow-black/40 transition-all duration-150 select-none flex flex-col justify-between ${
+                        className={`audio-clip-block group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing border border-zinc-800/80 bg-zinc-900/50 backdrop-blur-sm shadow-md transition-all duration-150 select-none flex flex-col justify-between ${
                           isClipSelected
-                            ? 'ring-2 ring-cyan-400 border-cyan-300 shadow-md shadow-black/70 brightness-105 z-20'
-                            : 'hover:border-white/20 hover:shadow-xl hover:shadow-black/60'
+                            ? 'ring-1 ring-zinc-400 border-zinc-500 shadow-lg brightness-105 z-20'
+                            : 'hover:border-zinc-700/80 hover:shadow-lg'
                         }`}
                         style={{
                           left: `${clipLeft}px`,
                           width: `${clipWidth}px`,
-                          background: `linear-gradient(180deg, ${track.color}24 0%, rgba(24, 24, 27, 0.90) 100%)`,
+                          background: `linear-gradient(180deg, ${track.color}14 0%, rgba(24, 24, 27, 0.65) 100%)`,
                         }}
                       >
-                        {/* ── Borda Superior Fina e Nítida (Sem borrão) ── */}
+                        {/* ── Borda Superior Fina e Nítida ── */}
                         <div
-                          className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-white/20"
+                          className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-white/10"
                         />
 
                         {/* ── Alças de Seleção / Manipulação Orgânicas Arredondadas ── */}
                         {/* Alça Esquerda */}
                         <div
-                          className="absolute left-1 top-1/2 -translate-y-1/2 w-1.5 h-7 rounded-full bg-white/20 group-hover:bg-cyan-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                          className="absolute left-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
                           title="Alça de início da faixa"
                         >
-                          <div className="w-0.5 h-3 rounded-full bg-white/80" />
+                          <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
                         </div>
 
                         {/* Alça Direita */}
                         <div
-                          className="absolute right-1 top-1/2 -translate-y-1/2 w-1.5 h-7 rounded-full bg-white/20 group-hover:bg-cyan-400 group-hover:shadow-[0_0_8px_rgba(6,182,212,0.8)] transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
                           title="Alça de fim da faixa"
                         >
-                          <div className="w-0.5 h-3 rounded-full bg-white/80" />
+                          <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
                         </div>
 
-                        {/* ── Barra de Título Superior Minimalista ── */}
+                        {/* ── Barra de Título do Clip (Ableton Live Style: Monoespaçada e Minúscula) ── */}
                         <div
-                          className="h-5 px-2.5 flex items-center justify-between text-[10px] font-medium tracking-wide border-b border-white/[0.08] select-none z-10 transition-colors flex-shrink-0 bg-white/[0.03]"
+                          className="h-4.5 px-2 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/70 select-none z-10 transition-colors flex-shrink-0"
                           style={{
                             backdropFilter: 'blur(8px)',
                           }}
                         >
                           <div className="flex items-center gap-1.5 min-w-0 flex-1 pr-1">
                             <span
-                              className="w-1.5 h-1.5 rounded-full flex-shrink-0 shadow-[0_0_6px_currentColor]"
-                              style={{ backgroundColor: track.color, color: track.color }}
+                              className="w-1.5 h-1.5 rounded-full flex-shrink-0 opacity-80"
+                              style={{ backgroundColor: track.color }}
                             />
-                            <span className="truncate font-semibold text-zinc-200 group-hover:text-white transition-colors">
-                              {clip.name}
+                            <span className="truncate font-mono text-[10px] text-zinc-400 lowercase group-hover:text-zinc-200 transition-colors">
+                              {clip.name.toLowerCase()}
                             </span>
                           </div>
-                          <span className="font-mono text-[9px] text-zinc-400 flex-shrink-0 bg-black/40 px-1.5 py-0.2 rounded-full border border-white/[0.08]">
+                          <span className="font-mono text-[9px] text-zinc-500 flex-shrink-0 px-1">
                             {clip.duration.toFixed(1)}s
                           </span>
                         </div>
 
                         {/* ── Waveform Canvas Area com Padding Interno Sutil ── */}
-                        <div className="flex-1 min-h-0 flex items-center justify-center px-2 py-1 relative">
+                        <div className="flex-1 min-h-0 flex items-center justify-center px-1.5 py-0.5 relative">
                           <WaveformViewer
                             peaks={clip.peaks}
                             audioBuffer={clip.audioBuffer}
                             offset={clip.offset ?? 0}
                             duration={clip.duration}
                             color={track.color}
-                            width={Math.max(20, clipWidth - 16)}
+                            width={Math.max(20, clipWidth - 12)}
                             height={waveformHeight}
                           />
                         </div>
