@@ -494,6 +494,21 @@ export function App() {
     virtualInstrumentEngine.setChannelPan(updated.id, updated.pan);
   }, [project.tracks, activePluginTrack, activeVITrack]);
 
+  const handleUpdateTracks = useCallback((updatedList: AudioTrack[]) => {
+    if (!updatedList || updatedList.length === 0) return;
+    const updatedMap = new Map(updatedList.map((t) => [t.id, t]));
+    setProject((prev) => {
+      const nextTracks = prev.tracks.map((t) => updatedMap.get(t.id) || t);
+      return { ...prev, tracks: nextTracks };
+    });
+    updatedList.forEach((updated) => {
+      audioEngine.updateTrackParams(updated, project.tracks);
+      const db = updated.volume === 0 ? -Infinity : 20 * Math.log10(updated.volume);
+      virtualInstrumentEngine.setChannelVolume(updated.id, db);
+      virtualInstrumentEngine.setChannelPan(updated.id, updated.pan);
+    });
+  }, [project.tracks]);
+
 
   const handleUpdateTrackPlugins = (trackId: string, plugins: TrackPlugins) => {
     const track = project.tracks.find((t) => t.id === trackId);
@@ -971,6 +986,7 @@ export function App() {
         selectedTrackId={selectedTrackId}
         onSelectTrack={(id) => setSelectedTrackId(id)}
         onUpdateTrack={handleUpdateTrack}
+        onUpdateTracks={handleUpdateTracks}
         onDeleteTrack={handleDeleteTrack}
         onDeleteTracks={handleDeleteTracks}
         onDuplicateTrack={handleDuplicateTrack}

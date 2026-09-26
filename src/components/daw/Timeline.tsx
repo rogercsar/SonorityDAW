@@ -60,6 +60,7 @@ interface TimelineProps {
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
   onUpdateTrack: (updated: AudioTrack) => void;
+  onUpdateTracks?: (updatedTracks: AudioTrack[]) => void;
   onDeleteTrack: (trackId: string) => void;
   onDeleteTracks?: (trackIds: string[]) => void;
   onDuplicateTrack: (track: AudioTrack) => void;
@@ -129,6 +130,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   selectedTrackId,
   onSelectTrack,
   onUpdateTrack,
+  onUpdateTracks,
   onDeleteTrack,
   onDeleteTracks,
   onDuplicateTrack,
@@ -571,6 +573,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   // Add Track Modal State
   const [isAddTrackOpen, setIsAddTrackOpen] = useState(false);
+  const [addTrackModalMode, setAddTrackModalMode] = useState<'track' | 'group'>('track');
   const [addTrackTargetGroupId, setAddTrackTargetGroupId] = useState<string | undefined>(undefined);
 
   // Metronome Track Channel State (Volume & Pan)
@@ -670,13 +673,18 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
 
     // 1. Atualizar faixas que pertencem ao grupo
-    tracks.filter((t) => t.groupId === editingGroup.id).forEach((t) => {
-      onUpdateTrack({
-        ...t,
-        groupName: trimmed,
-        groupColor: editGroupColor,
-      });
-    });
+    const groupTracks = tracks.filter((t) => t.groupId === editingGroup.id);
+    const updatedGroupTracks = groupTracks.map((t) => ({
+      ...t,
+      groupName: trimmed,
+      groupColor: editGroupColor,
+    }));
+
+    if (onUpdateTracks) {
+      onUpdateTracks(updatedGroupTracks);
+    } else {
+      updatedGroupTracks.forEach((t) => onUpdateTrack(t));
+    }
 
     // 2. Atualizar trackGroups
     if (onUpdateTrackGroups) {
@@ -695,17 +703,22 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     setEditingGroup(null);
     showAlert('Grupo Atualizado', `O grupo foi atualizado para "${trimmed}".`, 'success');
-  }, [editingGroup, editGroupName, editGroupColor, tracks, trackGroups, onUpdateTrack, onUpdateTrackGroups, showAlert]);
+  }, [editingGroup, editGroupName, editGroupColor, tracks, trackGroups, onUpdateTracks, onUpdateTrack, onUpdateTrackGroups, showAlert]);
 
   const handleExecuteUngroup = useCallback((groupId: string) => {
-    tracks.filter((t) => t.groupId === groupId).forEach((t) => {
-      onUpdateTrack({
-        ...t,
-        groupId: undefined,
-        groupName: undefined,
-        groupColor: undefined,
-      });
-    });
+    const groupTracks = tracks.filter((t) => t.groupId === groupId);
+    const ungroupedTracks = groupTracks.map((t) => ({
+      ...t,
+      groupId: undefined,
+      groupName: undefined,
+      groupColor: undefined,
+    }));
+
+    if (onUpdateTracks) {
+      onUpdateTracks(ungroupedTracks);
+    } else {
+      ungroupedTracks.forEach((t) => onUpdateTrack(t));
+    }
 
     if (onUpdateTrackGroups) {
       const currentGroups = trackGroups || [];
@@ -715,7 +728,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     setGroupToDelete(null);
     setEditingGroup(null);
     showAlert('Grupo Desagrupado', 'As faixas foram desagrupadas mantendo todas as gravações.', 'info');
-  }, [tracks, onUpdateTrack, onUpdateTrackGroups, trackGroups, showAlert]);
+  }, [tracks, onUpdateTracks, onUpdateTrack, onUpdateTrackGroups, trackGroups, showAlert]);
 
   const handleExecuteDeleteGroupAndTracks = useCallback((groupId: string) => {
     const groupTracks = tracks.filter((t) => t.groupId === groupId);
@@ -772,42 +785,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   }, [existingGroups, tracks, handlePromptDeleteGroup, handleExecuteUngroup]);
 
   const handleCreateGroup = useCallback(() => {
-    showPrompt(
-      'Criar Grupo de Faixas',
-      'Nome do grupo (ex: Bateria, Vozes, Guitarras, Metais):',
-      'Novo Grupo',
-      (name: string) => {
-        if (!name || !name.trim()) return;
-
-        const groupId = `group-${Date.now()}`;
-        const groupColors = ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
-        const groupColor = groupColors[Math.floor(Math.random() * groupColors.length)];
-
-        const targetIds = selectedTrackIds.size > 0 
-          ? Array.from(selectedTrackIds) 
-          : selectedTrackId ? [selectedTrackId] : [];
-
-        if (targetIds.length > 0) {
-          tracks.forEach((t) => {
-            if (targetIds.includes(t.id)) {
-              onUpdateTrack({
-                ...t,
-                groupId,
-                groupName: name.trim(),
-                groupColor,
-              });
-            }
-          });
-        } else {
-          onAddTrackWithPreset({
-            name: `Faixa 1 (${name.trim()})`,
-            type: 'audio',
-            color: groupColor,
-          });
-        }
-      }
-    );
-  }, [tracks, selectedTrackIds, selectedTrackId, showPrompt, onUpdateTrack, onAddTrackWithPreset]);
+    setAddTrackModalMode('group');
+    setAddTrackTargetGroupId(undefined);
+    setIsAddTrackOpen(true);
+  }, []);
 
   // --- Synchronized Vertical Scrolling between Headers and Lanes ---
   const isSyncingScrollRef = useRef(false);
@@ -1861,8 +1842,12 @@ function sliceAudioBuffer(
 
           {/* Add Track Button (Minimalist & Sleek) */}
           <button
-            onClick={() => setIsAddTrackOpen(true)}
-            className="px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 border border-indigo-400/20 shadow-xs transition-colors"
+            onClick={() => {
+              setAddTrackModalMode('track');
+              setAddTrackTargetGroupId(undefined);
+              setIsAddTrackOpen(true);
+            }}
+            className="px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 border border-indigo-400/20 shadow-xs transition-colors cursor-pointer"
             title="Adicionar Nova Faixa"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -1872,7 +1857,7 @@ function sliceAudioBuffer(
           {/* Keyboard Shortcuts Button */}
           <button
             onClick={() => setShowShortcuts((v) => !v)}
-            className={`p-1.5 rounded-lg border text-xs transition-colors ${
+            className={`p-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
               showShortcuts
                 ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
                 : 'bg-neutral-900 text-neutral-500 border-neutral-800 hover:text-neutral-200'
@@ -1896,8 +1881,12 @@ function sliceAudioBuffer(
               Faixas / Canais
             </span>
             <button
-              onClick={() => setIsAddTrackOpen(true)}
-              className="text-zinc-400 hover:text-white p-0.5 transition-colors"
+              onClick={() => {
+                setAddTrackModalMode('track');
+                setAddTrackTargetGroupId(undefined);
+                setIsAddTrackOpen(true);
+              }}
+              className="text-zinc-400 hover:text-white p-0.5 transition-colors cursor-pointer"
               title="Adicionar Faixa"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -2071,6 +2060,7 @@ function sliceAudioBuffer(
                       <button
                         onClick={() => {
                           setAddTrackTargetGroupId(item.group.id);
+                          setAddTrackModalMode('track');
                           setIsAddTrackOpen(true);
                         }}
                         className="w-4 h-4 flex items-center justify-center rounded text-[8px] font-black bg-zinc-800 text-violet-400 hover:text-white hover:bg-violet-600/50 border border-violet-700/60 transition-colors"
@@ -2176,11 +2166,13 @@ function sliceAudioBuffer(
               );
             })}
             {/* Empty zone: right-click hint */}
-            {tracks.length > 0 ? (
+            {tracks.length > 0 || visualItems.length > 0 ? (
               <div
                 className="h-8 flex items-center justify-center text-[10px] text-neutral-700 cursor-default"
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  setAddTrackModalMode('track');
+                  setAddTrackTargetGroupId(undefined);
                   setIsAddTrackOpen(true);
                 }}
               >
@@ -2191,7 +2183,11 @@ function sliceAudioBuffer(
                 <span className="text-xs font-medium text-neutral-400">Nenhuma faixa na sessão</span>
                 <button
                   type="button"
-                  onClick={() => setIsAddTrackOpen(true)}
+                  onClick={() => {
+                    setAddTrackModalMode('track');
+                    setAddTrackTargetGroupId(undefined);
+                    setIsAddTrackOpen(true);
+                  }}
                   className="px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
                 >
                   <Plus size={13} /> Adicionar Faixa
@@ -2740,6 +2736,48 @@ function sliceAudioBuffer(
               );
             }
           }}
+          existingGroups={existingGroups}
+          onGroupTrack={(track) => {
+            const isMulti = selectedTrackIds.has(track.id) && selectedTrackIds.size > 1;
+            if (!isMulti) {
+              setSelectedTrackIds(new Set([track.id]));
+            }
+            setAddTrackModalMode('group');
+            setAddTrackTargetGroupId(undefined);
+            setIsAddTrackOpen(true);
+          }}
+          onUngroupTrack={(track) => {
+            const isMulti = selectedTrackIds.has(track.id) && selectedTrackIds.size > 1;
+            const targetIds = isMulti ? Array.from(selectedTrackIds) : [track.id];
+            const updated = tracks.filter((t) => targetIds.includes(t.id)).map((t) => ({
+              ...t,
+              groupId: undefined,
+              groupName: undefined,
+              groupColor: undefined,
+            }));
+            if (onUpdateTracks) {
+              onUpdateTracks(updated);
+            } else {
+              updated.forEach((t) => onUpdateTrack(t));
+            }
+            showAlert('Faixa Removida do Grupo', `${targetIds.length > 1 ? `${targetIds.length} faixas foram removidas` : `A faixa "${track.name}" foi removida`} do grupo.`, 'info');
+          }}
+          onMoveToGroup={(groupId, groupName, groupColor) => {
+            const isMulti = selectedTrackIds.has(contextMenuState.track.id) && selectedTrackIds.size > 1;
+            const targetIds = isMulti ? Array.from(selectedTrackIds) : [contextMenuState.track.id];
+            const updated = tracks.filter((t) => targetIds.includes(t.id)).map((t) => ({
+              ...t,
+              groupId,
+              groupName,
+              groupColor,
+            }));
+            if (onUpdateTracks) {
+              onUpdateTracks(updated);
+            } else {
+              updated.forEach((t) => onUpdateTrack(t));
+            }
+            showAlert('Faixa(s) Movida(s)', `${targetIds.length > 1 ? `${targetIds.length} faixas foram movidas` : 'Faixa movida'} para o grupo "${groupName}".`, 'success');
+          }}
           selectedCount={selectedTrackIds.has(contextMenuState.track.id) ? selectedTrackIds.size : 1}
         />
       )}
@@ -2750,11 +2788,29 @@ function sliceAudioBuffer(
         onClose={() => {
           setIsAddTrackOpen(false);
           setAddTrackTargetGroupId(undefined);
+          setAddTrackModalMode('track');
         }}
         existingGroups={existingGroups}
         initialGroupId={addTrackTargetGroupId}
+        initialMode={addTrackModalMode}
+        selectedTrackIds={Array.from(selectedTrackIds)}
+        selectedTrackNames={tracks.filter((t) => selectedTrackIds.has(t.id)).map((t) => t.name)}
         onAddTrack={(config) => {
           onAddTrackWithPreset(config);
+          if (config.groupId && config.groupName && onUpdateTrackGroups) {
+            const currentGroups = trackGroups ? [...trackGroups] : [];
+            if (!currentGroups.some((g) => g.id === config.groupId)) {
+              onUpdateTrackGroups([
+                ...currentGroups,
+                {
+                  id: config.groupId,
+                  name: config.groupName,
+                  color: config.groupColor || '#8b5cf6',
+                  collapsed: false,
+                },
+              ]);
+            }
+          }
           showAlert(
             config.groupId ? 'Faixa Adicionada ao Grupo' : 'Faixa Criada',
             config.groupId
@@ -2764,26 +2820,40 @@ function sliceAudioBuffer(
           );
         }}
         onCreateGroup={(groupConfig) => {
-          if (onUpdateTrackGroups && trackGroups) {
-            const newGroup: TrackGroup = {
-              id: `group-${Date.now()}`,
-              name: groupConfig.name,
-              color: groupConfig.color,
-              collapsed: false,
-            };
-            onUpdateTrackGroups([...trackGroups, newGroup]);
-            showAlert('Grupo Criado', `O grupo "${groupConfig.name}" foi criado. Você já pode adicionar faixas a ele!`, 'success');
-          } else {
-            onAddTrackWithPreset({
-              name: `Faixa 1 (${groupConfig.name})`,
-              type: 'audio',
-              color: groupConfig.color,
-              groupId: `group-${Date.now()}`,
-              groupName: groupConfig.name,
-              groupColor: groupConfig.color,
-            });
-            showAlert('Grupo Criado', `O grupo "${groupConfig.name}" foi criado com sucesso!`, 'success');
+          const newGroupId = groupConfig.id || `group-${Date.now()}`;
+          const newGroup: TrackGroup = {
+            id: newGroupId,
+            name: groupConfig.name,
+            color: groupConfig.color,
+            collapsed: false,
+          };
+          const currentGroups = trackGroups ? [...trackGroups] : [];
+          const updatedGroups = currentGroups.some((g) => g.id === newGroupId)
+            ? currentGroups.map((g) => (g.id === newGroupId ? newGroup : g))
+            : [...currentGroups, newGroup];
+
+          if (onUpdateTrackGroups) {
+            onUpdateTrackGroups(updatedGroups);
           }
+
+          if (groupConfig.targetTrackIds && groupConfig.targetTrackIds.length > 0) {
+            const tracksToUpdate = tracks
+              .filter((t) => groupConfig.targetTrackIds!.includes(t.id))
+              .map((t) => ({
+                ...t,
+                groupId: newGroupId,
+                groupName: groupConfig.name,
+                groupColor: groupConfig.color,
+              }));
+            if (onUpdateTracks) {
+              onUpdateTracks(tracksToUpdate);
+            } else {
+              tracksToUpdate.forEach((t) => onUpdateTrack(t));
+            }
+            setSelectedTrackIds(new Set());
+          }
+
+          showAlert('Grupo Criado', `O grupo "${groupConfig.name}" foi criado com sucesso!`, 'success');
         }}
       />
 

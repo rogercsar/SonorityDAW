@@ -6,6 +6,9 @@ export interface AddTrackModalProps {
   onClose: () => void;
   existingGroups?: { id: string; name: string; color: string }[];
   initialGroupId?: string;
+  initialMode?: 'track' | 'group';
+  selectedTrackIds?: string[];
+  selectedTrackNames?: string[];
   onAddTrack: (trackConfig: {
     name: string;
     type: 'audio' | 'midi' | 'drums' | 'bass';
@@ -15,8 +18,10 @@ export interface AddTrackModalProps {
     groupColor?: string;
   }) => void;
   onCreateGroup?: (groupConfig: {
+    id?: string;
     name: string;
     color: string;
+    targetTrackIds?: string[];
     initialTrack?: {
       name: string;
       type: 'audio' | 'midi' | 'drums' | 'bass';
@@ -82,11 +87,25 @@ const GROUP_COLORS = [
   '#3b82f6', // Blue
 ];
 
+export const GROUP_PRESETS = [
+  '🥁 Bateria',
+  '🎤 Vozes',
+  '🎸 Guitarras',
+  '🎹 Teclados',
+  '🔊 Baixo',
+  '🎛 Efeitos FX',
+  '🎺 Metais',
+  '🎻 Cordas',
+];
+
 export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   isOpen,
   onClose,
   existingGroups = [],
   initialGroupId,
+  initialMode,
+  selectedTrackIds = [],
+  selectedTrackNames = [],
   onAddTrack,
   onCreateGroup,
 }) => {
@@ -106,21 +125,27 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   // Dedicated Group Mode State
   const [groupName, setGroupName] = useState('');
   const [groupColor, setGroupColor] = useState('#8b5cf6');
-  const [createInitialTrackInGroup, setCreateInitialTrackInGroup] = useState(true);
+  const [groupAction, setGroupAction] = useState<'selectedTracks' | 'newTrack' | 'emptyGroup'>('newTrack');
   const [initialTrackType, setInitialTrackType] = useState<'audio' | 'midi' | 'drums' | 'bass'>('audio');
   const [initialTrackName, setInitialTrackName] = useState('Faixa 1');
 
-  // Sync initialGroupId when opened
+  // Sync state when opened
   useEffect(() => {
     if (isOpen) {
-      if (initialGroupId && existingGroups.some((g) => g.id === initialGroupId)) {
-        setTargetGroupOption(initialGroupId);
-        setModalMode('track');
+      if (initialMode === 'group') {
+        setModalMode('group');
+        setGroupName('');
+        setGroupAction(selectedTrackIds.length > 0 ? 'selectedTracks' : 'newTrack');
       } else {
-        setTargetGroupOption('none');
+        setModalMode('track');
+        if (initialGroupId && existingGroups.some((g) => g.id === initialGroupId)) {
+          setTargetGroupOption(initialGroupId);
+        } else {
+          setTargetGroupOption('none');
+        }
       }
     }
-  }, [isOpen, initialGroupId, existingGroups]);
+  }, [isOpen, initialGroupId, initialMode, existingGroups, selectedTrackIds.length]);
 
   if (!isOpen) return null;
 
@@ -173,7 +198,16 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
       const finalGroupName = groupName.trim() || 'Novo Grupo';
       const newGroupId = `group-${Date.now()}`;
 
-      if (createInitialTrackInGroup) {
+      if (groupAction === 'selectedTracks' && selectedTrackIds.length > 0) {
+        if (onCreateGroup) {
+          onCreateGroup({
+            id: newGroupId,
+            name: finalGroupName,
+            color: groupColor,
+            targetTrackIds: selectedTrackIds,
+          });
+        }
+      } else if (groupAction === 'newTrack') {
         // Creates the group and adds the first track directly inside it
         onAddTrack({
           name: initialTrackName.trim() || `Pista 1 (${finalGroupName})`,
@@ -183,21 +217,22 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
           groupName: finalGroupName,
           groupColor,
         });
-      } else if (onCreateGroup) {
-        onCreateGroup({
-          name: finalGroupName,
-          color: groupColor,
-        });
+        if (onCreateGroup) {
+          onCreateGroup({
+            id: newGroupId,
+            name: finalGroupName,
+            color: groupColor,
+          });
+        }
       } else {
-        // Fallback: create first audio track in that group
-        onAddTrack({
-          name: `Faixa 1 (${finalGroupName})`,
-          type: 'audio',
-          color: groupColor,
-          groupId: newGroupId,
-          groupName: finalGroupName,
-          groupColor,
-        });
+        // Empty Group
+        if (onCreateGroup) {
+          onCreateGroup({
+            id: newGroupId,
+            name: finalGroupName,
+            color: groupColor,
+          });
+        }
       }
       onClose();
     }
@@ -419,11 +454,11 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                   <Layers className="w-3.5 h-3.5 text-violet-300" />
                 </div>
                 <p className="text-[11px] text-neutral-300 leading-relaxed">
-                  Grupos funcionam como pastas organizacionais na timeline. Você pode recolher/expandir o grupo estilo FAQ e controlar Mute/Solo de todas as faixas do grupo de uma só vez.
+                  Grupos funcionam como pastas na timeline. Você pode criar múltiplos grupos, recolher/expandir estilo pasta e controlar Mute/Solo de todas as faixas do grupo de uma só vez.
                 </p>
               </div>
 
-              {/* Group Name Field */}
+              {/* Group Name Field with Quick Presets */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-neutral-300">
                   Nome do Grupo / Pasta
@@ -436,6 +471,19 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                   placeholder="Ex: Bateria & Percussão, Vozes Principais, Guitarras, Metais..."
                   className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500 font-medium"
                 />
+                {/* Preset Chips */}
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {GROUP_PRESETS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setGroupName(p.replace(/^[^\s]+\s*/, ''))}
+                      className="px-2 py-0.5 rounded-md bg-neutral-800 hover:bg-neutral-700 text-[10px] text-neutral-300 hover:text-white transition-colors border border-neutral-700/50 cursor-pointer"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Group Color Picker */}
@@ -449,7 +497,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                       key={c}
                       type="button"
                       onClick={() => setGroupColor(c)}
-                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                      className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
                         groupColor === c
                           ? 'scale-110 border-white ring-2 ring-violet-500/50'
                           : 'border-transparent hover:scale-105'
@@ -460,22 +508,77 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                 </div>
               </div>
 
-              {/* Create 1st Track Toggle */}
-              <div className="pt-2 border-t border-neutral-800">
-                <label className="flex items-center gap-2.5 cursor-pointer select-none mb-3">
-                  <input
-                    type="checkbox"
-                    checked={createInitialTrackInGroup}
-                    onChange={(e) => setCreateInitialTrackInGroup(e.target.checked)}
-                    className="w-4 h-4 rounded text-violet-600 focus:ring-violet-500 bg-neutral-950 border-neutral-700"
-                  />
-                  <span className="text-xs font-semibold text-neutral-200">
-                    Criar a primeira faixa dentro deste grupo agora
-                  </span>
+              {/* Group Content Action Selector */}
+              <div className="pt-2 border-t border-neutral-800 space-y-2">
+                <label className="text-xs font-semibold text-neutral-300">
+                  Conteúdo Inicial do Grupo
                 </label>
+                <div className="grid grid-cols-1 gap-2">
+                  {selectedTrackIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupAction('selectedTracks')}
+                      className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
+                        groupAction === 'selectedTracks'
+                          ? 'bg-violet-950/40 border-violet-500 ring-1 ring-violet-500/40'
+                          : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700 text-neutral-400'
+                      }`}
+                    >
+                      <Layers className="w-4 h-4 text-violet-400 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-200">
+                          Agrupar as {selectedTrackIds.length} faixas selecionadas
+                        </div>
+                        <div className="text-[10px] text-neutral-400 truncate">
+                          {selectedTrackNames.length > 0 ? selectedTrackNames.join(', ') : `${selectedTrackIds.length} faixas selecionadas`}
+                        </div>
+                      </div>
+                    </button>
+                  )}
 
-                {createInitialTrackInGroup && (
-                  <div className="p-3 rounded-xl bg-neutral-950/60 border border-neutral-800 space-y-3 animate-in fade-in">
+                  <button
+                    type="button"
+                    onClick={() => setGroupAction('newTrack')}
+                    className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
+                      groupAction === 'newTrack'
+                        ? 'bg-violet-950/40 border-violet-500 ring-1 ring-violet-500/40'
+                        : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700 text-neutral-400'
+                    }`}
+                  >
+                    <Plus className="w-4 h-4 text-violet-400 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-neutral-200">
+                        Criar uma nova faixa dentro deste grupo
+                      </div>
+                      <div className="text-[10px] text-neutral-400">
+                        Adiciona uma primeira faixa pronta para gravar ou produzir
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGroupAction('emptyGroup')}
+                    className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
+                      groupAction === 'emptyGroup'
+                        ? 'bg-violet-950/40 border-violet-500 ring-1 ring-violet-500/40'
+                        : 'bg-neutral-950 border-neutral-800 hover:border-neutral-700 text-neutral-400'
+                    }`}
+                  >
+                    <Folder className="w-4 h-4 text-violet-400 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-xs font-bold text-neutral-200">
+                        Criar apenas pasta do grupo (vazia)
+                      </div>
+                      <div className="text-[10px] text-neutral-400">
+                        Cria a pasta agora para adicionar faixas depois pelo botão (+)
+                      </div>
+                    </div>
+                  </button>
+                </div>
+
+                {groupAction === 'newTrack' && (
+                  <div className="p-3 rounded-xl bg-neutral-950/60 border border-neutral-800 space-y-3 mt-2 animate-in fade-in">
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-semibold text-neutral-400">
                         Tipo da Primeira Faixa
@@ -489,7 +592,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                               key={t.id}
                               type="button"
                               onClick={() => handleSelectInitialTrackType(t)}
-                              className={`p-2 rounded-lg border text-left flex items-center gap-2 transition-all ${
+                              className={`p-2 rounded-lg border text-left flex items-center gap-2 transition-all cursor-pointer ${
                                 isSel
                                   ? 'bg-neutral-800 border-violet-500 ring-1 ring-violet-500/40'
                                   : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-neutral-200'
@@ -528,13 +631,13 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className={`px-5 py-2 rounded-xl text-xs font-bold text-white shadow-lg flex items-center gap-1.5 transition-all ${
+              className={`px-5 py-2 rounded-xl text-xs font-bold text-white shadow-lg flex items-center gap-1.5 transition-all cursor-pointer ${
                 modalMode === 'track'
                   ? 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/30'
                   : 'bg-violet-600 hover:bg-violet-500 shadow-violet-600/30'
@@ -548,7 +651,11 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
               ) : (
                 <>
                   <FolderPlus className="w-4 h-4" />
-                  {createInitialTrackInGroup ? 'Criar Grupo e Faixa' : 'Criar Grupo'}
+                  {groupAction === 'selectedTracks'
+                    ? `Agrupar ${selectedTrackIds.length} Faixas`
+                    : groupAction === 'newTrack'
+                    ? 'Criar Grupo e Faixa'
+                    : 'Criar Grupo Vazio'}
                 </>
               )}
             </button>
