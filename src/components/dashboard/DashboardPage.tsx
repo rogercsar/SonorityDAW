@@ -19,7 +19,9 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome }: Dashbo
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center">
             <Music size={16} className="text-white" />
           </div>
-          <span className="text-white font-bold text-lg tracking-tight">RecDAW</span>
+          <span className="font-extrabold text-sm tracking-tight text-white hidden md:inline">
+            SONORITY<span className="text-indigo-400">.DAW</span>
+          </span>
         </button>
 
         <div className="flex items-center gap-4">
