@@ -306,48 +306,48 @@ export const Mixer: React.FC<MixerProps> = ({
                 <div className="text-center font-mono text-[9.5px] text-neutral-300 font-bold my-0.5 flex-shrink-0">
                   {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
                 </div>
-                <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-neutral-800 flex-shrink-0">
+                <div className="grid grid-cols-3 gap-0.5 pt-1 border-t border-neutral-800 flex-shrink-0">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isMuted: !track.isMuted });
                     }}
-                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                    className={`py-0.5 rounded flex items-center justify-center transition-all border ${
                       track.isMuted
                         ? 'btn-led-red text-white border-red-500 shadow-md'
                         : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
                     }`}
                     title={track.isMuted ? 'Desmutar Canal' : 'Silenciar Canal (Mute)'}
                   >
-                    <VolumeX className="w-3.5 h-3.5" />
+                    <VolumeX className="w-3 h-3" />
                   </button>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
                     }}
-                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                    className={`py-0.5 rounded flex items-center justify-center transition-all border ${
                       track.isSoloed
                         ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md'
                         : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
                     }`}
                     title={track.isSoloed ? 'Desativar Solo' : 'Solo Canal'}
                   >
-                    <Headphones className="w-3.5 h-3.5" />
+                    <Headphones className="w-3 h-3" />
                   </button>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isArmed: !track.isArmed });
                     }}
-                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                    className={`py-0.5 rounded flex items-center justify-center transition-all border ${
                       track.isArmed
                         ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50'
                         : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'
                     }`}
                     title={track.isArmed ? 'Desarmar Gravação' : 'Armar Faixa para Gravação (Rec)'}
                   >
-                    <Circle className={`w-3.5 h-3.5 ${track.isArmed ? 'fill-current' : ''}`} />
+                    <Circle className={`w-3 h-3 ${track.isArmed ? 'fill-current' : ''}`} />
                   </button>
                 </div>
               </div>
