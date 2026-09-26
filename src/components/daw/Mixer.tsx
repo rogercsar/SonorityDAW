@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
-import { Sliders, Volume2, ChevronDown, ChevronUp, Circle, Link2, Unlink2 } from 'lucide-react';
+import {
+  Sliders,
+  Volume2,
+  VolumeX,
+  Headphones,
+  Piano,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Link2,
+  Unlink2,
+} from 'lucide-react';
 
 interface MixerProps {
   tracks: AudioTrack[];
@@ -193,33 +204,51 @@ export const Mixer: React.FC<MixerProps> = ({
             const peak = trackPeaks[track.id] || 0;
             const peakPercent = Math.min(100, Math.round(peak * 120));
             const volDb = track.isMuted ? '-inf' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
+            const isInstrumentTrack = Boolean(track.viPresetId || track.instrument);
             return (
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`w-32 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-2 transition-all shadow-md ${track.id === selectedTrackId ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900' : 'border-neutral-800 hover:border-neutral-700'
-                  }`}
+                className={`w-28 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-1.5 transition-all shadow-md ${
+                  track.id === selectedTrackId
+                    ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900'
+                    : 'border-neutral-800 hover:border-neutral-700'
+                }`}
               >
-                <div className="flex items-center justify-between border-b border-neutral-800 pb-1.5 mb-1.5 flex-shrink-0">
+                <div className="flex items-center justify-between border-b border-neutral-800 pb-1 mb-1 flex-shrink-0">
                   <div className="flex items-center gap-1.5 overflow-hidden flex-1">
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
-                    <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
+                    <span className="text-[10px] font-bold text-neutral-100 truncate" title={track.name}>
+                      {track.name}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {isInstrumentTrack && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenVI?.(track);
+                        }}
+                        className={`p-1 rounded border transition-colors ${
+                          track.viPresetId
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
+                        }`}
+                        title="Instrumentos Virtuais"
+                      >
+                        <Piano className="w-3 h-3" />
+                      </button>
+                    )}
                     <button
-                      onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors ${
-                        track.viPresetId
-                          ? 'bg-indigo-600 text-white border-indigo-400'
-                          : 'bg-neutral-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-neutral-700/60'
-                      }`}
-                      title="Instrumentos Virtuais (Tone.js)"
-                    >VI</button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
-                      title="Abrir Rack de Plugins"
-                    >FX</button>
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenPlugins(track);
+                      }}
+                      className="p-1 rounded bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60"
+                      title="Abrir Rack de Plugins (FX)"
+                    >
+                      <Sliders className="w-3 h-3" />
+                    </button>
                   </div>
                 </div>
                 <div className="flex items-center justify-between text-[9px] font-mono text-neutral-400 mb-1.5 bg-neutral-950/60 px-1.5 py-1 rounded border border-neutral-800/80 flex-shrink-0">
@@ -261,27 +290,51 @@ export const Mixer: React.FC<MixerProps> = ({
                     <div className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-emerald-500 via-amber-400 to-rose-500" style={{ height: `${peakPercent}%` }} />
                   </div>
                 </div>
-                <div className="text-center font-mono text-[10px] text-neutral-300 font-bold my-1 flex-shrink-0">
+                <div className="text-center font-mono text-[9.5px] text-neutral-300 font-bold my-0.5 flex-shrink-0">
                   {volDb === '-inf' ? 'MUTE' : `${volDb} dB`}
                 </div>
                 <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-neutral-800 flex-shrink-0">
                   <button
-                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
-                    className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isMuted ? 'btn-led-red text-white border-red-500 shadow-md' : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'}`}
-                    title="Silenciar Canal (Mute)"
-                  >MUTE</button>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
-                    className={`py-1 rounded text-[9.5px] font-bold transition-all border ${track.isSoloed ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md' : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'}`}
-                    title="Solo Canal"
-                  >SOLO</button>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
-                    className={`py-1 rounded text-[9.5px] font-bold transition-all border flex items-center justify-center gap-0.5 ${track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50' : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'}`}
-                    title="Armar Faixa para Gravação (Rec)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateTrack({ ...track, isMuted: !track.isMuted });
+                    }}
+                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                      track.isMuted
+                        ? 'btn-led-red text-white border-red-500 shadow-md'
+                        : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
+                    }`}
+                    title={track.isMuted ? 'Desmutar Canal' : 'Silenciar Canal (Mute)'}
                   >
-                    <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
-                    REC
+                    <VolumeX className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
+                    }}
+                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                      track.isSoloed
+                        ? 'btn-led-amber text-neutral-950 font-black border-amber-400 shadow-md'
+                        : 'bg-neutral-800/90 text-neutral-400 hover:text-white border-neutral-700/60'
+                    }`}
+                    title={track.isSoloed ? 'Desativar Solo' : 'Solo Canal'}
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateTrack({ ...track, isArmed: !track.isArmed });
+                    }}
+                    className={`py-1 rounded flex items-center justify-center transition-all border ${
+                      track.isArmed
+                        ? 'bg-red-600 text-white border-red-400 animate-pulse shadow-md shadow-red-900/50'
+                        : 'bg-neutral-800/90 text-neutral-400 hover:text-red-400 border-neutral-700/60'
+                    }`}
+                    title={track.isArmed ? 'Desarmar Gravação' : 'Armar Faixa para Gravação (Rec)'}
+                  >
+                    <Circle className={`w-3.5 h-3.5 ${track.isArmed ? 'fill-current' : ''}`} />
                   </button>
                 </div>
               </div>
@@ -371,20 +424,30 @@ export const Mixer: React.FC<MixerProps> = ({
                 <div className="flex gap-1 flex-shrink-0">
                   <button
                     onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
-                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${track.isMuted ? 'btn-led-red text-white border-red-500' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'}`}
+                    className={`w-7 h-6 flex items-center justify-center rounded border transition-all ${
+                      track.isMuted ? 'btn-led-red text-white border-red-500' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                    }`}
                     title="Mute"
-                  >M</button>
+                  >
+                    <VolumeX className="w-3 h-3" />
+                  </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
-                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all ${track.isSoloed ? 'btn-led-amber text-neutral-950 border-amber-400' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'}`}
+                    className={`w-7 h-6 flex items-center justify-center rounded border transition-all ${
+                      track.isSoloed ? 'btn-led-amber text-neutral-950 border-amber-400' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                    }`}
                     title="Solo"
-                  >S</button>
+                  >
+                    <Headphones className="w-3 h-3" />
+                  </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
-                    className={`w-7 text-center py-px rounded text-[8px] font-black border transition-all flex items-center justify-center ${track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-zinc-800 text-zinc-400 hover:text-red-400 border-zinc-700/60'}`}
+                    className={`w-7 h-6 flex items-center justify-center rounded border transition-all ${
+                      track.isArmed ? 'bg-red-600 text-white border-red-400 animate-pulse' : 'bg-zinc-800 text-zinc-400 hover:text-red-400 border-zinc-700/60'
+                    }`}
                     title="Rec"
                   >
-                    <Circle className={`w-2 h-2 ${track.isArmed ? 'fill-current' : ''}`} />
+                    <Circle className={`w-2.5 h-2.5 ${track.isArmed ? 'fill-current' : ''}`} />
                   </button>
                 </div>
               </div>
@@ -687,18 +750,24 @@ const MasterStrip: React.FC<MasterStripProps> = ({
       <div className="border-b border-neutral-800 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
         <span className="text-[11px] font-black text-indigo-400 tracking-wider">MASTER OUT</span>
         <div className="flex items-center gap-1">
-          {/* Link / Split toggle — inlined to avoid React component-type recreation on every render */}
+          {/* Link / Split toggle */}
           <button
             onClick={onToggleLink}
-            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 ${masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
-              }`}
+            className={`flex items-center justify-center p-1 rounded border transition-all flex-shrink-0 ${
+              masterLinked ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50' : 'bg-neutral-800 text-neutral-400 border-neutral-700/60 hover:text-white'
+            }`}
             title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
           >
             {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
-            {masterLinked ? 'LINK' : 'SPLIT'}
           </button>
           {onOpenMasterFX && (
-            <button onClick={onOpenMasterFX} className="px-1.5 py-0.5 rounded text-[9px] font-black bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60" title="Master FX">FX</button>
+            <button
+              onClick={onOpenMasterFX}
+              className="p-1 rounded bg-neutral-800 hover:bg-emerald-600 text-emerald-400 hover:text-white transition-colors border border-neutral-700/60 flex items-center justify-center"
+              title="Master FX"
+            >
+              <Sliders className="w-3 h-3" />
+            </button>
           )}
         </div>
       </div>
