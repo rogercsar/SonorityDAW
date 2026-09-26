@@ -561,8 +561,13 @@ class VirtualInstrumentEngine {
         inputNode = audioEngine.getTrackInputNode(trackId);
       }
       if (inputNode) {
-        Tone.connect(channel, inputNode);
-        connectedToBus = true;
+        try {
+          channel.connect(inputNode);
+          connectedToBus = true;
+        } catch {
+          Tone.connect(channel, inputNode);
+          connectedToBus = true;
+        }
       }
     } catch (e) {
       console.warn('[VirtualInstrumentEngine] Fallback para Tone.Destination:', e);

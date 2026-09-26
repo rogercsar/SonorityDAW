@@ -205,16 +205,34 @@ export const Mixer: React.FC<MixerProps> = ({
             const peakPercent = Math.min(100, Math.round(peak * 120));
             const volDb = track.isMuted ? '-inf' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
             const isInstrumentTrack = Boolean(track.viPresetId || track.instrument);
+            const isSelected = track.id === selectedTrackId;
+            const isArmed = Boolean(track.isArmed);
             return (
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`w-28 flex-shrink-0 bg-neutral-900/90 rounded-xl border flex flex-col p-1.5 transition-all shadow-md ${
-                  track.id === selectedTrackId
-                    ? 'border-indigo-500 ring-2 ring-indigo-500/40 bg-neutral-900'
-                    : 'border-neutral-800 hover:border-neutral-700'
+                className={`w-28 flex-shrink-0 rounded-xl border flex flex-col p-1.5 transition-all cursor-pointer ${
+                  isSelected
+                    ? isArmed
+                      ? 'border-red-500 ring-2 ring-red-500/80 bg-neutral-900 shadow-2xl shadow-red-950/70 scale-[1.02] z-10'
+                      : 'border-indigo-400 ring-2 ring-indigo-400/80 bg-neutral-900 shadow-2xl shadow-indigo-950/70 scale-[1.02] z-10'
+                    : 'border-neutral-800 bg-neutral-950/70 hover:border-neutral-700 opacity-90 hover:opacity-100 shadow-md'
                 }`}
               >
+                {/* Active Focus / REC Banner */}
+                {isSelected && (
+                  <div className={`flex items-center justify-between px-1.5 py-0.5 mb-1 rounded text-[8px] font-black uppercase tracking-wider flex-shrink-0 border ${
+                    isArmed
+                      ? 'bg-red-950/90 text-red-200 border-red-500/80 animate-pulse'
+                      : 'bg-indigo-950/90 text-indigo-200 border-indigo-500/80'
+                  }`}>
+                    <span className="flex items-center gap-1">
+                      <span className={`w-1.5 h-1.5 rounded-full ${isArmed ? 'bg-red-500 shadow-sm shadow-red-400' : 'bg-indigo-400'}`} />
+                      {isArmed ? 'REC ATIVO' : 'EM FOCO'}
+                    </span>
+                    <span className="opacity-80 font-mono text-[7.5px]">CH {tracks.indexOf(track) + 1}</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between border-b border-neutral-800 pb-1 mb-1 flex-shrink-0">
                   <div className="flex items-center gap-1.5 overflow-hidden flex-1">
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
@@ -356,19 +374,31 @@ export const Mixer: React.FC<MixerProps> = ({
             const peak = trackPeaks[track.id] || 0;
             const peakPercent = Math.min(100, Math.round(peak * 120));
             const volDb = track.isMuted ? '-\u221e' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
+            const isSelected = track.id === selectedTrackId;
+            const isArmed = Boolean(track.isArmed);
             return (
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${track.id === selectedTrackId
-                  ? 'border-indigo-500 bg-neutral-800/80 ring-1 ring-indigo-500/30'
-                  : 'border-neutral-800 bg-neutral-900/70 hover:border-neutral-700 hover:bg-neutral-800/40'
-                  }`}
+                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${
+                  isSelected
+                    ? isArmed
+                      ? 'border-red-500 bg-red-950/40 ring-2 ring-red-500/70 shadow-md shadow-red-950/40 z-10'
+                      : 'border-indigo-400 bg-indigo-950/40 ring-2 ring-indigo-400/70 shadow-md shadow-indigo-950/40 z-10'
+                    : 'border-neutral-800 bg-neutral-900/60 hover:border-neutral-700 hover:bg-neutral-800/40 opacity-90 hover:opacity-100'
+                }`}
               >
                 {/* Color + name */}
                 <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
                   <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                   <span className="text-[11px] font-bold text-neutral-100 truncate" title={track.name}>{track.name}</span>
+                  {isSelected && (
+                    <span className={`px-1 py-px rounded text-[7.5px] font-black uppercase tracking-wider flex-shrink-0 ${
+                      isArmed ? 'bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse' : 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/60'
+                    }`}>
+                      {isArmed ? 'REC' : 'FOCO'}
+                    </span>
+                  )}
                 </div>
                 {/* VI & FX */}
                 <div className="flex items-center gap-1 flex-shrink-0">

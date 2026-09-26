@@ -158,12 +158,18 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       className={`w-full h-full flex-shrink-0 border-b flex transition-all duration-150 select-none overflow-hidden ${
         isDragging ? 'opacity-40' :
         isSelected
-          ? 'bg-zinc-900 border-l-4 border-b-zinc-700/80 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]'
-          : 'bg-zinc-950/80 hover:bg-zinc-900/60 border-b-zinc-800/80'
+          ? track.isArmed
+            ? 'bg-zinc-900 border-l-4 border-l-red-500 ring-1 ring-red-500/70 shadow-lg shadow-red-950/40 z-10'
+            : 'bg-zinc-900 border-l-4 border-l-indigo-400 ring-1 ring-indigo-500/50 shadow-md z-10'
+          : 'bg-zinc-950/80 hover:bg-zinc-900/60 border-b-zinc-800/80 opacity-90 hover:opacity-100'
       }`}
       style={{
-        borderLeftColor: track.color,
-        background: isSelected ? `linear-gradient(90deg, ${track.color}1c 0%, rgba(24,24,27,0.96) 100%)` : undefined,
+        borderLeftColor: isSelected && track.isArmed ? '#ef4444' : track.color,
+        background: isSelected
+          ? track.isArmed
+            ? 'linear-gradient(90deg, rgba(239,68,68,0.22) 0%, rgba(24,24,27,0.98) 100%)'
+            : `linear-gradient(90deg, ${track.color}25 0%, rgba(24,24,27,0.96) 100%)`
+          : undefined,
         height: height ? `${height}px` : '100%',
       }}
     >
@@ -237,11 +243,22 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 className="bg-neutral-950 text-[11px] font-bold text-white px-1 py-px rounded border border-indigo-500 outline-none w-full"
               />
             ) : (
-              <span
-                onDoubleClick={() => setIsEditingName(true)}
-                className="block text-[11px] font-bold text-neutral-200 truncate cursor-pointer hover:text-white leading-tight"
-                title="Duplo clique para renomear"
-              >{track.name}</span>
+              <div className="flex items-center gap-1.5 overflow-hidden">
+                <span
+                  onDoubleClick={() => setIsEditingName(true)}
+                  className="block text-[11px] font-bold text-neutral-200 truncate cursor-pointer hover:text-white leading-tight"
+                  title="Duplo clique para renomear"
+                >{track.name}</span>
+                {isSelected && (
+                  <span className={`px-1 py-0.2 rounded text-[7.5px] font-black tracking-wider uppercase flex-shrink-0 ${
+                    track.isArmed
+                      ? 'bg-red-600/40 text-red-200 border border-red-500/80 animate-pulse'
+                      : 'bg-indigo-600/30 text-indigo-200 border border-indigo-500/60'
+                  }`}>
+                    {track.isArmed ? '● REC' : 'FOCO'}
+                  </span>
+                )}
+              </div>
             )}
           </div>
           <button onClick={(e) => { e.stopPropagation(); if (onContextMenu) onContextMenu(e, track); }}

@@ -1,5 +1,6 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 import { virtualInstrumentEngine } from './virtualInstrumentEngine';
+import * as Tone from 'tone';
 
 interface TrackAudioNodes {
   inputNode: GainNode;
@@ -100,8 +101,17 @@ export class AudioEngine {
 
   public init() {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx();
+      // Sincroniza AudioContext unificado entre Tone.js e o AudioEngine nativo
+      const toneRaw = (Tone.getContext?.() as any)?.rawContext || (Tone.context as any)?.rawContext;
+      if (toneRaw && toneRaw instanceof AudioContext && toneRaw.state !== 'closed') {
+        this.ctx = toneRaw;
+      } else {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        this.ctx = new AudioCtx();
+        try {
+          Tone.setContext(this.ctx);
+        } catch {}
+      }
       this.masterGain = this.ctx.createGain();
       this.masterAnalyser = this.ctx.createAnalyser();
       this.masterAnalyser.fftSize = 256;
@@ -190,17 +200,25 @@ export class AudioEngine {
   // --- Track Nodes Setup & Updates ---
   public setupTrack(track: AudioTrack, allTracks?: AudioTrack[]) {
     const ctx = this.getContext();
-    if (this.trackNodesMap.has(track.id)) {
-      const existing = this.trackNodesMap.get(track.id);
-      if (existing?.advDelayNode && existing?.distortionWaveShaper && existing?.flangerDelay) {
+    const existing = this.trackNodesMap.get(track.id);
+
+    if (existing) {
+      if (existing.advDelayNode && existing.distortionWaveShaper && existing.flangerDelay) {
         this.updateTrackParams(track, allTracks);
         return;
       }
-      this.cleanupTrack(track.id);
     }
 
     try {
-      const inputNode = ctx.createGain();
+      // Preserva o nó de entrada existente para manter a integridade dos sintetizadores/Tone.js conectados à faixa
+      const inputNode = existing?.inputNode || ctx.createGain();
+      try {
+        inputNode.disconnect();
+      } catch {}
+
+      if (existing) {
+        this.cleanupTrack(track.id);
+      }
       const plugins = track.plugins || ({} as any);
 
       // EQ: Low Shelf, Peaking Mid, High Shelf

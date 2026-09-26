@@ -154,20 +154,21 @@ export function App() {
 
   // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
   const handleMidiNoteOn = useCallback(
-    (note: number, velocity: number) => {
+    async (note: number, velocity: number) => {
       let targetTrack: AudioTrack | undefined;
-      // 1. Prioridade Máxima: Faixa explicitamente armada para gravação
+      // 1. Prioridade Máxima: Faixa atualmente selecionada pelo usuário
+      const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId);
       const armedTrack = project.tracks.find((t) => t.isArmed);
-      if (armedTrack) {
+
+      if (selectedTrack && (selectedTrack.viPresetId || selectedTrack.instrument || selectedTrack.isArmed)) {
+        targetTrack = selectedTrack;
+      } else if (armedTrack) {
         targetTrack = armedTrack;
       } else if (activeVITrack) {
-        // 2. Prioridade: Se o rack de uma faixa estiver aberto e nenhuma armada
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
-      } else if (selectedTrackId) {
-        // 3. Faixa atualmente selecionada pelo usuário
-        targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
+      } else if (selectedTrack) {
+        targetTrack = selectedTrack;
       } else {
-        // 4. Fallback: primeira faixa com instrumento virtual
         targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
       }
 
@@ -205,7 +206,7 @@ export function App() {
       }
 
       if (presetId) {
-        const vi = virtualInstrumentEngine.getActiveVI(targetTrack.id);
+        let vi = virtualInstrumentEngine.getActiveVI(targetTrack.id);
         if (!vi || vi.preset.id !== presetId) {
           // Procura nos presets nativos ou no cache de instrumentos escaneados do usuário
           let preset = VI_PRESETS.find((p) => p.id === presetId);
@@ -218,7 +219,7 @@ export function App() {
           if (!preset) {
             preset = VI_PRESETS[0];
           }
-          virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
+          vi = await virtualInstrumentEngine.loadInstrument(targetTrack.id, preset);
         }
 
         // Sincroniza volume e pan estritamente para o canal isolado da faixa alvo
@@ -240,13 +241,17 @@ export function App() {
   const handleMidiNoteOff = useCallback(
     (note: number) => {
       let targetTrack: AudioTrack | undefined;
+      const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId);
       const armedTrack = project.tracks.find((t) => t.isArmed);
-      if (armedTrack) {
+
+      if (selectedTrack && (selectedTrack.viPresetId || selectedTrack.instrument || selectedTrack.isArmed)) {
+        targetTrack = selectedTrack;
+      } else if (armedTrack) {
         targetTrack = armedTrack;
       } else if (activeVITrack) {
         targetTrack = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
-      } else if (selectedTrackId) {
-        targetTrack = project.tracks.find((t) => t.id === selectedTrackId);
+      } else if (selectedTrack) {
+        targetTrack = selectedTrack;
       } else {
         targetTrack = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument));
       }
@@ -273,6 +278,30 @@ export function App() {
     if (project?.tracks) {
       project.tracks.forEach((t) => {
         audioEngine.setupTrack(t, project.tracks);
+        // Pre-carrega instrumentos virtuais para faixas que possuem instrumentos configurados
+        if (t.viPresetId || t.instrument) {
+          const mapping: Record<string, string> = {
+            synth: 'moog-lead',
+            piano: 'dx7-e-piano',
+            bass: 'sub-bass',
+            pad: 'warm-pad',
+            organ: 'am-organ',
+            strings: 'wavetable-strings',
+            guitar: 'guitar-pluck',
+            drums: 'snare-808',
+          };
+          const pId = t.viPresetId || (t.instrument ? mapping[t.instrument] || 'moog-lead' : null);
+          if (pId) {
+            let preset = VI_PRESETS.find((p) => p.id === pId);
+            if (!preset) {
+              const userInst = userInstrumentsService.getLocalCache().find((i) => i.id === pId);
+              if (userInst) preset = convertUserInstrumentToPreset(userInst);
+            }
+            if (preset && !virtualInstrumentEngine.getActiveVI(t.id)) {
+              virtualInstrumentEngine.loadInstrument(t.id, preset).catch(() => {});
+            }
+          }
+        }
       });
       audioEngine.updateSoloMuteRouting(project.tracks, true);
     }
@@ -638,12 +667,26 @@ export function App() {
       }
       return {
         ...prev,
-        tracks: [...prev.tracks, newTrack],
+        tracks: [...prev.tracks.map((t) => ({ ...t, isArmed: false })), newTrack],
         trackGroups: updatedGroups,
       };
     });
     setSelectedTrackId(newTrack.id);
   };
+
+  const handleSelectTrack = useCallback((trackId: string) => {
+    setSelectedTrackId(trackId);
+    setProject((prev) => {
+      const target = prev.tracks.find((t) => t.id === trackId);
+      if (!target) return prev;
+      // Exclusividade do REC na faixa selecionada: destaca e foca o rec armado na faixa ativa
+      const updatedTracks = prev.tracks.map((t) => ({
+        ...t,
+        isArmed: t.id === trackId,
+      }));
+      return { ...prev, tracks: updatedTracks };
+    });
+  }, []);
 
   const handleDuplicateTrack = (track: AudioTrack) => {
     commitToHistory();
@@ -1127,7 +1170,7 @@ export function App() {
         currentTime={currentTime}
         bpm={project.bpm}
         selectedTrackId={selectedTrackId}
-        onSelectTrack={(id) => setSelectedTrackId(id)}
+        onSelectTrack={handleSelectTrack}
         onUpdateTrack={handleUpdateTrack}
         onUpdateTracks={handleUpdateTracks}
         onDeleteTrack={handleDeleteTrack}
@@ -1162,7 +1205,7 @@ export function App() {
           masterVolume={masterVolume}
           onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
           selectedTrackId={selectedTrackId}
-          onSelectTrack={(id) => setSelectedTrackId(id)}
+          onSelectTrack={handleSelectTrack}
           onUpdateTrack={handleUpdateTrack}
           onOpenPlugins={(track) => setActivePluginTrack(track)}
           onOpenVI={(track) => setActiveVITrack(track)}
