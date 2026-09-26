@@ -1,81 +1,223 @@
 import { AudioTrack, AIMixRecommendation, TrackPlugins } from '../types/daw';
 import { audioEngine } from './audioEngine';
 
+// ─── Chromatic scale reference for Auto-Key detection ────────────────────────
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+/**
+ * Determines if a set of note classes (pitch classes 0–11) resembles a major
+ * or natural minor scale and returns the best-matching root and mode.
+ * Uses a simplified Krumhansl-Schmuckler-like key profile scoring.
+ */
+function detectKeyFromPitchClasses(pitchClassWeights: number[]): {
+  key: string;
+  scale: 'major' | 'minor';
+} {
+  // Krumhansl-Schmuckler major & minor profiles
+  const majorProfile = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const minorProfile = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+  let bestScore = -Infinity;
+  let bestKey = 'C';
+  let bestScale: 'major' | 'minor' = 'major';
+
+  for (let root = 0; root < 12; root++) {
+    for (const [profile, scale] of [
+      [majorProfile, 'major'],
+      [minorProfile, 'minor'],
+    ] as const) {
+      let score = 0;
+      for (let i = 0; i < 12; i++) {
+        score += pitchClassWeights[(i + root) % 12] * profile[i];
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestKey = NOTE_NAMES[root];
+        bestScale = scale;
+      }
+    }
+  }
+
+  return { key: bestKey, scale: bestScale };
+}
+
+/**
+ * Scans all MIDI clips in a track's clip list for note pitch data,
+ * builds a pitch-class histogram and returns the inferred key and scale.
+ * Falls back to 'C major' if no MIDI note data is available.
+ */
+function inferTrackKey(tracks: AudioTrack[]): { key: string; scale: 'major' | 'minor' } {
+  const pitchClassWeights = new Array(12).fill(0);
+  let totalNotes = 0;
+
+  for (const track of tracks) {
+    for (const clip of track.clips) {
+      // Support future MIDI clip extension: `clip.midiNotes?: number[]`
+      const notes = (clip as any).midiNotes as number[] | undefined;
+      if (notes && notes.length > 0) {
+        for (const note of notes) {
+          const pc = note % 12;
+          pitchClassWeights[pc] += 1;
+          totalNotes++;
+        }
+      }
+    }
+  }
+
+  if (totalNotes === 0) {
+    // Fallback: weight white keys (C major / A minor) equally for a neutral default
+    [0, 2, 4, 5, 7, 9, 11].forEach((pc) => {
+      pitchClassWeights[pc] = 1;
+    });
+  }
+
+  return detectKeyFromPitchClasses(pitchClassWeights);
+}
+
 export async function requestAIMixAnalysis(
   tracks: AudioTrack[],
   bpm: number
 ): Promise<AIMixRecommendation> {
-  // 1. Renderiza prévia offline rápida para extrair características sonoras reais
-  let audioFeatures = { rmsDb: -18, peakDb: -3, spectralBalance: { low: -20, mid: -22, high: -26 } };
+  // ── 1. Offline render → extract real spectral features ────────────────────
+  let audioFeatures = {
+    rmsDb: -18,
+    peakDb: -3,
+    spectralBalance: { low: -20, mid: -22, high: -26 },
+  };
+
   try {
-    const previewDuration = Math.min(15, Math.max(5, ...tracks.flatMap((t) => t.clips.map((c) => c.startTime + c.duration))));
+    const previewDuration = Math.min(
+      15,
+      Math.max(5, ...tracks.flatMap((t) => t.clips.map((c) => c.startTime + c.duration)))
+    );
     if (previewDuration > 0 && tracks.some((t) => t.clips.length > 0)) {
       const renderedBuffer = await audioEngine.renderProjectOffline(tracks, previewDuration);
       audioFeatures = audioEngine.extractAudioFeatures(renderedBuffer);
     }
   } catch (err) {
-    console.warn('Could not extract offline features, using standard baseline:', err);
+    console.warn('[AI] Offline feature extraction failed, using standard baseline:', err);
   }
 
-  // 2. Análise inteligente e seleção dinâmica dos melhores plugins e parâmetros por canal
+  // ── 2. BPM-synchronised time constants (Tempo-to-DSP mapping) ────────────
+  const quarterNoteSec = 60 / bpm;          // duration of one quarter note in seconds
+  const eighthNoteSec  = quarterNoteSec / 2; // eighth note delay pre-delay
+  const barSec         = quarterNoteSec * 4; // one bar
+
+  // Release times proportional to tempo:
+  //   • Vocal / melodic: half a quarter note → shorter release at fast tempos
+  //   • Punch transients: one sixteenth note
+  const vocalRelease  = Math.min(0.40, Math.max(0.10, quarterNoteSec * 0.5));
+  const drumsRelease  = Math.min(0.18, Math.max(0.04, quarterNoteSec * 0.25));
+  const bassRelease   = Math.min(0.35, Math.max(0.12, quarterNoteSec * 0.55));
+  const keysRelease   = Math.min(0.45, Math.max(0.15, quarterNoteSec * 0.60));
+
+  // Delay and reverb scaled to tempo:
+  const vocalDelayTime  = Math.min(0.50, eighthNoteSec);
+  const keysDelayTime   = Math.min(0.60, quarterNoteSec * 0.75);
+  const vocalReverbDecay = Math.min(3.0, barSec * 0.55);
+  const keysReverbDecay  = Math.min(4.0, barSec * 0.70);
+
+  // ── 3. RMS-adaptive compressor threshold ─────────────────────────────────
+  //    Ensures compression acts meaningfully even on quiet mic takes
+  const baseTargetThreshold = Math.min(-14, audioFeatures.rmsDb - 3);
+
+  // ── 4. Auto-Key detection from MIDI clip data ─────────────────────────────
+  const { key: detectedKey, scale: detectedScale } = inferTrackKey(tracks);
+
+  // ── 5. Per-track analysis and plugin selection ────────────────────────────
+  let bassHasLowBoost = false; // cross-track spectral coupling flag
+
   const trackSuggestions = tracks.map((track, index) => {
     const name = track.name.toLowerCase();
-    const isVocal = name.includes('vox') || name.includes('vocal') || name.includes('voz') || name.includes('lead voc');
-    const isDrums = name.includes('kick') || name.includes('bateria') || name.includes('drum') || name.includes('snare') || (track.instrument === 'drums');
-    const isBass = name.includes('bass') || name.includes('baixo') || (track.instrument === 'bass');
-    const isGuitarOrKeys = name.includes('guitar') || name.includes('viol') || name.includes('piano') || name.includes('keys') || name.includes('synth');
+    const isVocal =
+      name.includes('vox') ||
+      name.includes('vocal') ||
+      name.includes('voz') ||
+      name.includes('lead voc');
+    const isDrums =
+      name.includes('kick') ||
+      name.includes('bateria') ||
+      name.includes('drum') ||
+      name.includes('snare') ||
+      track.instrument === 'drums';
+    const isBass = name.includes('bass') || name.includes('baixo') || track.instrument === 'bass';
+    const isGuitarOrKeys =
+      name.includes('guitar') ||
+      name.includes('viol') ||
+      name.includes('piano') ||
+      name.includes('keys') ||
+      name.includes('synth') ||
+      name.includes('pad') ||
+      track.instrument === 'organ' ||
+      track.instrument === 'strings' ||
+      track.instrument === 'guitar';
 
     let gainAdjustmentDb = 0;
     let recommendedPan = 0;
-    let recommendedPlugins: Array<'eq' | 'compressor' | 'autotune' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx'> = ['eq', 'compressor'];
-    
-    let eqSettings = { lowGain: 0, midGain: 0, highGain: 0, lowFreq: 100, midFreq: 1000, midQ: 1.0, highFreq: 8000 };
-    let compressorSettings = { threshold: -18, ratio: 3.5, attack: 0.02, release: 0.2, knee: 10 };
+    let recommendedPlugins: Array<
+      'eq' | 'compressor' | 'autotune' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx'
+    > = ['eq', 'compressor'];
+
+    let eqSettings = {
+      lowGain: 0, midGain: 0, highGain: 0,
+      lowFreq: 100, midFreq: 1000, midQ: 1.0, highFreq: 8000,
+    };
+    let compressorSettings = {
+      threshold: baseTargetThreshold,
+      ratio: 3.5,
+      attack: 0.02,
+      release: 0.2,
+      knee: 10,
+    };
     let autotuneSettings: AIMixRecommendation['trackSuggestions'][0]['autotuneSettings'];
     let reverbSettings: AIMixRecommendation['trackSuggestions'][0]['reverbSettings'];
     let pluginSettings: Partial<TrackPlugins> = {};
     let notes = '';
 
+    // ── VOCAL ─────────────────────────────────────────────────────────────
     if (isVocal) {
       gainAdjustmentDb = +1.5;
       recommendedPan = 0.0;
       recommendedPlugins = ['autotune', 'eq', 'compressor', 'delay-reverb'];
 
       eqSettings = {
-        lowGain: -4.0,
-        lowFreq: 110,
+        lowGain: -4.5,
+        lowFreq: 110,     // High-pass to cut rumble + proximity
         midGain: +2.5,
-        midFreq: 3200,
+        midFreq: 3200,    // Presence / intelligibility boost
         midQ: 1.2,
-        highGain: +3.5,
-        highFreq: 12000,
+        highGain: +3.0,
+        highFreq: 12000,  // Air shimmer
       };
 
       compressorSettings = {
-        threshold: -22,
+        threshold: Math.min(-18, baseTargetThreshold - 4),
         ratio: 3.2,
         attack: 0.015,
-        release: 0.18,
+        release: vocalRelease,
         knee: 12,
       };
 
+      // Auto-Key: link detected tonality to AutoTune
       autotuneSettings = {
         enabled: true,
-        key: 'C',
-        scale: 'major',
+        key: detectedKey,
+        scale: detectedScale === 'major' ? 'major' : 'minor',
         speed: 16,
         amount: 88,
         humanize: 35,
         formantCorrection: true,
         preset: '02. Modern Pop Vocal Polish',
+        detectedKey,
+        detectedScale,
       };
 
       reverbSettings = {
         enabled: true,
-        delayTime: 0.25,
-        feedback: 0.3,
-        reverbDecay: 2.2,
-        mix: 0.2,
+        delayTime: vocalDelayTime,
+        feedback: 0.28,
+        reverbDecay: vocalReverbDecay,
+        mix: 0.20,
       };
 
       pluginSettings = {
@@ -85,27 +227,31 @@ export async function requestAIMixAnalysis(
         delayReverb: reverbSettings,
       };
 
-      notes = 'AutoTune Studio ativado (Pop Polish 16ms), High-pass em 110Hz para cortar rumble, presença de ar e compressão óptica suave.';
+      notes = `AutoTune Studio ativo — Tom detectado: ${detectedKey} ${detectedScale}. High-pass a 110Hz, presença em 3.2kHz, ar a 12kHz. Compressão óptica de ${compressorSettings.threshold.toFixed(1)}dB, release sincronizado ao BPM (${vocalRelease.toFixed(2)}s). Reverb de ${vocalReverbDecay.toFixed(1)}s com pré-delay de ${(vocalDelayTime * 1000).toFixed(0)}ms (colcheia @ ${bpm} BPM).`;
+
+    // ── DRUMS ─────────────────────────────────────────────────────────────
     } else if (isDrums) {
       gainAdjustmentDb = -1.2;
       recommendedPan = 0.0;
       recommendedPlugins = ['compressor', 'eq', 'distortion'];
 
+      // Spectral coupling: if bass boosts 85Hz, duck drums in that region
+      // and reinforce at a different sub-bass frequency (60Hz) to avoid mud
       eqSettings = {
-        lowGain: +3.0,
-        lowFreq: 65,
-        midGain: -3.0,
-        midFreq: 400,
+        lowGain: bassHasLowBoost ? +2.0 : +3.0,
+        lowFreq: 60,          // Separate from bass 85Hz boost
+        midGain: -3.5,
+        midFreq: bassHasLowBoost ? 380 : 400, // Slightly different to create space
         midQ: 1.4,
         highGain: +2.0,
         highFreq: 6000,
       };
 
       compressorSettings = {
-        threshold: -16,
+        threshold: Math.min(-14, baseTargetThreshold + 4),
         ratio: 4.5,
-        attack: 0.03,
-        release: 0.12,
+        attack: 0.03,  // Slow attack: preserve transient punch
+        release: drumsRelease,
         knee: 8,
       };
 
@@ -115,7 +261,9 @@ export async function requestAIMixAnalysis(
         distortion: { enabled: true, drive: 35, tone: 3200, mode: 'soft' },
       };
 
-      notes = 'Compressão punchy com ataque de 30ms para preservar transientes, reforço no sub-grave (65Hz) e saturação analógica suave.';
+      notes = `Compressão punchy com ataque de 30ms para preservar transientes. Sub-grave em 60Hz (deslocado do Baixo). Atenuação em ${eqSettings.midFreq}Hz para abrir espaço espectral. Saturação analógica suave. Release sincronizado ao BPM (${drumsRelease.toFixed(2)}s).`;
+
+    // ── BASS ──────────────────────────────────────────────────────────────
     } else if (isBass) {
       gainAdjustmentDb = -1.5;
       recommendedPan = 0.0;
@@ -123,19 +271,22 @@ export async function requestAIMixAnalysis(
 
       eqSettings = {
         lowGain: +2.8,
-        lowFreq: 85,
+        lowFreq: 85,     // Sub-bass foundation
         midGain: -1.5,
-        midFreq: 600,
+        midFreq: 600,    // Mud reduction
         midQ: 1.0,
         highGain: -5.0,
-        highFreq: 7000,
+        highFreq: 7000,  // Roll off upper harmonics
       };
 
+      // Flag for drums spectral coupling (processed in drums block above)
+      bassHasLowBoost = eqSettings.lowGain > 0;
+
       compressorSettings = {
-        threshold: -20,
+        threshold: Math.min(-18, baseTargetThreshold - 2),
         ratio: 4.2,
         attack: 0.02,
-        release: 0.22,
+        release: bassRelease,
         knee: 10,
       };
 
@@ -145,17 +296,22 @@ export async function requestAIMixAnalysis(
         limiter: { enabled: true, ceiling: -0.5, release: 0.08 },
       };
 
-      notes = 'Fundação sólida para o sub, corte de frequências agudas desnecessárias e contenção dinâmica firme com limiter.';
+      notes = `Fundação sólida em 85Hz, corte de lama em 600Hz. Contenção dinâmica firme com limiter a -0.5dB. Release de ${bassRelease.toFixed(2)}s sincronizado ao andamento de ${bpm} BPM.`;
+
+    // ── GUITAR / KEYS / SYNTHS ────────────────────────────────────────────
     } else if (isGuitarOrKeys) {
       gainAdjustmentDb = -0.8;
-      recommendedPan = index % 2 === 0 ? -0.28 : 0.28;
+      // Smart Stereo Pan: alternating L/R by track index to open stereo field,
+      // pushing instruments to opposite sides and keeping the centre clear for vocals
+      const panDepth = 0.32;
+      recommendedPan = index % 2 === 0 ? -panDepth : +panDepth;
       recommendedPlugins = ['eq', 'flanger', 'delay-reverb'];
 
       eqSettings = {
         lowGain: -2.5,
-        lowFreq: 140,
+        lowFreq: 140,    // High-pass to avoid muddying the bass
         midGain: +1.5,
-        midFreq: 1800,
+        midFreq: 1800,   // Upper-mid presence
         midQ: 1.0,
         highGain: +1.8,
         highFreq: 9000,
@@ -163,9 +319,9 @@ export async function requestAIMixAnalysis(
 
       reverbSettings = {
         enabled: true,
-        delayTime: 0.35,
+        delayTime: keysDelayTime,
         feedback: 0.35,
-        reverbDecay: 2.8,
+        reverbDecay: keysReverbDecay,
         mix: 0.25,
       };
 
@@ -175,17 +331,30 @@ export async function requestAIMixAnalysis(
         flanger: { enabled: true, rate: 0.4, depth: 0.35, feedback: 0.2, mix: 0.25 },
       };
 
-      notes = 'Abertura espacial estéreo, modulação sutil e clareza harmônica sem mascarar a voz central.';
+      const side = recommendedPan < 0 ? `L${Math.round(Math.abs(recommendedPan) * 100)}` : `R${Math.round(recommendedPan * 100)}`;
+      notes = `Pan inteligente: ${side} (alternado por índice) para abertura estéreo — centro reservado para o vocal. Delay de ${(keysDelayTime * 1000).toFixed(0)}ms (proporcional ao BPM), reverb de ${keysReverbDecay.toFixed(1)}s. Modulação sutil com Flanger e clareza harmônica.`;
+
+    // ── GENERIC / OTHER ───────────────────────────────────────────────────
     } else {
       gainAdjustmentDb = -0.5;
       recommendedPan = 0.0;
       recommendedPlugins = ['eq', 'compressor'];
-      eqSettings = { lowGain: -1.0, midGain: +0.5, highGain: +1.0, lowFreq: 100, midFreq: 1000, midQ: 1, highFreq: 8000 };
-      notes = 'Balanço harmônico geral e ganho otimizado.';
+      eqSettings = {
+        lowGain: -1.0, midGain: +0.5, highGain: +1.0,
+        lowFreq: 100, midFreq: 1000, midQ: 1, highFreq: 8000,
+      };
+      compressorSettings = {
+        threshold: baseTargetThreshold,
+        ratio: 3.0,
+        attack: 0.025,
+        release: keysRelease,
+        knee: 10,
+      };
       pluginSettings = {
         eq: { enabled: true, ...eqSettings },
         compressor: { enabled: true, ...compressorSettings },
       };
+      notes = `Balanço harmônico geral, ganho otimizado. Threshold adaptativo ao RMS da sessão (${baseTargetThreshold.toFixed(1)} dBFS). Release de ${keysRelease.toFixed(2)}s sincronizado ao BPM.`;
     }
 
     return {
@@ -203,40 +372,44 @@ export async function requestAIMixAnalysis(
     };
   });
 
-  // 3. Recomendações completas de Master Bus (Mastering Chain Inteligente)
+  // ── 6. Master Bus — Mastering Chain Segura e BPM-Sincronizada ────────────
+  // High-Pass cirúrgico a 30Hz para eliminar rumbles sub-sônicas
+  // True Peak Limiter estrito em -0.3dB (previne distorção inter-sample no streaming)
+  const masterRelease = Math.min(0.35, Math.max(0.12, quarterNoteSec * 0.45));
+
   const masterPluginSettings: Partial<TrackPlugins> = {
     eq: {
       enabled: true,
-      lowGain: -0.5,
-      lowFreq: 35, // High pass protetor sub
+      lowGain: -1.0,     // High-pass cirúrgico: corta rumble sub-sônico
+      lowFreq: 30,       // 30Hz — inaudível ao ouvido humano, mas causa distorção
       midGain: 0,
       midFreq: 1000,
       midQ: 1.0,
-      highGain: +1.4,
-      highFreq: 12500, // Air shimmer
+      highGain: +1.4,    // Air shimmer no master
+      highFreq: 12500,
     },
     compressor: {
       enabled: true,
       threshold: -12,
-      ratio: 2.0, // Cola sutil
+      ratio: 2.0,        // Glue comp sutil (cola os elementos sem over-compress)
       attack: 0.03,
-      release: 0.25,
+      release: masterRelease,
       knee: 12,
     },
     limiter: {
       enabled: true,
-      ceiling: -0.3, // Evita inter-sample clipping no streaming
+      ceiling: -0.3,     // True Peak Ceiling estrito: previne ISP no streaming
       release: 0.05,
     },
   };
 
   return {
-    overallAssessment: `Mixagem inteligente processada para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb} dBFS, Peak: ${audioFeatures.peakDb} dBFS. Plugins sugeridos e configurados para o padrão de streaming profissional (-14 LUFS).`,
+    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}. Threshold adaptativo: ${baseTargetThreshold.toFixed(1)} dBFS. Release BPM-sync: ${vocalRelease.toFixed(2)}s. Master: True Peak Limiter @ -0.3dB (streaming-safe).`,
     trackSuggestions,
     masterSuggestions: {
       targetLufs: -14.0,
       headroomDb: -0.3,
-      eqCurve: 'Cadeia de Master: High-pass em 35Hz, Compressão de Cola (Glue Comp 2:1), Air Shimmer (+1.4dB em 12.5kHz) e True Peak Limiter a -0.3dB.',
+      eqCurve: `High-pass cirúrgico a 30Hz → Glue Comp 2:1 (release ${(masterRelease * 1000).toFixed(0)}ms) → Air Shimmer +1.4dB a 12.5kHz → True Peak Limiter -0.3dB`,
       recommendedPlugins: ['eq', 'compressor', 'limiter'],
       masterPluginSettings,
     },

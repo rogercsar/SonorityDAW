@@ -218,6 +218,8 @@ export interface AIMixRecommendation {
       humanize: number;
       formantCorrection: boolean;
       preset?: string;
+      detectedKey?: string;   // Auto-Key: tonalidade detectada automaticamente (ex: "A")
+      detectedScale?: 'major' | 'minor'; // Auto-Scale: escala detectada (ex: "minor")
     };
     reverbSettings?: {
       enabled: boolean;

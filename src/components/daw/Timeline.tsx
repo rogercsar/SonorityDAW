@@ -167,7 +167,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
   // Zoom & Height State
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (8–350)
-  const [defaultTrackHeight, setDefaultTrackHeight] = useState(96); // Altura vertical padrão da faixa (68–180px)
+  const [defaultTrackHeight, setDefaultTrackHeight] = useState(116); // Altura vertical padrão da faixa (68–180px)
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(256); // Largura da coluna de faixas (180–480px)
 
