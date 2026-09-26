@@ -7,7 +7,9 @@ import { DelayPlugin } from './DelayPlugin';
 import { DistortionPlugin } from './DistortionPlugin';
 import { FlangerPlugin } from './FlangerPlugin';
 import { LimiterPlugin } from './LimiterPlugin';
-import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert, Sparkles } from 'lucide-react';
+import { VstEffectSlot } from './VstEffectSlot';
+import { CompanionScannerModal } from '../instruments/CompanionScannerModal';
+import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert, Sparkles, Cpu } from 'lucide-react';
 
 interface PluginRackProps {
   track: AudioTrack;
@@ -16,7 +18,7 @@ interface PluginRackProps {
   onOpenAIAnalysis?: (track: AudioTrack) => void;
 }
 
-type PluginTab = 'eq' | 'compressor' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter';
+type PluginTab = 'eq' | 'compressor' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx';
 
 const TABS: { id: PluginTab; label: string; icon: React.ReactNode; color: string; activeClass: string }[] = [
   { id: 'eq',           label: 'EQ',         icon: <Activity className="w-3.5 h-3.5" />,    color: '#6366f1', activeClass: 'bg-indigo-600 text-white shadow'  },
@@ -26,6 +28,7 @@ const TABS: { id: PluginTab; label: string; icon: React.ReactNode; color: string
   { id: 'distortion',   label: 'Dist',       icon: <Flame className="w-3.5 h-3.5" />,       color: '#f43f5e', activeClass: 'bg-rose-600 text-white shadow'     },
   { id: 'flanger',      label: 'Flanger',    icon: <Wind className="w-3.5 h-3.5" />,        color: '#06b6d4', activeClass: 'bg-sky-600 text-white shadow'      },
   { id: 'limiter',      label: 'Limiter',    icon: <ShieldAlert className="w-3.5 h-3.5" />, color: '#10b981', activeClass: 'bg-teal-600 text-white shadow'     },
+  { id: 'vst-fx',       label: 'VST FX',     icon: <Cpu className="w-3.5 h-3.5" />,         color: '#a855f7', activeClass: 'bg-purple-600 text-white shadow'   },
 ];
 
 export const PluginRack: React.FC<PluginRackProps> = ({
@@ -35,6 +38,7 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   onOpenAIAnalysis,
 }) => {
   const [activeTab, setActiveTab] = useState<PluginTab>('eq');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   const patch = (partial: Partial<TrackPlugins>) =>
     onUpdateTrackPlugins(track.id, { ...track.plugins, ...partial });
@@ -140,8 +144,22 @@ export const PluginRack: React.FC<PluginRackProps> = ({
               onChange={(limiter) => patch({ limiter })}
             />
           )}
+          {activeTab === 'vst-fx' && (
+            <VstEffectSlot
+              track={track}
+              onUpdateTrackPlugins={onUpdateTrackPlugins}
+              onOpenScanner={() => setIsScannerOpen(true)}
+            />
+          )}
         </div>
       </div>
+
+      {isScannerOpen && (
+        <CompanionScannerModal
+          isOpen={isScannerOpen}
+          onClose={() => setIsScannerOpen(false)}
+        />
+      )}
     </div>
   );
 };

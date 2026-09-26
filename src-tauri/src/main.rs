@@ -94,7 +94,23 @@ fn start_local_daemon_bridge() {
                     .with_header(content_type);
                 let _ = request.respond(response);
             } else if url.starts_with("/api/scan") {
-                let scanned = scanner::scan_directories(Vec::new()).unwrap_or_default();
+                let mut search_paths = Vec::new();
+                let query = url.split('?').nth(1).unwrap_or("");
+                for pair in query.split('&') {
+                    let mut parts = pair.split('=');
+                    if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                        if k == "path" || k == "paths" {
+                            let decoded = urlencoding_decode(v);
+                            for p in decoded.split(';') {
+                                if !p.trim().is_empty() {
+                                    search_paths.push(p.trim().to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let scanned = scanner::scan_directories(search_paths).unwrap_or_default();
                 let json = serde_json::json!({ "items": scanned });
                 let response = tiny_http::Response::from_string(json.to_string())
                     .with_header(cors_header)

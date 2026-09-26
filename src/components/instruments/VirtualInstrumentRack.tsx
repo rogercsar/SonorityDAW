@@ -165,20 +165,36 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     virtualInstrumentEngine.loadInstrument(track.id, activePreset, activePreset.params);
   }, [track.id, activePreset]);
 
-  // Categorias disponíveis
+  // Categorias disponíveis (incluindo categorias de instrumentos do usuário)
   const categories = useMemo(() => {
     const set = new Set(VI_PRESETS.map((p) => p.category));
     const list = ['all', ...Array.from(set)];
-    if (userInstruments.length > 0) {
+    const instOnly = userInstruments.filter((i) => i.category !== 'effect');
+
+    if (instOnly.some((i) => i.category === 'synth' || i.format === 'vst2' || i.format === 'vst3')) {
+      if (!list.includes('Sintetizadores')) list.push('Sintetizadores');
+    }
+    if (instOnly.some((i) => i.format === 'soundfont')) {
+      if (!list.includes('SoundFonts')) list.push('SoundFonts');
+    }
+    if (instOnly.some((i) => i.category === 'drums')) {
+      if (!list.includes('Baterias')) list.push('Baterias');
+    }
+    if (instOnly.length > 0 && !list.includes('Meus VSTs')) {
       list.push('Meus VSTs');
     }
     return list;
-  }, [userInstruments.length]);
+  }, [userInstruments]);
 
-  // Presets filtrados por busca e categoria
+  // Presets nativos Tone.js filtrados por busca e categoria
   const filteredPresets = useMemo(() => {
     return VI_PRESETS.filter((p) => {
-      const matchCat = selectedCategory === 'all' || p.category === selectedCategory;
+      if (selectedCategory === 'Meus VSTs' || selectedCategory === 'SoundFonts') return false;
+      const matchCat =
+        selectedCategory === 'all' ||
+        p.category === selectedCategory ||
+        (selectedCategory === 'Sintetizadores' && p.category === 'Sintetizador') ||
+        (selectedCategory === 'Baterias' && p.category === 'Percussão');
       const matchSearch =
         p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         p.description.toLowerCase().includes(searchQuery.toLowerCase());
@@ -186,15 +202,27 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     });
   }, [selectedCategory, searchQuery]);
 
-  // VSTs do usuário filtrados
+  // Instrumentos do usuário separados por categoria (Efeitos VST ficam no PluginRack!)
   const filteredUserInstruments = useMemo(() => {
-    return userInstruments.filter((inst) => {
-      const matchCat = selectedCategory === 'all' || selectedCategory === 'Meus VSTs';
-      const matchSearch =
-        inst.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (inst.vendor && inst.vendor.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchCat && matchSearch;
-    });
+    return userInstruments
+      .filter((inst) => inst.category !== 'effect')
+      .filter((inst) => {
+        let matchCat = selectedCategory === 'all' || selectedCategory === 'Meus VSTs';
+        if (selectedCategory === 'Sintetizadores') {
+          matchCat = inst.category === 'synth' || inst.format === 'vst2' || inst.format === 'vst3';
+        } else if (selectedCategory === 'SoundFonts') {
+          matchCat = inst.format === 'soundfont';
+        } else if (selectedCategory === 'Baterias' || selectedCategory === 'Percussão') {
+          matchCat = inst.category === 'drums';
+        } else if (selectedCategory === 'Teclas') {
+          matchCat = inst.category === 'instrument';
+        }
+
+        const matchSearch =
+          inst.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (inst.vendor && inst.vendor.toLowerCase().includes(searchQuery.toLowerCase()));
+        return matchCat && matchSearch;
+      });
   }, [userInstruments, selectedCategory, searchQuery]);
 
   // Decisão sobre exibir Pads ou Teclas

@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FolderSearch,
+  FolderOpen,
   Cpu,
   RefreshCw,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
   AlertTriangle,
   Play,
   Layers,
+  Sparkles,
 } from 'lucide-react';
 import { companionService } from '../../services/companionService';
 import { userInstrumentsService } from '../../services/userInstrumentsService';
@@ -32,6 +34,8 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   onClose,
   onSelectInstrument,
 }) => {
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
   const [connectionStatus, setConnectionStatus] = useState<{
     connected: boolean;
     mode: 'tauri' | 'daemon' | 'simulation';
@@ -62,13 +66,14 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   }, [isOpen]);
 
   // Inicia varredura dos diretórios
-  const handleStartScan = useCallback(async () => {
+  const handleStartScan = useCallback(async (pathsToScan?: string[]) => {
     setIsScanning(true);
     setSelectedItem(null);
     setActiveInspection(null);
     try {
+      const targetPaths = pathsToScan || scanPaths;
       const items = await companionService.scanDirectories({
-        customPaths: scanPaths,
+        customPaths: targetPaths,
       });
       setScannedItems(items);
       if (items.length > 0) {
@@ -81,16 +86,46 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     }
   }, [scanPaths]);
 
-  // Adiciona novo caminho personalizado
-  const handleAddPath = () => {
-    if (newPathInput.trim() && !scanPaths.includes(newPathInput.trim())) {
-      setScanPaths([...scanPaths, newPathInput.trim()]);
+  // Adiciona novo caminho personalizado e dispara varredura imediata
+  const handleAddPath = async () => {
+    const trimmed = newPathInput.trim();
+    if (trimmed && !scanPaths.includes(trimmed)) {
+      const nextPaths = [...scanPaths, trimmed];
+      setScanPaths(nextPaths);
       setNewPathInput('');
+
+      // Varre imediatamente o novo caminho para carregar seus plugins
+      await handleStartScan(nextPaths);
+    }
+  };
+
+  // Upload/Seleção de pasta real do computador via navegador
+  const handleFolderSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const firstRel = (files[0] as any).webkitRelativePath || '';
+    const folderName = firstRel.split('/')[0] || 'Pasta_Local';
+    const fakePath = `C:\\${folderName}`;
+
+    if (!scanPaths.includes(fakePath)) {
+      setScanPaths((prev) => [...prev, fakePath]);
+    }
+
+    const realItems = companionService.scanRealBrowserFiles(files);
+    if (realItems.length > 0) {
+      setScannedItems((prev) => {
+        const existing = new Set(prev.map((p) => p.file_path));
+        const added = realItems.filter((it) => !existing.has(it.file_path));
+        return [...added, ...prev];
+      });
+      setSelectedItem(realItems[0]);
     }
   };
 
   const handleRemovePath = (index: number) => {
-    setScanPaths(scanPaths.filter((_, i) => i !== index));
+    const next = scanPaths.filter((_, i) => i !== index);
+    setScanPaths(next);
   };
 
   // Inspeciona um item (.dll ou SoundFont)
@@ -219,7 +254,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={handleStartScan}
+                  onClick={() => handleStartScan()}
                   disabled={isScanning}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white shadow-md transition-all cursor-pointer"
                 >
@@ -247,11 +282,19 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                 ))}
               </div>
 
-              {/* Input para adicionar pasta */}
+              {/* Input para adicionar pasta ou selecionar pasta nativa */}
+              <input
+                type="file"
+                ref={folderInputRef}
+                style={{ display: 'none' }}
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                multiple
+                onChange={handleFolderSelected}
+              />
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Adicionar caminho personalizado (ex: D:\Plugins\VST)..."
+                  placeholder="Adicionar caminho (ex: D:\Plugins ou C:\Vstplugins)..."
                   value={newPathInput}
                   onChange={(e) => setNewPathInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAddPath()}
@@ -260,10 +303,20 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                 <button
                   type="button"
                   onClick={handleAddPath}
-                  className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-medium flex items-center gap-1"
+                  className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-medium flex items-center gap-1 cursor-pointer"
+                  title="Adicionar e escanear pasta"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Adicionar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  className="px-2.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  title="Selecionar pasta do seu computador para ler arquivos reais"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Pasta do PC</span>
                 </button>
               </div>
             </div>
@@ -298,12 +351,15 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                   <FolderSearch className="w-10 h-10 mb-2 opacity-40 text-neutral-400" />
                   <p className="text-sm font-medium text-neutral-400">Nenhum plugin escaneado ainda</p>
                   <p className="text-xs text-neutral-500 mt-1 max-w-sm">
-                    Clique em "Iniciar Varredura" para ler as pastas do sistema em busca de DLLs de VST2/3, SoundFonts e Samples.
+                    Clique em "Iniciar Varredura" ou "Pasta do PC" para ler pastas locais com DLLs de VST2/3, SoundFonts e Samples.
                   </p>
                 </div>
               ) : (
                 filteredItems.map((item) => {
                   const isSelected = selectedItem?.file_path === item.file_path;
+                  const isEffect = item.category === 'effect';
+                  const isSoundFont = item.format === 'soundfont';
+                  const isSample = item.format === 'sample_pack';
                   return (
                     <div
                       key={item.id}
@@ -317,17 +373,21 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                       <div className="flex items-center gap-3 min-w-0">
                         <div
                           className={`p-2 rounded-lg ${
-                            item.format === 'vst2' || item.format === 'vst3'
-                              ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
-                              : item.format === 'soundfont'
+                            isEffect
+                              ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
+                              : isSoundFont
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                              : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : isSample
+                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
                           }`}
                         >
-                          {item.format === 'soundfont' ? (
+                          {isSoundFont ? (
                             <Music2 className="w-4 h-4" />
-                          ) : item.format === 'sample_pack' ? (
+                          ) : isSample ? (
                             <Layers className="w-4 h-4" />
+                          ) : isEffect ? (
+                            <Sliders className="w-4 h-4" />
                           ) : (
                             <FileCode className="w-4 h-4" />
                           )}
@@ -338,8 +398,24 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                             <span className="text-xs font-bold text-neutral-100 truncate">
                               {item.file_name}
                             </span>
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded uppercase font-semibold bg-neutral-800 text-neutral-300">
-                              {item.format}
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.5 rounded uppercase font-semibold ${
+                                isEffect
+                                  ? 'bg-purple-950/80 text-purple-300 border border-purple-800/40'
+                                  : isSoundFont
+                                  ? 'bg-amber-950/80 text-amber-300 border border-amber-800/40'
+                                  : isSample
+                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/40'
+                                  : 'bg-indigo-950/80 text-indigo-300 border border-indigo-800/40'
+                              }`}
+                            >
+                              {isEffect
+                                ? 'FX (Canal)'
+                                : isSoundFont
+                                ? 'SoundFont'
+                                : isSample
+                                ? 'Sample Pack'
+                                : 'Instrumento'}
                             </span>
                           </div>
                           <p className="text-[10px] text-neutral-400 truncate mt-0.5 font-mono">
@@ -403,6 +479,24 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                       <p className="text-xs text-neutral-400 mt-0.5">
                         Fabricante: {activeInspection.vendor} • ID Único: {activeInspection.unique_id}
                       </p>
+                      <div className="mt-2 flex items-center gap-2">
+                        <span className="text-[10px] text-neutral-400">Destino na DAW:</span>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                            activeInspection.category === 'effect'
+                              ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                              : activeInspection.format === 'sample_pack'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+                          }`}
+                        >
+                          {activeInspection.category === 'effect'
+                            ? '🎛️ Rack de Efeitos (Mixer / FX)'
+                            : activeInspection.format === 'sample_pack'
+                            ? '🌊 Timeline de Áudio / Faixas'
+                            : '🎹 Rack de Instrumentos Virtuais'}
+                        </span>
+                      </div>
                     </div>
 
                     <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-300">
