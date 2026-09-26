@@ -80,17 +80,23 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   const [isEnabled, setIsEnabled] = useState(true);
   const [paramValues, setParamValues] = useState<Record<string, number>>({});
 
-  // Carrega plugins de efeito do usuário
+  // Carrega e escuta plugins de efeito do usuário em tempo real
   useEffect(() => {
-    userInstrumentsService.getUserInstruments().then((list) => {
+    const updateEffects = (list: UserInstrumentRecord[]) => {
       const effectList = list.filter(
         (i) => i.category === 'effect' || i.format === 'vst2' || i.format === 'vst3'
       );
       setEffects(effectList);
-      if (effectList.length > 0 && !selectedEffectId) {
-        setSelectedEffectId(effectList[0].id);
+      if (effectList.length > 0) {
+        setSelectedEffectId((prev) =>
+          prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
+        );
       }
-    });
+    };
+
+    userInstrumentsService.getUserInstruments().then(updateEffects);
+    const unsub = userInstrumentsService.onInstrumentsChanged(updateEffects);
+    return unsub;
   }, []);
 
   const activeEffect = useMemo(() => {

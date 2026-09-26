@@ -27,7 +27,7 @@ class CompanionService {
    * Verifica a conectividade com o Companion App (via Tauri IPC ou Daemon HTTP local)
    * Silencia erros de console caso o usuário esteja usando a DAW apenas no navegador
    */
-  async checkConnection(): Promise<{
+  async checkConnection(forceCheck = false): Promise<{
     connected: boolean;
     mode: 'tauri' | 'daemon' | 'simulation';
     message: string;
@@ -40,8 +40,8 @@ class CompanionService {
       };
     }
 
-    // Se já testou e o daemon não respondeu, mantém o modo de emulação/web sem refazer fetch desnecessário
-    if (this.daemonTested && !this.daemonAvailable) {
+    // No navegador padrão, inicia em modo Web Companion sem disparar fetch em porta fechada
+    if (!forceCheck && !this.daemonAvailable) {
       return {
         connected: true,
         mode: 'simulation',
@@ -68,7 +68,7 @@ class CompanionService {
         };
       }
     } catch {
-      // Ignora erro de rede quando o daemon não está em execução
+      // Ignora erro
     }
 
     this.daemonTested = true;

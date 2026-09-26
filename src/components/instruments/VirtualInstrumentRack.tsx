@@ -42,9 +42,13 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
   const [activeDynamicInstrument, setActiveDynamicInstrument] = useState<UserInstrumentRecord | null>(null);
 
-  // Carrega instrumentos e VSTs do usuário sincronizados
+  // Carrega e escuta instrumentos e VSTs do usuário em tempo real
   useEffect(() => {
     userInstrumentsService.getUserInstruments().then(setUserInstruments);
+    const unsub = userInstrumentsService.onInstrumentsChanged((list) => {
+      setUserInstruments(list);
+    });
+    return unsub;
   }, []);
 
   // Encontra preset ativo pelo ID ou seleciona o primeiro padrão

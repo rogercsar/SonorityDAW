@@ -97,6 +97,16 @@ export interface TrackPlugins {
     ceiling: number;   // -12 to 0 dB
     release: number;   // 0.01 to 1s
   };
+  autotune?: {
+    enabled: boolean;
+    key: string;            // 'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'
+    scale: 'chromatic' | 'major' | 'minor' | 'pentatonic';
+    speed: number;          // 0 to 50 ms (0 = Hard Robot Tune, 25 = Modern Pop, 50 = Natural)
+    amount: number;         // 0 to 100 %
+    humanize: number;       // 0 to 100 %
+    formantCorrection: boolean;
+    preset?: string;
+  };
 }
 
 export interface TrackGroup {

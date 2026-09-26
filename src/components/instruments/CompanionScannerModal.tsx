@@ -57,11 +57,11 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const [syncSuccessId, setSyncSuccessId] = useState<string | null>(null);
   const [filterFormat, setFilterFormat] = useState<'all' | 'vst2' | 'vst3' | 'soundfont' | 'sample_pack'>('all');
 
-  // Inicializa caminhos e conexão
+  // Inicializa caminhos e conexão (silencia tentativas de rede se não houver Tauri)
   useEffect(() => {
     if (!isOpen) return;
 
-    companionService.checkConnection().then(setConnectionStatus);
+    companionService.checkConnection(false).then(setConnectionStatus);
     companionService.getDefaultPaths().then(setScanPaths);
   }, [isOpen]);
 
@@ -189,6 +189,73 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
       setIsSyncing(false);
     }
   }, [activeInspection]);
+
+  // Carrega e ativa imediatamente na DAW (sincronizando no Supabase e no Cache local)
+  const handleUseInDaw = useCallback(
+    async (inspection: VstInspectionResult) => {
+      setIsSyncing(true);
+      try {
+        const record = await userInstrumentsService.syncInspectionToSupabase(inspection);
+        setSyncSuccessId(record.id);
+
+        setScannedItems((prev) =>
+          prev.map((it) =>
+            it.file_path === inspection.file_path ? { ...it, is_synced: true, is_inspected: true } : it
+          )
+        );
+
+        onSelectInstrument?.(inspection);
+        onClose();
+      } catch (err) {
+        console.error('Erro ao ativar na DAW:', err);
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [onSelectInstrument, onClose]
+  );
+
+  // Ativação rápida diretamente a partir do item da lista
+  const handleDirectUseInDaw = useCallback(
+    async (item: ScannedPluginItem) => {
+      setIsInspecting(true);
+      try {
+        let inspection: VstInspectionResult;
+        if (item.format === 'soundfont') {
+          const schema = companionService.generateSoundfontUiSchema(item.file_name);
+          inspection = {
+            file_path: item.file_path,
+            file_name: item.file_name,
+            format: 'soundfont',
+            name: schema.plugin_name,
+            vendor: schema.vendor || 'SoundFont Audio',
+            version: '2.0',
+            unique_id: 'sf2_bank',
+            category: 'instrument',
+            inputs: 0,
+            outputs: 2,
+            parameter_count: 8,
+            parameters: [
+              { index: 0, name: 'Cutoff', label: 'Hz', display_text: '8.5 kHz', default_value: 0.7, min: 20, max: 20000, step: 10, category: 'Filter' },
+              { index: 1, name: 'Resonance', label: 'Q', display_text: '1.5', default_value: 0.2, min: 0.1, max: 18, step: 0.1, category: 'Filter' },
+              { index: 2, name: 'Attack', label: 's', display_text: '0.05 s', default_value: 0.05, min: 0.001, max: 3.0, step: 0.01, category: 'Envelope' },
+              { index: 3, name: 'Release', label: 's', display_text: '0.5 s', default_value: 0.3, min: 0.01, max: 5.0, step: 0.01, category: 'Envelope' },
+            ],
+            ui_schema: schema,
+          };
+        } else {
+          inspection = await companionService.inspectVstDll(item.file_path);
+        }
+
+        await handleUseInDaw(inspection);
+      } catch (err) {
+        console.error('Erro ao inspecionar e usar na DAW:', err);
+      } finally {
+        setIsInspecting(false);
+      }
+    },
+    [handleUseInDaw]
+  );
 
   if (!isOpen) return null;
 
@@ -424,11 +491,22 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                      <div className="flex items-center gap-1.5 flex-shrink-0 ml-3">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDirectUseInDaw(item);
+                          }}
+                          className="px-2.5 py-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+                          title="Carregar e usar diretamente na DAW"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>Usar na DAW</span>
+                        </button>
                         {item.is_synced ? (
                           <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/60">
                             <Check className="w-3 h-3" />
-                            Sincronizado
                           </span>
                         ) : (
                           <button
@@ -437,7 +515,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                               e.stopPropagation();
                               handleInspect(item);
                             }}
-                            className="px-2.5 py-1 text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg transition-colors"
+                            className="px-2.5 py-1 text-xs font-semibold bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg transition-colors cursor-pointer"
                           >
                             Inspecionar
                           </button>
@@ -528,20 +606,16 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                       </span>
                     </button>
 
-                    {onSelectInstrument && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectInstrument(activeInspection);
-                          onClose();
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition-all"
-                        title="Carregar diretamente no Rack da DAW"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>Usar na DAW</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleUseInDaw(activeInspection)}
+                      disabled={isSyncing}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white shadow-lg transition-all cursor-pointer"
+                      title="Sincronizar e carregar imediatamente no Rack da DAW"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Usar na DAW</span>
+                    </button>
                   </div>
                 </div>
 

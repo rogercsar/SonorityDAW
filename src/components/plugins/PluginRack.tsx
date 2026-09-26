@@ -7,9 +7,10 @@ import { DelayPlugin } from './DelayPlugin';
 import { DistortionPlugin } from './DistortionPlugin';
 import { FlangerPlugin } from './FlangerPlugin';
 import { LimiterPlugin } from './LimiterPlugin';
+import { AutoTunePlugin } from './AutoTunePlugin';
 import { VstEffectSlot } from './VstEffectSlot';
 import { CompanionScannerModal } from '../instruments/CompanionScannerModal';
-import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert, Sparkles, Cpu } from 'lucide-react';
+import { X, Activity, Sliders, Waves, Clock, Flame, Wind, ShieldAlert, Sparkles, Cpu, Mic2 } from 'lucide-react';
 
 interface PluginRackProps {
   track: AudioTrack;
@@ -18,11 +19,12 @@ interface PluginRackProps {
   onOpenAIAnalysis?: (track: AudioTrack) => void;
 }
 
-type PluginTab = 'eq' | 'compressor' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx';
+type PluginTab = 'eq' | 'compressor' | 'autotune' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx';
 
 const TABS: { id: PluginTab; label: string; icon: React.ReactNode; color: string; activeClass: string }[] = [
   { id: 'eq',           label: 'EQ',         icon: <Activity className="w-3.5 h-3.5" />,    color: '#6366f1', activeClass: 'bg-indigo-600 text-white shadow'  },
   { id: 'compressor',   label: 'Comp',       icon: <Sliders className="w-3.5 h-3.5" />,     color: '#10b981', activeClass: 'bg-emerald-600 text-white shadow'  },
+  { id: 'autotune',     label: 'AutoTune',   icon: <Mic2 className="w-3.5 h-3.5" />,        color: '#ec4899', activeClass: 'bg-pink-600 text-white shadow'     },
   { id: 'delay-reverb', label: 'Reverb',     icon: <Waves className="w-3.5 h-3.5" />,       color: '#06b6d4', activeClass: 'bg-cyan-600 text-white shadow'     },
   { id: 'delay',        label: 'Delay',      icon: <Clock className="w-3.5 h-3.5" />,       color: '#f59e0b', activeClass: 'bg-amber-600 text-white shadow'    },
   { id: 'distortion',   label: 'Dist',       icon: <Flame className="w-3.5 h-3.5" />,       color: '#f43f5e', activeClass: 'bg-rose-600 text-white shadow'     },
@@ -116,6 +118,12 @@ export const PluginRack: React.FC<PluginRackProps> = ({
           {activeTab === 'compressor' && (
             <CompressorPlugin compressor={track.plugins.compressor} onChange={(compressor) => patch({ compressor })} />
           )}
+          {activeTab === 'autotune' && (
+            <AutoTunePlugin
+              autotune={track.plugins.autotune}
+              onChange={(autotune) => patch({ autotune })}
+            />
+          )}
           {activeTab === 'delay-reverb' && (
             <ReverbDelayPlugin delayReverb={track.plugins.delayReverb} onChange={(delayReverb) => patch({ delayReverb })} />
           )}
@@ -158,6 +166,9 @@ export const PluginRack: React.FC<PluginRackProps> = ({
         <CompanionScannerModal
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
+          onSelectInstrument={() => {
+            setActiveTab('vst-fx');
+          }}
         />
       )}
     </div>
