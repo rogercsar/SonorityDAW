@@ -8,7 +8,9 @@ import {
   FolderSearch,
   ChevronDown,
   Bookmark,
+  Piano,
 } from 'lucide-react';
+import { useMIDIDevices } from '../../hooks/useMIDI';
 
 interface VstEffectSlotProps {
   track: AudioTrack;
@@ -16,6 +18,7 @@ interface VstEffectSlotProps {
   onOpenScanner?: () => void;
   isEnabled?: boolean;
   onToggleEnabled?: (enabled: boolean) => void;
+  onUpdateTrack?: (track: AudioTrack) => void;
 }
 
 interface EffectPreset {
@@ -72,7 +75,9 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   onOpenScanner,
   isEnabled: propIsEnabled,
   onToggleEnabled,
+  onUpdateTrack,
 }) => {
+  const { devices } = useMIDIDevices();
   const [effects, setEffects] = useState<UserInstrumentRecord[]>([]);
   const [selectedEffectId, setSelectedEffectId] = useState<string>('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('flat');
@@ -336,6 +341,29 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
                 ))}
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* Seletor de Dispositivo MIDI de Entrada */}
+          <div className="flex flex-col">
+            <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider flex items-center gap-1">
+              <Piano className="w-2.5 h-2.5 text-indigo-400" />
+              Canal MIDI
+            </span>
+            <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1.5 rounded-xl border border-zinc-900 text-xs text-zinc-300">
+              <Piano className="w-3.5 h-3.5 text-indigo-400" />
+              <select
+                value={track.midiInputDeviceId || 'all'}
+                onChange={(e) => onUpdateTrack?.({ ...track, midiInputDeviceId: e.target.value })}
+                className="bg-transparent text-[11px] font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-zinc-950 text-zinc-300">Todos os Dispositivos (Omni)</option>
+                {typeof navigator !== 'undefined' && (navigator as any).requestMIDIAccess && devices.map((dev) => (
+                  <option key={dev.id} value={dev.id} className="bg-zinc-950 text-zinc-200">
+                    {dev.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </div>

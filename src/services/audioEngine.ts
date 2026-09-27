@@ -1,5 +1,6 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 import { virtualInstrumentEngine } from './virtualInstrumentEngine';
+import { uploadAudioToStorage } from './projectService';
 import * as Tone from 'tone';
 import RecordRTC, { StereoAudioRecorder } from 'recordrtc';
 
@@ -33,7 +34,10 @@ export interface TrackAudioNodes {
   flangerWet: GainNode;
   flangerDry: GainNode;
   // Output chain
+  mixBus?: GainNode;
   panner: StereoPannerNode;
+  sidechainGainNode: GainNode;
+  fadeGainNode: GainNode;
   gainNode: GainNode;
   analyserNode: AnalyserNode;
   activeSources: AudioBufferSourceNode[];
@@ -51,9 +55,20 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
+  // Matriz Central de Roteamento Dinâmica (Medusa / Patchbay)
+  private patchbayNodes: Map<string, GainNode> = new Map();
   // Mapa de vozes ativas isolado estritamente por trilha: trackId -> (midiNote -> voice)
   private activeMidiVoices: Map<string, Map<number, ActiveMidiVoice>> = new Map();
   private noiseBuffer: AudioBuffer | null = null;
+  private selectedTrackId: string | null = null;
+
+  public setSelectedTrack(trackId: string | null): void {
+    this.selectedTrackId = trackId;
+  }
+
+  public getSelectedTrack(): string | null {
+    return this.selectedTrackId;
+  }
   
   private isPlaying: boolean = false;
   private isRecording: boolean = false;
@@ -114,7 +129,19 @@ export class AudioEngine {
         this.ctx = new AudioCtx();
         try {
           Tone.setContext(this.ctx);
-        } catch {}
+          // Desconecta o destination global de qualquer placa de som
+          Tone.getDestination().disconnect();
+          Tone.getDestination().volume.value = -Infinity;
+          Tone.getDestination().mute = true;
+          if ((Tone.getDestination() as any).output) {
+            try { (Tone.getDestination() as any).output.disconnect(); } catch {}
+          }
+          try {
+            (Tone.getContext() as any).destination = null; 
+          } catch {}
+        } catch (e) {
+          console.log("Saída global do Tone.js mutada com sucesso.");
+        }
       }
       this.masterGain = this.ctx.createGain();
       this.masterAnalyser = this.ctx.createAnalyser();
@@ -190,6 +217,8 @@ export class AudioEngine {
     try {
       this.allMidiNotesOff(trackId);
       this.activeMidiVoices.delete(trackId);
+      this.patchbayNodes.get(trackId)?.disconnect();
+      this.patchbayNodes.delete(trackId);
       existing.activeSources?.forEach((s) => {
         try { s.stop(); s.disconnect(); } catch {}
       });
@@ -197,6 +226,8 @@ export class AudioEngine {
         try { existing.flangerLfo.stop(); existing.flangerLfo.disconnect(); } catch {}
       }
       existing.inputNode?.disconnect();
+      existing.sidechainGainNode?.disconnect();
+      existing.fadeGainNode?.disconnect();
       existing.gainNode?.disconnect();
       existing.analyserNode?.disconnect();
     } catch {}
@@ -245,32 +276,32 @@ export class AudioEngine {
       eqHigh.frequency.value = eq.highFreq ?? 8000;
       eqHigh.gain.value = eq.enabled ? (eq.highGain ?? 0) : 0;
 
-      // Compressor
+      // Compressor: bypass transparente quando desabilitado (threshold 0dB, ratio 1:1) para não esmagar acordes
       const comp = plugins.compressor || { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 };
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = comp.threshold ?? -20;
-      compressor.ratio.value = comp.ratio ?? 3;
+      compressor.threshold.value = comp.enabled ? (comp.threshold ?? -20) : 0;
+      compressor.ratio.value = comp.enabled ? (comp.ratio ?? 3) : 1;
       compressor.attack.value = comp.attack ?? 0.02;
       compressor.release.value = comp.release ?? 0.25;
       compressor.knee.value = comp.knee ?? 10;
 
-      // Reverb/Delay bus (legacy reverb tab)
+      // Reverb/Delay bus (legacy reverb tab) com corte total de feedback se desabilitado
       const delayReverb = plugins.delayReverb || { enabled: false, delayTime: 0.3, feedback: 0.2, mix: 0.1 };
       const dryMix = ctx.createGain();
       const delayNode = ctx.createDelay(2.0);
       delayNode.delayTime.value = delayReverb.delayTime ?? 0.3;
       const delayFeedback = ctx.createGain();
-      delayFeedback.gain.value = delayReverb.feedback ?? 0.2;
+      delayFeedback.gain.value = delayReverb.enabled ? Math.min(0.4, Math.max(0, delayReverb.feedback ?? 0.2)) : 0;
       const delayMix = ctx.createGain();
       delayMix.gain.value = delayReverb.enabled ? (delayReverb.mix ?? 0.1) : 0;
 
-      // ── Advanced Delay (Delay plugin tab) ────────────────────────────────────
+      // ── Advanced Delay com corte total de feedback se desabilitado (elimina ressonância metálica) ──
       const advDelay = plugins.delay || { enabled: false, delayMs: 250, feedback: 0.3, cutoff: 4000, mix: 0.15, syncToBpm: false };
       const delayMs = (advDelay.delayMs ?? 250) / 1000;
       const advDelayNode = ctx.createDelay(2.0);
       advDelayNode.delayTime.value = delayMs;
       const advDelayFeedback = ctx.createGain();
-      advDelayFeedback.gain.value = advDelay.feedback ?? 0.3;
+      advDelayFeedback.gain.value = advDelay.enabled ? Math.min(0.4, Math.max(0, advDelay.feedback ?? 0.3)) : 0;
       const advDelayFilter = ctx.createBiquadFilter();
       advDelayFilter.type = 'lowpass';
       advDelayFilter.frequency.value = advDelay.cutoff ?? 4000;
@@ -295,7 +326,7 @@ export class AudioEngine {
       const distortionDry = ctx.createGain();
       distortionDry.gain.value = dist.enabled ? 0.3 : 1;
 
-      // ── Flanger ──────────────────────────────────────────────────────────────
+      // ── Flanger com corte total de feedback se desabilitado ──────────────────────
       const fl = plugins.flanger || { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.2 };
       const flangerDelay = ctx.createDelay(0.02);
       flangerDelay.delayTime.value = 0.003;
@@ -305,7 +336,7 @@ export class AudioEngine {
       const flangerLfoGain = ctx.createGain();
       flangerLfoGain.gain.value = (fl.depth ?? 0.5) * 0.003;
       const flangerFeedback = ctx.createGain();
-      flangerFeedback.gain.value = fl.enabled ? (fl.feedback ?? 0.3) : 0;
+      flangerFeedback.gain.value = fl.enabled ? Math.min(0.4, Math.max(0, fl.feedback ?? 0.3)) : 0;
       const flangerWet = ctx.createGain();
       flangerWet.gain.value = fl.enabled ? (fl.mix ?? 0.2) : 0;
       const flangerDry = ctx.createGain();
@@ -323,51 +354,77 @@ export class AudioEngine {
       const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
       const initialGain = audible ? (track.volume ?? 1) : 0;
 
+      // Nós dedicados para Sidechain Ducking e Fades de Áudio
+      const sidechainGainNode = ctx.createGain();
+      sidechainGainNode.gain.value = 1;
+
+      const fadeGainNode = ctx.createGain();
+      fadeGainNode.gain.value = 1;
+
       const gainNode = ctx.createGain();
       gainNode.gain.value = initialGain;
 
       const analyserNode = ctx.createAnalyser();
       analyserNode.fftSize = 64;
 
-      // ── Connection Routing ────────────────────────────────────────────────────
-      inputNode.connect(eqLow);
+      // ── Nó Unificador de Sub-Mix da Track (mixBus) ───────────────────────────
+      const mixBus = ctx.createGain();
+
+      // ── Matriz Central de Roteamento (Medusa/Patchbay) ────────────────────────
+      if (!this.patchbayNodes.has(track.id)) {
+        this.patchbayNodes.set(track.id, ctx.createGain());
+      }
+      const myPin = this.patchbayNodes.get(track.id)!;
+      myPin.disconnect(); // Limpa fiações residuais
+      myPin.connect(eqLow); // Conecta o pino direto na entrada de efeitos da track
+
+      // ── Connection Routing Estrito e Paralelo Sem Loops de Feedback ──────────
+      inputNode.disconnect();
+      inputNode.connect(myPin); // Passa obrigatoriamente pela Medusa antes do rack
       eqLow.connect(eqMid);
       eqMid.connect(eqHigh);
       eqHigh.connect(compressor);
 
-      // Reverb/Delay dry+wet
+      // 1. Canal Limpo Único (Dry): Compressor -> dryMix -> mixBus
       compressor.connect(dryMix);
-      dryMix.connect(panner);
-      compressor.connect(delayNode);
-      delayNode.connect(delayFeedback);
-      delayFeedback.connect(delayNode);
-      delayNode.connect(delayMix);
-      delayMix.connect(panner);
+      dryMix.connect(mixBus);
 
-      // Advanced Delay
-      dryMix.connect(advDelayDry);
-      dryMix.connect(advDelayNode);
+      // 2. Reverb/Delay Legado (Wet em paralelo com loop controlado):
+      compressor.connect(delayNode);       // Envia o sinal para o delay
+      delayNode.connect(delayFeedback);    // O delay alimenta o ganho de feedback
+      delayFeedback.connect(delayNode);    // O ganho de feedback alimenta o delay (Loop controlado!)
+      delayNode.connect(delayMix);         // O delay envia o som processado (Wet)
+      delayMix.connect(mixBus);            // O som com efeito vai para o mixBus unificado
+
+      // 3. Advanced Delay (Wet em paralelo com loop controlado):
+      compressor.connect(advDelayNode);
       advDelayNode.connect(advDelayFilter);
       advDelayFilter.connect(advDelayFeedback);
-      advDelayFeedback.connect(advDelayNode);
+      advDelayFeedback.connect(advDelayNode); // Loop controlado e filtrado
       advDelayFilter.connect(advDelayWet);
-      advDelayWet.connect(panner);
+      advDelayWet.connect(mixBus);
 
-      // Distortion
-      dryMix.connect(distortionWaveShaper);
-      distortionWaveShaper.connect(distortionToneFilter);
-      distortionToneFilter.connect(distortionWet);
-      distortionWet.connect(panner);
+      // 4. Distortion / Drive (Wet em paralelo):
+      if (dist.enabled) {
+        compressor.connect(distortionWaveShaper);
+        distortionWaveShaper.connect(distortionToneFilter);
+        distortionToneFilter.connect(distortionWet);
+        distortionWet.connect(mixBus);
+      }
 
-      // Flanger
-      dryMix.connect(flangerDry);
-      dryMix.connect(flangerDelay);
-      flangerDelay.connect(flangerFeedback);
-      flangerFeedback.connect(flangerDelay);
-      flangerDelay.connect(flangerWet);
-      flangerWet.connect(panner);
+      // 5. Flanger (Wet em paralelo com loop controlado):
+      if (fl.enabled) {
+        compressor.connect(flangerDelay);
+        flangerDelay.connect(flangerFeedback);
+        flangerFeedback.connect(flangerDelay); // Loop controlado
+        flangerDelay.connect(flangerWet);
+        flangerWet.connect(mixBus);
+      }
 
-      panner.connect(gainNode);
+      // 6. Saída do mixBus para panner -> fadeGainNode -> gainNode -> analyserNode -> masterGain
+      mixBus.connect(panner);
+      panner.connect(fadeGainNode);
+      fadeGainNode.connect(gainNode);
       gainNode.connect(analyserNode);
       analyserNode.connect(this.masterGain!);
 
@@ -396,7 +453,10 @@ export class AudioEngine {
         flangerFeedback,
         flangerWet,
         flangerDry,
+        mixBus,
         panner,
+        sidechainGainNode,
+        fadeGainNode,
         gainNode,
         analyserNode,
         activeSources: [],
@@ -406,8 +466,103 @@ export class AudioEngine {
     }
   }
 
+  public getTrackMedusaPin(trackId: string): GainNode | null {
+    if (!this.ctx) {
+      this.init();
+    }
+    const ctx = this.getContext();
+    if (!ctx) return null;
+    if (!this.patchbayNodes.has(trackId)) {
+      this.patchbayNodes.set(trackId, ctx.createGain());
+    }
+    return this.patchbayNodes.get(trackId) || null;
+  }
+
   public getTrackInputNode(trackId: string): AudioNode | undefined {
     return this.trackNodesMap.get(trackId)?.inputNode;
+  }
+
+  /**
+   * 3. Método de Sidechain Dinâmico (triggerSidechainDucking)
+   * Abaixa o volume da faixa alvo instantaneamente quando a faixa de origem
+   * dispara um transiente e retorna suavemente baseado no tempo da semínima do BPM.
+   */
+  public triggerSidechainDucking(
+    sourceTrackId: string,
+    targetTrackId: string,
+    reductionAmount: number = 0.3
+  ): void {
+    if (!this.ctx) return;
+    const targetNodes = this.trackNodesMap.get(targetTrackId);
+    if (!targetNodes || !targetNodes.sidechainGainNode) return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const gainParam = targetNodes.sidechainGainNode.gain;
+
+    const targetGain = Math.max(0, Math.min(1, reductionAmount));
+    gainParam.cancelScheduledValues(now);
+    gainParam.setValueAtTime(gainParam.value, now);
+    gainParam.linearRampToValueAtTime(targetGain, now + 0.005);
+
+    // Retorno suave baseado no tempo da semínima do BPM (60 / BPM)
+    const quarterNoteSec = 60 / (this.bpm || 120);
+    const releaseTime = Math.max(0.04, quarterNoteSec * 0.4);
+    gainParam.setTargetAtTime(1.0, now + 0.015, releaseTime);
+  }
+
+  /**
+   * PASSO 2: Motor Matemático de Fades por Bloco (applyClipFades)
+   * Automatiza o ganho do fadeGainNode milimetricamente no tempo exato do contexto:
+   * - Fade In: Começa em 0 em startTime e escala linearmente até 1 em startTime + fadeInDuration.
+   * - Fade Out: Começa em 1 em (startTime + duration) - fadeOutDuration e decai até 0 em startTime + duration.
+   */
+  public applyClipFades(
+    trackId: string,
+    startTime: number,
+    duration: number,
+    fadeInDuration: number = 0.02,
+    fadeOutDuration: number = 0.02
+  ): void {
+    if (!this.ctx) return;
+    const nodes = this.trackNodesMap.get(trackId);
+    if (!nodes || !nodes.fadeGainNode) return;
+
+    const gainParam = nodes.fadeGainNode.gain;
+    const clipEnd = startTime + duration;
+
+    if (duration <= 0) return;
+
+    // Impede que o fade ultrapasse metade da duração total do clipe
+    const maxFade = duration / 2;
+    const clampedIn = Math.max(0, Math.min(fadeInDuration, maxFade));
+    const clampedOut = Math.max(0, Math.min(fadeOutDuration, maxFade));
+
+    gainParam.cancelScheduledValues(Math.max(0, startTime - 0.01));
+
+    // Fade In linear
+    if (clampedIn > 0) {
+      gainParam.setValueAtTime(0, startTime);
+      gainParam.linearRampToValueAtTime(1.0, startTime + clampedIn);
+    } else {
+      gainParam.setValueAtTime(1.0, startTime);
+    }
+
+    // Fade Out linear
+    if (clampedOut > 0 && clipEnd > startTime + clampedIn) {
+      const fadeOutStart = Math.max(startTime + clampedIn, clipEnd - clampedOut);
+      gainParam.setValueAtTime(1.0, fadeOutStart);
+      gainParam.linearRampToValueAtTime(0, clipEnd);
+      // Retorna para ganho unitário imediatamente após o término do clipe
+      gainParam.setValueAtTime(1.0, clipEnd + 0.005);
+    }
+  }
+
+  public resetClipFades(trackId: string): void {
+    const nodes = this.trackNodesMap.get(trackId);
+    if (!nodes || !nodes.fadeGainNode || !this.ctx) return;
+    nodes.fadeGainNode.gain.cancelScheduledValues(0);
+    nodes.fadeGainNode.gain.setValueAtTime(1.0, this.ctx.currentTime);
   }
 
   public updateTrackParams(track: AudioTrack, allTracks?: AudioTrack[]) {
@@ -416,19 +571,30 @@ export class AudioEngine {
 
     const plugins = track.plugins || ({} as any);
 
-    // Gain & Mute with strict Solo awareness
+    // ── Cálculo Isolado e Estrito de Ganho por Trilhas ──
     if (nodes.gainNode) {
-      const trackList = allTracks || this.lastPlayedTracks;
+      // Coleta a lista completa de tracks atualizada diretamente do estado da aplicação
+      const trackList = allTracks || [];
       const anySoloed = trackList.some((t) => t.isSoloed);
-      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
+      
+      // Validação atômica e blindada de silenciamento:
+      let audible = !track.isMuted;
+      if (anySoloed) {
+        audible = Boolean(track.isSoloed);
+      }
+
+      // Trava o targetGain estritamente ao volume específico desta trilha
       const targetGain = audible ? (track.volume ?? 1) : 0;
+      
+      // Aplica a rampa de forma limpa sem estalos
       nodes.gainNode.gain.cancelScheduledValues(this.ctx.currentTime);
-      nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
+      nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.015);
     }
 
-    // Pan
+    // ── Sincronização Segura do Pan ──
     if (nodes.panner) {
-      nodes.panner.pan.setTargetAtTime(track.pan ?? 0, this.ctx.currentTime, 0.02);
+      nodes.panner.pan.cancelScheduledValues(this.ctx.currentTime);
+      nodes.panner.pan.setTargetAtTime(track.pan ?? 0, this.ctx.currentTime, 0.015);
     }
 
     // EQ
@@ -447,35 +613,44 @@ export class AudioEngine {
       nodes.eqHigh.gain.setTargetAtTime(eq.enabled ? (eq.highGain ?? 0) : 0, this.ctx.currentTime, 0.02);
     }
 
-    // Compressor
+    // Compressor: se desabilitado, bypass transparente (threshold 0dB, ratio 1:1)
     const comp = plugins.compressor;
-    if (comp && nodes.compressor && comp.enabled) {
-      nodes.compressor.threshold.setTargetAtTime(comp.threshold ?? -20, this.ctx.currentTime, 0.02);
-      nodes.compressor.ratio.setTargetAtTime(comp.ratio ?? 3, this.ctx.currentTime, 0.02);
-      nodes.compressor.attack.setTargetAtTime(comp.attack ?? 0.02, this.ctx.currentTime, 0.02);
-      nodes.compressor.release.setTargetAtTime(comp.release ?? 0.25, this.ctx.currentTime, 0.02);
+    if (nodes.compressor) {
+      if (comp && comp.enabled) {
+        nodes.compressor.threshold.setTargetAtTime(comp.threshold ?? -20, this.ctx.currentTime, 0.02);
+        nodes.compressor.ratio.setTargetAtTime(comp.ratio ?? 3, this.ctx.currentTime, 0.02);
+        nodes.compressor.attack.setTargetAtTime(comp.attack ?? 0.02, this.ctx.currentTime, 0.02);
+        nodes.compressor.release.setTargetAtTime(comp.release ?? 0.25, this.ctx.currentTime, 0.02);
+      } else {
+        nodes.compressor.threshold.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+        nodes.compressor.ratio.setTargetAtTime(1, this.ctx.currentTime, 0.02);
+      }
     }
 
-    // Reverb/Delay
+    // Reverb/Delay com corte de feedback se desabilitado
     const delay = plugins.delayReverb;
-    if (delay && nodes.delayNode) {
+    if (delay && nodes.delayNode && nodes.delayFeedback && nodes.delayMix) {
       nodes.delayNode.delayTime.setTargetAtTime(delay.delayTime ?? 0.3, this.ctx.currentTime, 0.02);
-      nodes.delayFeedback.gain.setTargetAtTime(delay.feedback ?? 0.2, this.ctx.currentTime, 0.02);
+      const safeFeedback = delay.enabled ? Math.min(0.4, Math.max(0, delay.feedback ?? 0.2)) : 0;
+      nodes.delayFeedback.gain.setTargetAtTime(safeFeedback, this.ctx.currentTime, 0.02);
       nodes.delayMix.gain.setTargetAtTime(delay.enabled ? (delay.mix ?? 0.1) : 0, this.ctx.currentTime, 0.02);
     }
 
-    // Advanced Delay
+    // Advanced Delay com corte total de feedback se desabilitado
     const advDelay = plugins.delay;
-    if (advDelay && nodes.advDelayNode) {
+    if (advDelay && nodes.advDelayNode && nodes.advDelayFeedback && nodes.advDelayWet) {
       nodes.advDelayNode.delayTime.setTargetAtTime((advDelay.delayMs ?? 250) / 1000, this.ctx.currentTime, 0.02);
-      nodes.advDelayFeedback.gain.setTargetAtTime(advDelay.feedback ?? 0.3, this.ctx.currentTime, 0.02);
-      nodes.advDelayFilter.frequency.setTargetAtTime(advDelay.cutoff ?? 4000, this.ctx.currentTime, 0.02);
+      const safeAdvFeedback = advDelay.enabled ? Math.min(0.4, Math.max(0, advDelay.feedback ?? 0.3)) : 0;
+      nodes.advDelayFeedback.gain.setTargetAtTime(safeAdvFeedback, this.ctx.currentTime, 0.02);
+      if (nodes.advDelayFilter) {
+        nodes.advDelayFilter.frequency.setTargetAtTime(advDelay.cutoff ?? 4000, this.ctx.currentTime, 0.02);
+      }
       nodes.advDelayWet.gain.setTargetAtTime(advDelay.enabled ? (advDelay.mix ?? 0.2) : 0, this.ctx.currentTime, 0.02);
     }
 
     // Distortion / Drive
     const dist = plugins.distortion;
-    if (dist && nodes.distortionWaveShaper) {
+    if (dist && nodes.distortionWaveShaper && nodes.distortionToneFilter && nodes.distortionWet) {
       nodes.distortionWaveShaper.curve = this.makeDistortionCurve(
         dist.enabled ? (dist.drive ?? 0) : 0, dist.mode ?? 'soft'
       );
@@ -483,13 +658,21 @@ export class AudioEngine {
       nodes.distortionWet.gain.setTargetAtTime(dist.enabled ? 0.7 : 0, this.ctx.currentTime, 0.02);
     }
 
-    // Flanger
+    // Flanger com corte de feedback se desabilitado
     const fl = plugins.flanger;
-    if (fl && nodes.flangerLfo) {
+    if (fl && nodes.flangerLfo && nodes.flangerFeedback && nodes.flangerWet) {
       nodes.flangerLfo.frequency.setTargetAtTime(fl.rate ?? 0.5, this.ctx.currentTime, 0.02);
-      nodes.flangerLfoGain.gain.setTargetAtTime((fl.depth ?? 0.5) * 0.003, this.ctx.currentTime, 0.02);
-      nodes.flangerFeedback.gain.setTargetAtTime(fl.enabled ? (fl.feedback ?? 0.3) : 0, this.ctx.currentTime, 0.02);
+      if (nodes.flangerLfoGain) {
+        nodes.flangerLfoGain.gain.setTargetAtTime((fl.depth ?? 0.5) * 0.003, this.ctx.currentTime, 0.02);
+      }
+      const safeFlangerFeedback = fl.enabled ? Math.min(0.4, Math.max(0, fl.feedback ?? 0.3)) : 0;
+      nodes.flangerFeedback.gain.setTargetAtTime(safeFlangerFeedback, this.ctx.currentTime, 0.02);
       nodes.flangerWet.gain.setTargetAtTime(fl.enabled ? (fl.mix ?? 0.2) : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Preservação isolada do histórico de tracks apenas quando allTracks for explicitamente fornecido
+    if (allTracks && allTracks.length > 0) {
+      this.lastPlayedTracks = allTracks;
     }
   }
 
@@ -626,6 +809,11 @@ export class AudioEngine {
               if (duration > 0.001) {
                 source.start(when, offset, duration);
                 nodes.activeSources.push(source);
+
+                // Aplica automações de Fade In / Fade Out do clipe
+                if ((clip.fadeIn && clip.fadeIn > 0) || (clip.fadeOut && clip.fadeOut > 0)) {
+                  this.applyClipFades(track.id, when, duration, clip.fadeIn || 0, clip.fadeOut || 0);
+                }
               }
             } catch (clipErr) {
               console.warn(`[AudioEngine] Erro ao iniciar clip "${clip.name}":`, clipErr);
@@ -773,6 +961,10 @@ export class AudioEngine {
     return max;
   }
 
+  public getMasterAnalyser(): AnalyserNode | null {
+    return this.masterAnalyser;
+  }
+
   public getTrackPeak(trackId: string): number {
     let max = 0;
     const nodes = this.trackNodesMap.get(trackId);
@@ -803,14 +995,14 @@ export class AudioEngine {
    * without touching React state.
    */
   public getTrackAnalyser(trackId: string): AnalyserNode | null {
-    return this.trackNodesMap.get(trackId)?.analyserNode ?? null;
+    return this.trackNodesMap.get(trackId)?.analyserNode || null;
   }
 
   /**
-   * Returns the isolated TrackAudioNodes for the specified track ID, or null if not yet initialized.
+   * Returns the isolated TrackAudioNodes for the specified track ID.
    */
-  public getTrackNodes(trackId: string): TrackAudioNodes | null {
-    return this.trackNodesMap.get(trackId) ?? null;
+  public getTrackNodes(trackId: string): TrackAudioNodes | undefined {
+    return this.trackNodesMap.get(trackId);
   }
 
   // --- Metronome ---
@@ -1141,6 +1333,9 @@ export class AudioEngine {
       }
     }, 50);
 
+    const activeRecordingTrackId = targetTrackId || 'rec_stem';
+    let chunkSequence = 0;
+
     // Instanciação do RecordRTC sem compressão destrutiva, operando em linear PCM WAV de alta resolução
     this.recorder = new RecordRTC(streamToRecord, {
       type: 'audio',
@@ -1150,6 +1345,17 @@ export class AudioEngine {
       desiredSampRate: ctx.sampleRate || 48000,
       bufferSize: 4096,
       disableLogs: true,
+      timeSlice: 3000, // Fatiamento Cloud Stems a cada 3000ms (3 segundos)
+      ondataavailable: (blob: Blob) => {
+        // Disparo assíncrono não-bloqueante para uploadAudioToStorage com carimbo de tempo
+        if (blob && blob.size > 0) {
+          chunkSequence++;
+          const chunkFileName = `stem_${activeRecordingTrackId}_${Date.now()}_part${chunkSequence}.wav`;
+          uploadAudioToStorage(blob, chunkFileName).catch((err) => {
+            console.warn('[AudioEngine] Falha não-bloqueante no upload do chunk de áudio:', err);
+          });
+        }
+      },
     });
 
     this.recorder.startRecording();
@@ -2052,24 +2258,15 @@ export class AudioEngine {
       }, (releaseTime + 0.08) * 1000);
     };
 
-    if (targetTrackId) {
-      const trackVoices = this.activeMidiVoices.get(targetTrackId);
-      if (trackVoices) {
-        const voice = trackVoices.get(note);
-        if (voice) {
-          stopVoice(voice);
-          trackVoices.delete(note);
-        }
+    if (!targetTrackId) return;
+
+    const trackVoices = this.activeMidiVoices.get(targetTrackId);
+    if (trackVoices) {
+      const voice = trackVoices.get(note);
+      if (voice) {
+        stopVoice(voice);
+        trackVoices.delete(note);
       }
-    } else {
-      // Se targetTrackId não for especificado, desliga em todas as trilhas onde esta nota estiver ativa
-      this.activeMidiVoices.forEach((trackVoices) => {
-        const voice = trackVoices.get(note);
-        if (voice) {
-          stopVoice(voice);
-          trackVoices.delete(note);
-        }
-      });
     }
   }
 

@@ -27,18 +27,22 @@ import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
 import { CompanionScannerModal } from './CompanionScannerModal';
 import { DynamicInstrumentModal } from './DynamicInstrumentModal';
+import { useMIDIDevices } from '../../hooks/useMIDI';
 
 interface VirtualInstrumentRackProps {
   track: AudioTrack;
+  selectedTrackId?: string | null;
   onClose: () => void;
   onUpdateTrack: (track: AudioTrack) => void;
 }
 
 export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   track,
+  selectedTrackId,
   onClose,
   onUpdateTrack,
 }) => {
+  const { devices } = useMIDIDevices();
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
   const [activeDynamicInstrument, setActiveDynamicInstrument] = useState<UserInstrumentRecord | null>(null);
@@ -159,25 +163,33 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     [track.id]
   );
 
-  // Note On / Note Off
+  // 1. Trava Estrita de Disparo na Trilha Selecionada
   const handleNoteOn = useCallback(
-    (note: number, velocity = 100) => {
-      setActiveNotes((prev) => new Set(prev).add(note));
-      virtualInstrumentEngine.noteOn(track.id, note, velocity);
+    (midiNote: number, velocity = 100) => {
+      const activeTrackId = selectedTrackId || track?.id;
+      if (!activeTrackId) return;
+
+      setActiveNotes((prev) => new Set(prev).add(midiNote));
+      // Envia a nota UNICAMENTE para a medusa e synth daquela track específica
+      virtualInstrumentEngine.triggerMidiNoteOn(activeTrackId, midiNote, velocity);
     },
-    [track.id]
+    [selectedTrackId, track?.id]
   );
 
+  // 2. Validação no Método de Desligamento (Note Off)
   const handleNoteOff = useCallback(
-    (note: number) => {
+    (midiNote: number) => {
+      const activeTrackId = selectedTrackId || track?.id;
+      if (!activeTrackId) return;
+
       setActiveNotes((prev) => {
         const next = new Set(prev);
-        next.delete(note);
+        next.delete(midiNote);
         return next;
       });
-      virtualInstrumentEngine.noteOff(track.id, note);
+      virtualInstrumentEngine.triggerMidiNoteOff(activeTrackId, midiNote);
     },
-    [track.id]
+    [selectedTrackId, track?.id]
   );
 
   const handlePanic = useCallback(() => {
@@ -283,6 +295,23 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Seletor de Dispositivo MIDI de Entrada Exclusivo */}
+            <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1.5 rounded-xl border border-zinc-900 text-xs text-zinc-300">
+              <Piano className="w-3.5 h-3.5 text-indigo-400" />
+              <select
+                value={track.midiInputDeviceId || 'all'}
+                onChange={(e) => onUpdateTrack({ ...track, midiInputDeviceId: e.target.value })}
+                className="bg-transparent text-[11px] font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-zinc-950 text-zinc-300">Todos os Dispositivos (Omni)</option>
+                {typeof navigator !== 'undefined' && (navigator as any).requestMIDIAccess && devices.map((dev) => (
+                  <option key={dev.id} value={dev.id} className="bg-zinc-950 text-zinc-200">
+                    {dev.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Botão Escanear VSTs Locais */}
             <button
               type="button"
@@ -646,7 +675,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       {activeDynamicInstrument && (
         <DynamicInstrumentModal
           instrument={activeDynamicInstrument}
-          trackId={track.id}
+          trackId={selectedTrackId || track.id}
           onClose={() => setActiveDynamicInstrument(null)}
         />
       )}

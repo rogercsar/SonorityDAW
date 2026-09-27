@@ -3,6 +3,7 @@ import { AudioTrack, AudioClip, TrackGroup } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
+import { AudioClipControls } from './AudioClipControls';
 import { 
   Plus, 
   Scissors, 
@@ -41,6 +42,7 @@ import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
+import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 
 export interface GroupInfo {
   id: string;
@@ -999,6 +1001,19 @@ export const Timeline: React.FC<TimelineProps> = ({
     });
   };
 
+  const handleUpdateClipFades = useCallback(
+    (trackId: string, clipId: string, fadeIn: number, fadeOut: number) => {
+      const track = tracks.find((t) => t.id === trackId);
+      if (!track) return;
+
+      const updatedClips = track.clips.map((c) =>
+        c.id === clipId ? { ...c, fadeIn, fadeOut } : c
+      );
+      onUpdateTrack({ ...track, clips: updatedClips });
+    },
+    [tracks, onUpdateTrack]
+  );
+
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!draggingClip) return;
     const deltaX = e.clientX - draggingClip.startX;
@@ -1344,9 +1359,18 @@ function sliceAudioBuffer(
   // --- Global Keyboard Shortcuts for Clip Editing ---
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Never fire if focus is inside a text input
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      // Trava estrita de segurança: nunca disparar se o foco estiver dentro de qualquer campo de texto
+      const el = e.target as HTMLElement | null;
+      if (
+        !el ||
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable ||
+        Boolean(el.closest('input, textarea, select, [contenteditable="true"]'))
+      ) {
+        return;
+      }
 
       const ctrl = e.ctrlKey || e.metaKey;
 
@@ -2600,6 +2624,17 @@ function sliceAudioBuffer(
                             width={Math.max(20, clipWidth - 12)}
                             height={waveformHeight}
                           />
+                          {/* ── Alças e Curvas Arrastáveis de Fade In / Fade Out ── */}
+                          <AudioClipControls
+                            clip={clip}
+                            trackId={track.id}
+                            pixelsPerSecond={pixelsPerSecond}
+                            height={waveformHeight}
+                            clipWidth={clipWidth}
+                            onUpdateClipFades={(clipId, fadeIn, fadeOut) =>
+                              handleUpdateClipFades(track.id, clipId, fadeIn, fadeOut)
+                            }
+                          />
                         </div>
                       </div>
                     );
@@ -2629,63 +2664,11 @@ function sliceAudioBuffer(
       </div>
 
       {/* Keyboard Shortcuts Overlay Panel */}
-      {showShortcuts && (
-        <div className="absolute top-12 right-3 z-50 w-72 bg-neutral-950 border border-neutral-700 rounded-xl shadow-2xl shadow-black/60 overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-2 bg-neutral-900 border-b border-neutral-800">
-            <div className="flex items-center gap-2">
-              <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="text-[11px] font-bold tracking-wider text-neutral-200 uppercase">Atalhos de Teclado</span>
-            </div>
-            <button onClick={() => setShowShortcuts(false)} className="text-neutral-500 hover:text-white text-lg leading-none">&times;</button>
-          </div>
-          <div className="p-3 space-y-0.5 max-h-[420px] overflow-y-auto">
-            {([
-              { section: 'Transporte' },
-              { key: 'Espaço', desc: 'Play / Pause' },
-              { key: 'Esc', desc: 'Parar (Stop)' },
-              { key: 'Home', desc: 'Voltar ao início' },
-              { key: 'End', desc: 'Ir ao final da timeline' },
-              { section: 'Faixa Selecionada' },
-              { key: 'Ctrl+A', desc: 'Selecionar todas as faixas' },
-              { key: 'Shift+Clique', desc: 'Selecionar intervalo contínuo' },
-              { key: 'Ctrl/Alt+Clique', desc: 'Alternar seleção de faixa' },
-              { key: 'Del / Backspace', desc: 'Excluir faixa(s) selecionada(s)' },
-              { key: 'R', desc: 'Armar gravação (Rec)' },
-              { key: 'M', desc: 'Silenciar (Mute)' },
-              { key: 'S', desc: 'Solo' },
-              { section: 'Bloco Selecionado' },
-              { key: 'C', desc: 'Cortar/Dividir no marcador (Split)' },
-              { key: 'Del / Backspace', desc: 'Deletar bloco' },
-              { key: 'Ctrl+C', desc: 'Copiar bloco' },
-              { key: 'Ctrl+X', desc: 'Recortar bloco' },
-              { key: 'Ctrl+V', desc: 'Colar no marcador' },
-              { key: 'Ctrl+D', desc: 'Duplicar bloco' },
-              { key: 'Esc', desc: 'Desselecionar bloco' },
-              { section: 'Projeto' },
-              { key: 'Ctrl+Z', desc: 'Desfazer' },
-              { key: 'Ctrl+Y / Ctrl+Shift+Z', desc: 'Refazer' },
-              { key: 'Ctrl+S', desc: 'Salvar projeto' },
-              { key: 'Ctrl+M', desc: 'Mostrar / Ocultar Mixer' },
-              { section: 'Zoom / Navegação' },
-              { key: 'Ctrl+Scroll', desc: 'Zoom horizontal' },
-              { key: '?', desc: 'Mostrar/ocultar esta janela' },
-            ] as Array<{ section?: string; key?: string; desc?: string }>).map((item, i) =>
-              item.section ? (
-                <div key={i} className="text-[9px] font-bold tracking-widest text-neutral-500 uppercase pt-2 pb-0.5 border-b border-neutral-800/60">
-                  {item.section}
-                </div>
-              ) : (
-                <div key={i} className="flex items-center justify-between py-0.5">
-                  <kbd className="px-1.5 py-0.5 rounded bg-neutral-800 border border-neutral-700 font-mono text-[10px] text-neutral-200 whitespace-nowrap">
-                    {item.key}
-                  </kbd>
-                  <span className="text-[11px] text-neutral-400 text-right">{item.desc}</span>
-                </div>
-              )
-            )}
-          </div>
-        </div>
-      )}
+      <KeyboardShortcutsModal
+        isOpen={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
+        isFloating={true}
+      />
 
       {/* Right Click Track Context Menu */}
       {contextMenuState && (

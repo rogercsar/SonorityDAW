@@ -27,6 +27,7 @@ export interface AudioTrack {
   viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
   inputDeviceId?: string; // ID da interface de áudio ou microfone
   inputChannel?: number; // Canal físico da interface (0=Input 1, 1=Input 2, 2=Input 3, 3=Input 4)
+  midiInputDeviceId?: string; // ID do dispositivo MIDI de entrada (ou 'all' para Omni)
   groupId?: string; // ID do grupo/pasta (ex: 'group-song-1', 'group-drums')
   groupName?: string; // Nome legível do grupo
   groupColor?: string; // Cor do grupo
@@ -44,6 +45,8 @@ export interface AudioClip {
   audioBuffer?: AudioBuffer;
   audioUrl?: string;
   peaks?: number[]; // pre-calculated waveform peaks
+  fadeIn?: number; // Fade In duration in seconds
+  fadeOut?: number; // Fade Out duration in seconds
 }
 
 export interface TrackPlugins {

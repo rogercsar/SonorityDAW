@@ -10,7 +10,8 @@ import {
   Menu,
   ChevronDown,
   Home,
-  Cpu
+  Cpu,
+  Layers
 } from 'lucide-react';
 
 interface ToolbarProps {
@@ -19,6 +20,7 @@ interface ToolbarProps {
   onOpenAIMaster: () => void;
   onOpenExport: () => void;
   onSaveProject: () => void;
+  onOpenMedusaRouter: () => void;
   projectMode?: 'vs' | 'recording';
   onBackToVS?: () => void;
   onOpenSettings: () => void;
@@ -32,6 +34,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenAIMaster,
   onOpenExport,
   onSaveProject,
+  onOpenMedusaRouter,
   projectMode,
   onBackToVS,
   onOpenSettings,
@@ -94,6 +97,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="hidden sm:inline">Salvar</span>
         </button>
 
+        {/* Medusa Routing Matrix */}
+        <button
+          onClick={onOpenMedusaRouter}
+          className="px-2.5 py-1 rounded-lg bg-zinc-900/40 text-zinc-400 border border-zinc-900 hover:border-zinc-800 hover:text-zinc-200 hover:bg-zinc-900 transition-all flex items-center gap-1.5 text-xs font-medium"
+          title="Abrir Matriz de Roteamento (Medusa)"
+        >
+          <Layers className="w-3.5 h-3.5 text-indigo-400" />
+          <span className="hidden sm:inline">Medusa</span>
+        </button>
+
         {/* Minimalist Dropdown Menu Toggle */}
         <div className="relative">
           <button
@@ -116,6 +129,23 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           {/* Minimalist Dropdown Floating Card */}
           {isMenuOpen && (
             <div className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-zinc-950/90 backdrop-blur-md border border-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5 animate-in fade-in slide-in-from-top-1 duration-150">
+              {/* Matriz Medusa */}
+              <button
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  onOpenMedusaRouter();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors group text-left cursor-pointer"
+              >
+                <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shrink-0 shadow-xs">
+                  <Layers className="w-3 h-3" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="font-medium text-zinc-200">Matriz de Roteamento</span>
+                  <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Medusa / Patchbay DSP</span>
+                </div>
+              </button>
+
               {/* IA Smart Mix */}
               <button
                 onClick={() => {

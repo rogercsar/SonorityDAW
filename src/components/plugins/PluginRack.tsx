@@ -31,6 +31,7 @@ interface PluginRackProps {
   onUpdateTrackPlugins: (trackId: string, plugins: TrackPlugins) => void;
   onClose: () => void;
   onOpenAIAnalysis?: (track: AudioTrack) => void;
+  onUpdateTrack?: (track: AudioTrack) => void;
 }
 
 export type PluginTab =
@@ -133,6 +134,7 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   onUpdateTrackPlugins,
   onClose,
   onOpenAIAnalysis,
+  onUpdateTrack,
 }) => {
   const [activeTab, setActiveTab] = useState<PluginTab>('eq');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -499,6 +501,7 @@ export const PluginRack: React.FC<PluginRackProps> = ({
                     onOpenScanner={() => setIsScannerOpen(true)}
                     isEnabled={isVstEnabled}
                     onToggleEnabled={(en) => setIsVstEnabled(en)}
+                    onUpdateTrack={onUpdateTrack}
                   />
                 )}
               </div>

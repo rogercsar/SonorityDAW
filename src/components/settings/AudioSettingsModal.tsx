@@ -9,6 +9,7 @@ interface AudioSettingsModalProps {
   onClose: () => void;
   settings: AudioDeviceSettings;
   onUpdateSettings: (newSettings: AudioDeviceSettings) => void;
+  selectedTrackId?: string | null;
 }
 
 export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
@@ -16,6 +17,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   onClose,
   settings,
   onUpdateSettings,
+  selectedTrackId,
 }) => {
   const [localSettings, setLocalSettings] = useState<AudioDeviceSettings>(settings);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -29,13 +31,13 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
-    // Enumerate connected microphones and audio interfaces
+    // Enumera microfones e interfaces físicas conectadas (ex: Behringer UMC404HD)
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
       navigator.mediaDevices.enumerateDevices().then((devices) => {
         setInputDevices(devices.filter((d) => d.kind === 'audioinput'));
         setOutputDevices(devices.filter((d) => d.kind === 'audiooutput'));
       }).catch((err) => {
-        console.warn('Failed to enumerate devices:', err);
+        console.warn('[AudioSettingsModal] Falha ao enumerar dispositivos:', err);
       });
     }
   }, [isOpen]);
@@ -48,33 +50,33 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     setTimeout(() => {
       setSavedSuccess(false);
       onClose();
-    }, 500);
+    }, 600);
   };
 
-  // Estimate buffer latency: bufferSize / sampleRate * 1000
+  // Estimativa de latência do buffer DSP: bufferSize / sampleRate * 1000
   const latencyMs = ((localSettings.bufferSize / localSettings.sampleRate) * 1000).toFixed(1);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-      <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
+      <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-neutral-800 bg-neutral-950 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center">
-              <Sliders className="w-4 h-4 text-white" />
+        <div className="px-6 py-4 border-b border-zinc-900/60 bg-zinc-950/40 backdrop-blur-md flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center">
+              <Sliders className="w-4 h-4 text-indigo-400" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-zinc-100">
                 Preferências de Áudio & Studio
               </h3>
-              <p className="text-xs text-neutral-400">
+              <p className="text-xs text-zinc-400">
                 DSP engine, dispositivos I/O e personalização
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -85,7 +87,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
           {/* Buffer Size & Latency */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-neutral-300">
+              <label className="text-xs font-semibold text-zinc-300">
                 Tamanho do Buffer (Buffer Size)
               </label>
               <span className="text-[11px] font-mono text-indigo-400">
@@ -97,7 +99,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               onChange={(e) =>
                 setLocalSettings({ ...localSettings, bufferSize: Number(e.target.value) })
               }
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-200 outline-none focus:border-indigo-500"
+              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
             >
               <option value={128}>128 Samples (Ultra Baixa Latência - CPU alta)</option>
               <option value={256}>256 Samples (Gravação ao Vivo recomendada)</option>
@@ -109,7 +111,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
           {/* Sample Rate */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300">
+            <label className="text-xs font-semibold text-zinc-300">
               Taxa de Amostragem (Sample Rate)
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -118,10 +120,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   key={rate}
                   type="button"
                   onClick={() => setLocalSettings({ ...localSettings, sampleRate: rate })}
-                  className={`py-2 rounded-xl text-xs font-mono font-bold border transition-all ${localSettings.sampleRate === rate
-                      ? 'bg-indigo-600/30 border-indigo-500 text-white'
-                      : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
-                    }`}
+                  className={`py-2 rounded-xl text-xs font-mono transition-all cursor-pointer ${
+                    localSettings.sampleRate === rate
+                      ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
+                      : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
                 >
                   {(rate / 1000).toFixed(1)} kHz
                 </button>
@@ -131,21 +134,21 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
           {/* Audio Input Device */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
+            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
               <Mic className="w-3.5 h-3.5 text-indigo-400" />
-              Dispositivo de Entrada (Gravação / Microfone)
+              Dispositivo de Entrada (Interface / Microfone)
             </label>
             <select
               value={localSettings.inputDeviceId}
               onChange={(e) =>
                 setLocalSettings({ ...localSettings, inputDeviceId: e.target.value })
               }
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-200 outline-none focus:border-indigo-500"
+              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
             >
               <option value="default">Padrão do Sistema Operacional</option>
               {inputDevices.map((dev) => (
                 <option key={dev.deviceId} value={dev.deviceId}>
-                  {dev.label || `Microfone / Interface (${dev.deviceId.slice(0, 8)})`}
+                  {dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`}
                 </option>
               ))}
             </select>
@@ -153,7 +156,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
           {/* Audio Output Device */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
+            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
               <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
               Dispositivo de Saída (Monitores / Fones)
             </label>
@@ -162,26 +165,26 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               onChange={(e) =>
                 setLocalSettings({ ...localSettings, outputDeviceId: e.target.value })
               }
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-200 outline-none focus:border-indigo-500"
+              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
             >
               <option value="default">Padrão do Sistema Operacional</option>
               {outputDevices.map((dev) => (
                 <option key={dev.deviceId} value={dev.deviceId}>
-                  {dev.label || `Alto-falantes / Fones (${dev.deviceId.slice(0, 8)})`}
+                  {dev.label || `Monitores / Alto-falantes (${dev.deviceId.slice(0, 8)})`}
                 </option>
               ))}
             </select>
           </div>
 
           {/* Visual Theme Selection */}
-          {/*<div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5 text-rose-400" />
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-indigo-400" />
               Tema do Workspace DAW
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { id: 'dark', label: 'Reaper Pro (Padrão)' },
+                { id: 'dark', label: 'Dark Studio (Padrão)' },
                 { id: 'midnight', label: 'Midnight Blue' },
                 { id: 'cyberpunk', label: 'Cyberpunk Neon' },
                 { id: 'light', label: 'Light Studio' },
@@ -194,28 +197,28 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                     setLocalSettings(updated);
                     onUpdateSettings(updated);
                   }}
-                  className={`py-2 rounded-xl text-xs font-semibold border transition-all ${
+                  className={`py-2 rounded-xl text-xs transition-all cursor-pointer ${
                     localSettings.theme === t.id
-                      ? 'bg-indigo-600/30 border-indigo-500 text-white shadow-sm'
-                      : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
+                      ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
+                      : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   {t.label}
                 </button>
               ))}
             </div>
-          </div>*/}
+          </div>
 
           {/* MIDI Controllers Section */}
-          <MIDIControllerSelector />
+          <MIDIControllerSelector selectedTrackId={selectedTrackId} />
 
           {/* Supabase Status Box */}
-          <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between text-xs">
+          <div className="bg-zinc-900/20 border border-zinc-900 rounded-xl p-3 flex items-center justify-between text-xs text-zinc-400">
             <div className="flex items-center gap-2">
               <Database className="w-4 h-4 text-emerald-400" />
               <div>
-                <span className="font-semibold text-neutral-300">Conexão Supabase: </span>
-                <span className={isSupabaseConfigured ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
+                <span className="font-semibold text-zinc-300">Conexão Supabase: </span>
+                <span className={isSupabaseConfigured ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono'}>
                   {isSupabaseConfigured ? 'Conectado ao Cloud' : 'Modo Studio Local (Offline Ready)'}
                 </span>
               </div>
@@ -224,21 +227,25 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-neutral-800 bg-neutral-950 flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-zinc-900/60 bg-zinc-950/40 backdrop-blur-md flex items-center justify-end gap-3">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 transition-all cursor-pointer"
           >
             Cancelar
           </button>
           <button
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 transition-all"
+            className={`px-5 py-2 rounded-xl text-xs transition-all cursor-pointer flex items-center gap-1.5 ${
+              savedSuccess
+                ? 'bg-emerald-600 border border-emerald-500 text-white font-bold'
+                : 'font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm shadow-indigo-600/5'
+            }`}
           >
             {savedSuccess ? (
               <>
-                <Check className="w-4 h-4 text-emerald-300" />
-                <span>Salvo!</span>
+                <Check className="w-4 h-4 text-white" />
+                <span>Preferências Salvas!</span>
               </>
             ) : (
               <span>Aplicar Preferências</span>

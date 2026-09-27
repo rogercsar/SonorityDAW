@@ -15,6 +15,7 @@ import { Knob } from './Knob';
 import { MiniKeyboard } from './MiniKeyboard';
 import * as Tone from 'tone';
 import { audioEngine } from '../../services/audioEngine';
+import { virtualInstrumentEngine } from '../../services/virtualInstrumentEngine';
 
 interface DynamicInstrumentModalProps {
   instrument: UserInstrumentRecord | { ui_schema: UiSchema; name?: string; id?: string };
@@ -127,9 +128,15 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
     [filterNode, synthNode]
   );
 
-  // Manipulação de notas MIDI do teclado interativo
+  // Manipulação de notas MIDI do teclado interativo - Trava Estrita por Trilha
   const handleNoteOn = useCallback(
-    (midiNote: number) => {
+    (midiNote: number, velocity = 100) => {
+      if (trackId) {
+        setActiveNotes((prev) => new Set(prev).add(midiNote));
+        // Envia a nota UNICAMENTE para a medusa e synth daquela track específica
+        virtualInstrumentEngine.triggerMidiNoteOn(trackId, midiNote, velocity);
+        return;
+      }
       Tone.start();
       setActiveNotes((prev) => new Set(prev).add(midiNote));
       if (synthNode) {
@@ -137,11 +144,20 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
         synthNode.triggerAttack(freq);
       }
     },
-    [synthNode]
+    [synthNode, trackId]
   );
 
   const handleNoteOff = useCallback(
     (midiNote: number) => {
+      if (trackId) {
+        setActiveNotes((prev) => {
+          const next = new Set(prev);
+          next.delete(midiNote);
+          return next;
+        });
+        virtualInstrumentEngine.triggerMidiNoteOff(trackId, midiNote);
+        return;
+      }
       setActiveNotes((prev) => {
         const next = new Set(prev);
         next.delete(midiNote);
@@ -152,7 +168,7 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
         synthNode.triggerRelease([freq]);
       }
     },
-    [synthNode]
+    [synthNode, trackId]
   );
 
   // Seções para renderizar

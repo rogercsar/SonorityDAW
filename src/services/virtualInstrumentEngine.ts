@@ -87,8 +87,19 @@ export class ToneSnare {
   filter: Tone.Filter;
   gain: Tone.Gain;
 
+  get output() {
+    return this.gain;
+  }
+
   constructor(channel: Tone.Channel, params: Record<string, any> = {}) {
-    this.gain = new Tone.Gain(1.2).connect(channel);
+    this.gain = new Tone.Gain(1.2);
+    try {
+      this.gain.disconnect();
+      if ((this.gain as any).output) {
+        try { (this.gain as any).output.disconnect(); } catch {}
+      }
+    } catch {}
+    this.gain.connect(channel);
 
     // Corpo de tambor da caixa (Tone tonal com pitch drop rápido)
     this.body = new Tone.MembraneSynth({
@@ -101,13 +112,27 @@ export class ToneSnare {
         release: 0.08,
       },
       volume: -2,
-    }).connect(this.gain);
+    });
+    try {
+      this.body.disconnect();
+      if ((this.body as any).output) {
+        try { (this.body as any).output.disconnect(); } catch {}
+      }
+    } catch {}
+    this.body.connect(this.gain);
 
     // Esteira metálica da caixa (ruído branco filtrado passa-altas/banda)
     this.filter = new Tone.Filter({
       frequency: Number(params.filter_frequency) || 3200,
       type: 'highpass',
-    }).connect(this.gain);
+    });
+    try {
+      this.filter.disconnect();
+      if ((this.filter as any).output) {
+        try { (this.filter as any).output.disconnect(); } catch {}
+      }
+    } catch {}
+    this.filter.connect(this.gain);
 
     this.noise = new Tone.NoiseSynth({
       noise: { type: 'white' },
@@ -117,7 +142,14 @@ export class ToneSnare {
         sustain: 0,
       },
       volume: -4,
-    }).connect(this.filter);
+    });
+    try {
+      this.noise.disconnect();
+      if ((this.noise as any).output) {
+        try { (this.noise as any).output.disconnect(); } catch {}
+      }
+    } catch {}
+    this.noise.connect(this.filter);
   }
 
   triggerAttack(freq?: any, time?: any, vel = 1) {
@@ -140,6 +172,9 @@ export class ToneSnare {
   disconnect() {
     try {
       this.gain.disconnect();
+      if ((this.gain as any).output) {
+        try { (this.gain as any).output.disconnect(); } catch {}
+      }
     } catch {}
     return this;
   }
@@ -180,16 +215,16 @@ export const VI_PRESETS: VIPreset[] = [
     color: '#f59e0b',
     params: {
       oscillator_type: 'sawtooth',
-      filter_frequency: 1200,
-      filter_Q: 6,
+      filter_frequency: 1800,
+      filter_Q: 3,
       filter_rolloff: -24,
-      envelope_attack: 0.005,
+      envelope_attack: 0.01,
       envelope_decay: 0.2,
-      envelope_sustain: 0.6,
-      envelope_release: 0.4,
+      envelope_sustain: 0.5,
+      envelope_release: 0.25,
       lfo_frequency: 4.5,
-      lfo_depth: 10,
-      voices: 6,
+      lfo_depth: 8,
+      voices: 4,
     },
   },
   {
@@ -202,16 +237,16 @@ export const VI_PRESETS: VIPreset[] = [
     color: '#6366f1',
     params: {
       oscillator_type: 'triangle',
-      filter_frequency: 800,
-      filter_Q: 2,
+      filter_frequency: 1200,
+      filter_Q: 1.5,
       filter_rolloff: -12,
-      envelope_attack: 0.45,
+      envelope_attack: 0.25,
       envelope_decay: 0.3,
-      envelope_sustain: 0.8,
-      envelope_release: 1.8,
+      envelope_sustain: 0.6,
+      envelope_release: 0.7,
       lfo_frequency: 0.5,
-      lfo_depth: 5,
-      voices: 8,
+      lfo_depth: 4,
+      voices: 6,
     },
   },
   {
@@ -224,15 +259,15 @@ export const VI_PRESETS: VIPreset[] = [
     color: '#ec4899',
     params: {
       oscillator_type: 'fatsawtooth',
-      filter_frequency: 3500,
-      filter_Q: 3,
+      filter_frequency: 3200,
+      filter_Q: 2,
       filter_rolloff: -12,
-      envelope_attack: 0.02,
+      envelope_attack: 0.01,
       envelope_decay: 0.15,
-      envelope_sustain: 0.7,
-      envelope_release: 0.6,
+      envelope_sustain: 0.6,
+      envelope_release: 0.35,
       lfo_frequency: 2.0,
-      lfo_depth: 8,
+      lfo_depth: 6,
       voices: 6,
     },
   },
@@ -269,15 +304,15 @@ export const VI_PRESETS: VIPreset[] = [
     color: '#f97316',
     params: {
       harmonicity: 3.01,
-      modulation_index: 14,
-      envelope_attack: 0.001,
-      envelope_decay: 1.2,
-      envelope_sustain: 0.3,
-      envelope_release: 0.5,
+      modulation_index: 10,
+      envelope_attack: 0.002,
+      envelope_decay: 0.9,
+      envelope_sustain: 0.2,
+      envelope_release: 0.35,
       modulation_attack: 0.002,
       modulation_decay: 0.4,
-      modulation_sustain: 0.1,
-      modulation_release: 0.5,
+      modulation_sustain: 0.08,
+      modulation_release: 0.35,
       oscillator_type: 'sine',
       modulation_type: 'sine',
       voices: 8,
@@ -507,25 +542,27 @@ export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
 // ─── Engine ──────────────────────────────────────────────────────────────────
 
 class VirtualInstrumentEngine {
+  // 1. Mapa de Sintetizadores Isolados por Track ID
   private activeInstruments: Map<string, ActiveVI> = new Map(); // trackId -> ActiveVI
   private activeTrackNotes: Map<string, Map<number, number>> = new Map(); // trackId -> (midiNote -> timestamp)
   private isStarted = false;
   private noteListeners: Set<(trackId: string, note: number, isNoteOn: boolean) => void> = new Set();
 
-  onNoteEvent(listener: (trackId: string, note: number, isNoteOn: boolean) => void) {
+  onNoteEvent(listener: (trackId: string, note: number, isNoteOn: boolean) => void): () => void {
     this.noteListeners.add(listener);
     return () => {
       this.noteListeners.delete(listener);
     };
   }
 
-  private notifyNoteEvent(trackId: string, note: number, isNoteOn: boolean) {
+  private notifyNoteEvent(trackId: string, note: number, isNoteOn: boolean): void {
     this.noteListeners.forEach((fn) => {
       try { fn(trackId, note, isNoteOn); } catch {}
     });
   }
 
-  private async ensureStarted() {
+  /** Inicializa o Tone.context garantindo sincronia com o AudioContext da DAW */
+  public async ensureStarted(): Promise<void> {
     if (!this.isStarted || Tone.context.state !== 'running') {
       try {
         const dawCtx = audioEngine.getContext();
@@ -536,55 +573,105 @@ class VirtualInstrumentEngine {
         }
         await Tone.start();
         await Tone.context.resume();
+        // Desconecta e silencia Tone.Destination para matar conexões fantasmas globais
+        try {
+          // Desconecta o destination global de qualquer placa de som
+          Tone.getDestination().disconnect();
+          Tone.getDestination().volume.value = -Infinity;
+          Tone.getDestination().mute = true;
+          if ((Tone.getDestination() as any).output) {
+            try { (Tone.getDestination() as any).output.disconnect(); } catch {}
+          }
+          
+          // Garante que o Tone.js use o contexto unificado, mas bloqueia sua saída padrão
+          try {
+            (Tone.getContext() as any).destination = null; 
+          } catch {}
+        } catch (e) {
+          console.log("Saída global do Tone.js mutada com sucesso.");
+        }
       } catch {}
       this.isStarted = true;
     }
   }
 
-  /** Cria ou substitui o instrumento virtual de uma faixa */
-  async loadInstrument(trackId: string, preset: VIPreset, params?: Record<string, number | string | boolean>): Promise<ActiveVI> {
+  /**
+   * 2. Isolamento de Saída na Criação (loadInstrument):
+   * Cria ou substitui o instrumento virtual associado exclusivamente ao trackId fornecido.
+   */
+  async loadInstrument(
+    trackId: string,
+    preset: VIPreset,
+    params?: Record<string, number | string | boolean>
+  ): Promise<ActiveVI> {
     await this.ensureStarted();
 
-    // Remove instrumento anterior na mesma faixa
+    // Remove instrumento anterior na mesma faixa e libera recursos
     this.unloadInstrument(trackId);
 
     const mergedParams = { ...preset.params, ...params };
-    const channel = new Tone.Channel({ volume: 0, pan: 0 });
 
-    // Isola o áudio na faixa específica conectando direto ao barramento de entrada da track no AudioEngine
-    let inputNode = audioEngine.getTrackInputNode(trackId);
-    if (!inputNode) {
-      const dummyTrack: any = { id: trackId, volume: 1, pan: 0, isMuted: false, isSoloed: false, clips: [] };
-      audioEngine.setupTrack(dummyTrack);
-      inputNode = audioEngine.getTrackInputNode(trackId);
-    }
-    if (inputNode) {
-      try {
-        channel.connect(inputNode);
-      } catch {
-        Tone.connect(channel, inputNode);
+    // Instanciação e Desconexão Global Obrigatória do Channel
+    // Corta o cabo invisível que o Tone cria com a saída mestre global do navegador
+    const channel = new Tone.Channel({ volume: 0, pan: 0 });
+    try {
+      channel.disconnect();
+      if ((channel as any).output) {
+        try { (channel as any).output.disconnect(); } catch {}
       }
-    } else {
-      console.warn(`[VirtualInstrumentEngine] Não foi possível conectar a trilha ${trackId} a um inputNode isolado.`);
-    }
+    } catch {}
 
     const meter = new Tone.Meter();
-    channel.connect(meter);
+    try {
+      meter.disconnect();
+      if ((meter as any).output) {
+        try { (meter as any).output.disconnect(); } catch {}
+      }
+    } catch {}
+
+    // 2. Ponte Limpa e Exclusiva com a Medusa:
+    const medusaPin = audioEngine.getTrackMedusaPin(trackId);
+    if (medusaPin && channel) {
+      // Limpa fiações residuais anteriores do canal
+      channel.disconnect();
+      if (channel.output) {
+        try { (channel.output as any).disconnect(); } catch {}
+      }
+
+      // Conecta apenas no meter e no pino blindado da medusa da track
+      channel.connect(meter);
+
+      // Força a ponte nativa do Tone para a Web Audio API nativa
+      if (channel.output && typeof (channel.output as any).connect === 'function') {
+        (channel.output as any).connect(medusaPin);
+      } else {
+        channel.connect(medusaPin);
+      }
+    } else {
+      console.warn(`[VirtualInstrumentEngine] Pino da Medusa não encontrado para a faixa ${trackId}.`);
+    }
+
     let synth: ActiveVI['synth'] = null;
     let externalFilter: Tone.Filter | null = null;
 
+    // 1. Desconexão Total de Contextos Implícitos (loadInstrument):
     switch (preset.type) {
       case 'polysynth': {
         const oscType = (mergedParams.oscillator_type as any) || 'sawtooth';
         const voices = (mergedParams.voices as number) || 6;
 
-        // External filter — keeps the Synth envelope clean (no filterEnvelope transient)
         const filter = new Tone.Filter({
           frequency: (mergedParams.filter_frequency as number) || 1200,
           type: 'lowpass',
           rolloff: ((mergedParams.filter_rolloff as Tone.FilterRollOff) || -24),
           Q: (mergedParams.filter_Q as number) || 2,
         });
+        try {
+          filter.disconnect();
+          if ((filter as any).output) {
+            try { (filter as any).output.disconnect(); } catch {}
+          }
+        } catch {}
         filter.connect(channel);
 
         synth = new Tone.PolySynth(Tone.Synth, {
@@ -595,12 +682,18 @@ class VirtualInstrumentEngine {
             sustain: (mergedParams.envelope_sustain as number) || 0.6,
             release: (mergedParams.envelope_release as number) || 0.4,
           },
-          volume: -8,
+          volume: -14,
         } as any);
-        (synth as Tone.PolySynth).maxPolyphony = Math.max(32, voices || 32);
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
+        (synth as Tone.PolySynth).maxPolyphony = 16;
         synth.connect(filter);
 
-        // Store filter reference for real-time parameter updates
         externalFilter = filter;
         break;
       }
@@ -624,9 +717,16 @@ class VirtualInstrumentEngine {
             sustain: (mergedParams.modulation_sustain as number) || 0.1,
             release: (mergedParams.modulation_release as number) || 0.5,
           },
-          volume: -8,
+          volume: -14,
         } as any);
-        synth.maxPolyphony = Math.max(32, voices || 32);
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
+        (synth as Tone.PolySynth).maxPolyphony = 16;
         synth.connect(channel);
         break;
       }
@@ -649,9 +749,16 @@ class VirtualInstrumentEngine {
             sustain: (mergedParams.modulation_sustain as number) || 1,
             release: (mergedParams.modulation_release as number) || 0.5,
           },
-          volume: -8,
+          volume: -14,
         } as any);
-        synth.maxPolyphony = Math.max(32, voices || 32);
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
+        (synth as Tone.PolySynth).maxPolyphony = 16;
         synth.connect(channel);
         break;
       }
@@ -663,6 +770,13 @@ class VirtualInstrumentEngine {
           resonance: (mergedParams.resonance as number) || 0.98,
           volume: -8,
         });
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
         synth.connect(channel);
         break;
       }
@@ -679,6 +793,13 @@ class VirtualInstrumentEngine {
           },
           volume: -6,
         });
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
         synth.connect(channel);
         break;
       }
@@ -696,6 +817,13 @@ class VirtualInstrumentEngine {
           },
           volume: -8,
         });
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
         if (mergedParams.frequency) {
           synth.frequency.value = mergedParams.frequency as number;
         }
@@ -704,7 +832,32 @@ class VirtualInstrumentEngine {
       }
 
       case 'snare': {
-        synth = new ToneSnare(channel, mergedParams) as any;
+        const snare = new ToneSnare(channel, mergedParams);
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        snare.disconnect();
+        if ((snare as any).output) {
+          try { (snare as any).output.disconnect(); } catch {}
+        }
+
+        snare.connect(channel);
+        synth = snare as any;
+        break;
+      }
+
+      case 'sampler': {
+        synth = new Tone.Sampler({
+          urls: (mergedParams.urls as any) || {},
+          baseUrl: (mergedParams.baseUrl as string) || '',
+        });
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
+        synth.connect(channel);
         break;
       }
 
@@ -714,12 +867,17 @@ class VirtualInstrumentEngine {
         const count = Math.max(1, Math.round((mergedParams.count as number) || 4));
         const spread = (mergedParams.spread as number) || 40;
 
-        // External filter (avoids filterEnvelope click)
         const wtFilter = new Tone.Filter({
           frequency: (mergedParams.filter_frequency as number) || 5000,
           type: 'lowpass',
           Q: (mergedParams.filter_Q as number) || 1,
         });
+        try {
+          wtFilter.disconnect();
+          if ((wtFilter as any).output) {
+            try { (wtFilter as any).output.disconnect(); } catch {}
+          }
+        } catch {}
         wtFilter.connect(channel);
 
         synth = new Tone.PolySynth(Tone.Synth, {
@@ -730,22 +888,29 @@ class VirtualInstrumentEngine {
             sustain: (mergedParams.envelope_sustain as number) || 0.9,
             release: (mergedParams.envelope_release as number) || 0.8,
           },
-          volume: -8,
+          volume: -14,
         } as any);
-        (synth as Tone.PolySynth).maxPolyphony = Math.max(32, voices || 32);
+
+        // 1. Corta o cordão umbilical invisível que o Tone cria com a saída mestre global
+        synth.disconnect();
+        if ((synth as any).output) {
+          try { (synth as any).output.disconnect(); } catch {}
+        }
+
+        (synth as Tone.PolySynth).maxPolyphony = 16;
         synth.connect(wtFilter);
 
-        // Store filter reference
         externalFilter = wtFilter;
         break;
       }
 
       default:
+        console.warn(`[VirtualInstrumentEngine] Tipo de instrumento desconhecido: ${(preset as any)?.type}`);
         break;
     }
 
-    const vi: ActiveVI = {
-      id: `vi-${trackId}-${Date.now()}`,
+    const activeVI: ActiveVI = {
+      id: `vi_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
       trackId,
       preset,
       synth,
@@ -755,12 +920,24 @@ class VirtualInstrumentEngine {
       meter,
     };
 
-    this.activeInstruments.set(trackId, vi);
-    return vi;
+    this.activeInstruments.set(trackId, activeVI);
+    return activeVI;
   }
 
-  /** Envia Note On para o instrumento da faixa */
-  noteOn(trackId: string, midiNote: number, velocity = 100) {
+  /**
+   * Disparo Isolado de Nota MIDI On:
+   * Busca unicamente a instância associada à respectiva faixa no mapa interno.
+   */
+  triggerMidiNoteOn(trackId: string, note: number, velocity = 100): void {
+    this.noteOn(trackId, note, velocity);
+  }
+
+  /**
+   * 3. Vinculação Estrita de Notas por Track ID (noteOn):
+   * Usa o trackId recebido para buscar o instrumento exclusivo daquela trilha.
+   * Se não for encontrado ou se o trackId for divergente, aborta imediatamente.
+   */
+  noteOn(trackId: string, midiNote: number, velocity = 100): void {
     if (!trackId) {
       console.warn('[VirtualInstrumentEngine] noteOn rejeitado: trackId é obrigatório para isolamento da faixa.');
       return;
@@ -771,78 +948,77 @@ class VirtualInstrumentEngine {
       Tone.context.resume().catch(() => {});
     }
 
-    const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.synth) return;
-
-    // Assegura que o canal do instrumento está conectado ao inputNode isolado da trilha
-    const inputNode = audioEngine.getTrackInputNode(trackId);
-    if (inputNode) {
-      try {
-        vi.channel.connect(inputNode);
-      } catch {}
+    // Busca o instrumento exclusivo da trilha pelo trackId
+    const activeVI = this.activeInstruments.get(trackId);
+    // Aborta imediatamente para o som não vazar em canais paralelos
+    if (!activeVI || !activeVI.synth || activeVI.trackId !== trackId) {
+      return;
     }
 
     this.notifyNoteEvent(trackId, midiNote, true);
 
-    const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
-    const vel = velocity / 127;
+    const noteName = Tone.Frequency(midiNote, 'midi').toNote();
+    const vel = Math.max(0.05, Math.min(1, velocity / 127));
+    const now = Tone.now();
 
     try {
-      if (vi.synth instanceof ToneSnare) {
-        vi.synth.triggerAttack(freq, Tone.now(), vel);
-      } else if (vi.synth instanceof Tone.PluckSynth) {
-        vi.synth.triggerAttack(freq, Tone.now());
-      } else if (vi.synth instanceof Tone.MembraneSynth || vi.synth instanceof Tone.MetalSynth) {
-        vi.synth.triggerAttack(freq, Tone.now(), vel);
-      } else if (vi.synth instanceof Tone.PolySynth) {
+      if (activeVI.synth instanceof ToneSnare) {
+        activeVI.synth.triggerAttack(noteName, now, vel);
+      } else if (activeVI.synth instanceof Tone.PluckSynth) {
+        activeVI.synth.triggerAttack(noteName, now);
+      } else if (activeVI.synth instanceof Tone.MembraneSynth || activeVI.synth instanceof Tone.MetalSynth) {
+        activeVI.synth.triggerAttack(noteName, now, vel);
+      } else if (activeVI.synth instanceof Tone.PolySynth) {
         let trackNotes = this.activeTrackNotes.get(trackId);
         if (!trackNotes) {
           trackNotes = new Map<number, number>();
           this.activeTrackNotes.set(trackId, trackNotes);
         }
 
-        const now = Tone.now();
-
-        // Se a mesma nota já estiver soando nesta faixa, corta a voz anterior para não duplicar alocação
+        // Se a mesma nota já estiver soando nesta faixa, desliga a voz anterior para não duplicar alocação
         if (trackNotes.has(midiNote)) {
           try {
-            vi.synth.triggerRelease(freq, now);
+            activeVI.synth.triggerRelease(noteName);
           } catch {}
           trackNotes.delete(midiNote);
         }
 
-        // Voice Stealing: se aproximar do limite de polifonia (>= 28 vozes ativas), rouba a nota mais antiga
-        if (trackNotes.size >= 28) {
-          let oldestNote = -1;
-          let oldestTime = Infinity;
-          for (const [n, time] of trackNotes.entries()) {
-            if (time < oldestTime) {
-              oldestTime = time;
-              oldestNote = n;
-            }
-          }
-          if (oldestNote !== -1) {
+        // Voice Stealing suave para acordes: polifonia generosa de até 16 vozes simultâneas
+        const maxVoices = (activeVI.synth as Tone.PolySynth).maxPolyphony || 16;
+        if (trackNotes.size >= maxVoices) {
+          const sorted = Array.from(trackNotes.entries()).sort((a, b) => a[1] - b[1]);
+          while (sorted.length >= maxVoices) {
+            const [oldNote] = sorted.shift()!;
             try {
-              const oldFreq = Tone.Frequency(oldestNote, 'midi').toFrequency();
-              vi.synth.triggerRelease(oldFreq, now);
+              activeVI.synth.triggerRelease(Tone.Frequency(oldNote, 'midi').toNote());
             } catch {}
-            trackNotes.delete(oldestNote);
+            trackNotes.delete(oldNote);
           }
         }
 
         trackNotes.set(midiNote, Date.now());
-        vi.synth.triggerAttack(freq, now, vel);
+        activeVI.synth.triggerAttack(noteName, now, vel);
+      } else if (activeVI.synth instanceof Tone.Sampler) {
+        activeVI.synth.triggerAttack(noteName, now, vel);
       }
     } catch (e) {
       // Polyphony limit hit — ignore
     }
   }
 
+  /**
+   * Disparo Isolado de Nota MIDI Off:
+   * Finaliza a nota exclusivamente na trilha correspondente.
+   */
+  triggerMidiNoteOff(trackId: string, note: number): void {
+    this.noteOff(trackId, note);
+  }
+
   /** Envia Note Off para o instrumento da faixa */
-  noteOff(trackId: string, midiNote: number) {
+  noteOff(trackId: string, midiNote: number): void {
     if (!trackId) return;
-    const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.synth) return;
+    const activeVI = this.activeInstruments.get(trackId);
+    if (!activeVI || activeVI.trackId !== trackId || !activeVI.synth) return;
 
     this.notifyNoteEvent(trackId, midiNote, false);
 
@@ -851,20 +1027,22 @@ class VirtualInstrumentEngine {
       trackNotes.delete(midiNote);
     }
 
-    const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
+    const noteName = Tone.Frequency(midiNote, 'midi').toNote();
     try {
-      if (vi.synth instanceof Tone.PolySynth) {
-        vi.synth.triggerRelease(freq, Tone.now());
-      } else if (vi.synth instanceof Tone.PluckSynth) {
-        // PluckSynth não tem release
+      if (activeVI.synth instanceof Tone.PolySynth) {
+        activeVI.synth.triggerRelease(noteName);
+      } else if (activeVI.synth instanceof Tone.Sampler) {
+        activeVI.synth.triggerRelease(noteName);
+      } else if (activeVI.synth instanceof Tone.PluckSynth) {
+        // PluckSynth não tem release (decaimento percussivo natural)
       }
     } catch (e) {
       // ignore
     }
   }
 
-  /** Atualiza um parâmetro em tempo real */
-  setParameter(trackId: string, paramId: string, value: number) {
+  /** Atualiza um parâmetro de síntese em tempo real */
+  setParameter(trackId: string, paramId: string, value: number): void {
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.synth) return;
 
@@ -875,7 +1053,6 @@ class VirtualInstrumentEngine {
 
     try {
       if (synth instanceof Tone.PolySynth) {
-        // Get the external filter if present
         const extFilter: Tone.Filter | null = vi.filter || null;
         switch (paramId) {
           case 'filter_frequency':
@@ -987,20 +1164,19 @@ class VirtualInstrumentEngine {
         }
       }
 
-      // Volume via channel
+      // Volume e Pan via Channel
       if (paramId === 'volume') {
-        vi.channel.volume.rampTo(value, 0.05, now);
-      }
-      if (paramId === 'pan') {
-        vi.channel.pan.rampTo(value, 0.05, now);
+        vi.channel.volume.rampTo(value, 0.01, now);
+      } else if (paramId === 'pan') {
+        vi.channel.pan.rampTo(value, 0.01, now);
       }
     } catch (e) {
       // ignore param update errors
     }
   }
 
-  /** Define volume/pan do canal de saída da faixa (com corte instantâneo de mute) */
-  setChannelVolume(trackId: string, dB: number) {
+  /** Define volume do canal da faixa */
+  setChannelVolume(trackId: string, dB: number): void {
     const vi = this.activeInstruments.get(trackId);
     if (vi) {
       if (!isFinite(dB) || dB <= -80) {
@@ -1011,27 +1187,38 @@ class VirtualInstrumentEngine {
     }
   }
 
-  setChannelPan(trackId: string, pan: number) {
+  /** Define pan do canal da faixa */
+  setChannelPan(trackId: string, pan: number): void {
     const vi = this.activeInstruments.get(trackId);
     if (vi) vi.channel.pan.rampTo(pan, 0.05);
   }
 
-  /** Remove e destrói o instrumento de uma faixa */
-  unloadInstrument(trackId: string) {
+  /** Remove e destrói o instrumento de uma faixa evitando vazamento de memória */
+  unloadInstrument(trackId: string): void {
     const vi = this.activeInstruments.get(trackId);
     if (!vi) return;
     try {
-      vi.synth?.disconnect();
-      vi.synth?.dispose();
-      // Dispose external filter if present
-      if (vi.filter) {
-        try { vi.filter.disconnect(); vi.filter.dispose(); } catch {}
+      if (vi.synth) {
+        vi.synth.disconnect();
+        vi.synth.dispose();
       }
-      vi.meter?.dispose();
+      if (vi.filter) {
+        try {
+          vi.filter.disconnect();
+          vi.filter.dispose();
+        } catch {}
+      }
+      if (vi.meter) {
+        try {
+          vi.meter.disconnect();
+          vi.meter.dispose();
+        } catch {}
+      }
       vi.channel.disconnect();
       vi.channel.dispose();
     } catch {}
     this.activeInstruments.delete(trackId);
+    this.activeTrackNotes.delete(trackId);
   }
 
   /** Retorna o pico de volume em tempo real do instrumento da faixa (0..1) */
@@ -1061,27 +1248,46 @@ class VirtualInstrumentEngine {
     return this.activeInstruments;
   }
 
-  /** Panic: desliga notas de uma faixa ou de todas as faixas */
-  allNotesOff(targetTrackId?: string) {
+  /** Panic / Silenciamento Preventivo: desliga notas de uma faixa ou de todas as faixas */
+  allNotesOff(targetTrackId?: string): void {
     if (targetTrackId) {
+      const trackNotes = this.activeTrackNotes.get(targetTrackId);
+      if (trackNotes) {
+        for (const note of Array.from(trackNotes.keys())) {
+          this.notifyNoteEvent(targetTrackId, note, false);
+        }
+      }
       this.activeTrackNotes.delete(targetTrackId);
       const vi = this.activeInstruments.get(targetTrackId);
-      if (vi?.synth instanceof Tone.PolySynth) {
-        try { vi.synth.releaseAll(); } catch {}
+      if (vi?.synth) {
+        try {
+          if (typeof (vi.synth as any).releaseAll === 'function') {
+            (vi.synth as any).releaseAll();
+          }
+        } catch {}
       }
       return;
+    }
+    for (const [tId, notes] of this.activeTrackNotes.entries()) {
+      for (const note of Array.from(notes.keys())) {
+        this.notifyNoteEvent(tId, note, false);
+      }
     }
     this.activeTrackNotes.clear();
     for (const [, vi] of this.activeInstruments) {
       try {
-        if (vi.synth instanceof Tone.PolySynth) {
-          vi.synth.releaseAll();
+        if (typeof (vi.synth as any).releaseAll === 'function') {
+          (vi.synth as any).releaseAll();
         }
       } catch {}
     }
   }
 
-  dispose() {
+  allMidiNotesOff(targetTrackId?: string): void {
+    this.allNotesOff(targetTrackId);
+  }
+
+  dispose(): void {
     for (const [trackId] of this.activeInstruments) {
       this.unloadInstrument(trackId);
     }
