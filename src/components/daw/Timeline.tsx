@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { AudioTrack, AudioClip, TrackGroup } from '../../types/daw';
+import { AudioTrack, AudioClip, TrackGroup, TimelineMarker } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
@@ -35,7 +35,10 @@ import {
   Pencil,
   Palette,
   Check,
-  X
+  X,
+  Layers,
+  Bookmark,
+  Layout
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
@@ -43,6 +46,7 @@ import { useDialog } from '../../context/DialogContext';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
+import { Toolbar, LayoutMode } from './Toolbar';
 
 export interface GroupInfo {
   id: string;
@@ -57,6 +61,8 @@ export type TimelineVisualItem =
 
 interface TimelineProps {
   tracks: AudioTrack[];
+  markers?: TimelineMarker[];
+  onUpdateMarkers?: (markers: TimelineMarker[]) => void;
   currentTime: number;
   bpm: number;
   selectedTrackId: string | null;
@@ -97,6 +103,26 @@ interface TimelineProps {
   onToggleRecord?: () => void;
   onChangeBpm?: (bpm: number) => void;
   onToggleMetronome?: () => void;
+  /** Grid visibility toggle — shows/hides bar & beat lines without disabling magnetic snapping */
+  isGridVisible?: boolean;
+  onToggleGrid?: () => void;
+  leftPanel?: React.ReactNode;
+  rightPanel?: React.ReactNode;
+
+  // ── Unified Studio Top Bar Props ──
+  projectName?: string;
+  midiDeviceCount?: number;
+  projectMode?: 'vs' | 'recording';
+  onBackToVS?: () => void;
+  onOpenAIMaster?: () => void;
+  onOpenExport?: () => void;
+  onOpenMedusaRouter?: () => void;
+  onOpenSettings?: () => void;
+  onOpenProfile?: () => void;
+  onGoHome?: () => void;
+  onOpenCompanionScanner?: () => void;
+  layoutMode?: LayoutMode;
+  onChangeLayout?: (mode: LayoutMode) => void;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -127,6 +153,8 @@ const MetronomeIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-
 
 export const Timeline: React.FC<TimelineProps> = ({
   tracks,
+  markers: propMarkers = [],
+  onUpdateMarkers,
   currentTime,
   bpm,
   selectedTrackId,
@@ -159,7 +187,174 @@ export const Timeline: React.FC<TimelineProps> = ({
   onToggleRecord,
   onChangeBpm,
   onToggleMetronome,
+  isGridVisible = true,
+  onToggleGrid,
+  leftPanel,
+  rightPanel,
+  // Studio Top Bar Props
+  projectName,
+  midiDeviceCount = 0,
+  projectMode,
+  onBackToVS,
+  onOpenAIMaster,
+  onOpenExport,
+  onOpenMedusaRouter,
+  onOpenSettings,
+  onOpenProfile,
+  onGoHome,
+  onOpenCompanionScanner,
+  layoutMode = 'standard',
+  onChangeLayout,
 }) => {
+  const { showAlert, showConfirm, showPrompt } = useDialog();
+
+  // ─── Timeline Section Markers State ──────────────────────────────────────────
+  const [internalMarkers, setInternalMarkers] = useState<TimelineMarker[]>(propMarkers);
+  useEffect(() => {
+    if (propMarkers && propMarkers.length > 0) {
+      setInternalMarkers(propMarkers);
+    }
+  }, [propMarkers]);
+
+  const activeMarkers = propMarkers && propMarkers.length > 0 ? propMarkers : internalMarkers;
+
+  const updateMarkersList = useCallback((newMarkers: TimelineMarker[]) => {
+    setInternalMarkers(newMarkers);
+    onUpdateMarkers?.(newMarkers);
+  }, [onUpdateMarkers]);
+
+  const handleMarkerTrackDoubleClick = (_e: React.MouseEvent<HTMLDivElement>) => {
+    // Double-click on the sticky marker lane is unreliable due to ruler mousedown capturing.
+    // Use the '+' button in the marker header or the track context menu instead.
+  };
+
+  /** Add a marker at the current playhead position — called from the left-panel '+' button */
+  const handleAddMarkerAtPlayhead = () => {
+    const count = activeMarkers.length + 1;
+    const defaultSection =
+      count === 1 ? 'Intro' :
+      count === 2 ? 'Verso' :
+      count === 3 ? 'Refrão' :
+      count === 4 ? 'Ponte' :
+      count === 5 ? 'Solo' : `Seção ${count}`;
+
+    showPrompt(
+      'Adicionar Marcador de Seção',
+      `Defina o nome da seção na posição ${currentTime.toFixed(1)}s:`,
+      defaultSection,
+      (name) => {
+        if (name && name.trim()) {
+          const newMarker: TimelineMarker = {
+            id: `marker-${Date.now()}`,
+            name: name.trim(),
+            time: currentTime,
+          };
+          const updated = [...activeMarkers, newMarker].sort((a, b) => a.time - b.time);
+          updateMarkersList(updated);
+        }
+      }
+    );
+  };
+
+  /** Add a marker at a specific time — called from track context menu */
+  const handleAddMarkerAtTime = (atTime: number) => {
+    const count = activeMarkers.length + 1;
+    const defaultSection =
+      count === 1 ? 'Intro' :
+      count === 2 ? 'Verso' :
+      count === 3 ? 'Refrão' :
+      count === 4 ? 'Ponte' :
+      count === 5 ? 'Solo' : `Seção ${count}`;
+
+    showPrompt(
+      'Adicionar Marcador de Seção',
+      `Defina o nome da seção na posição ${atTime.toFixed(1)}s:`,
+      defaultSection,
+      (name) => {
+        if (name && name.trim()) {
+          const newMarker: TimelineMarker = {
+            id: `marker-${Date.now()}`,
+            name: name.trim(),
+            time: atTime,
+          };
+          const updated = [...activeMarkers, newMarker].sort((a, b) => a.time - b.time);
+          updateMarkersList(updated);
+        }
+      }
+    );
+  };
+
+  const handleRemoveMarker = (markerId: string) => {
+    const updated = activeMarkers.filter((m) => m.id !== markerId);
+    updateMarkersList(updated);
+  };
+
+  const handleMarkerClick = (marker: TimelineMarker) => {
+    onSeek(marker.time);
+    audioEngine.onSeek?.(marker.time);
+  };
+
+  // ─── Take Lanes State & Promotion ─────────────────────────────────────────────
+  const [expandedTakeTrackIds, setExpandedTakeTrackIds] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    tracks.forEach((t) => {
+      if (t.takes && t.takes.length > 0) initial.add(t.id);
+    });
+    return initial;
+  });
+
+  const toggleTakeLanes = useCallback((trackId: string) => {
+    setExpandedTakeTrackIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackId)) {
+        next.delete(trackId);
+      } else {
+        next.add(trackId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handlePromoteTakeClip = useCallback((trackId: string, takeIdx: number, takeClip: AudioClip) => {
+    const track = tracks.find((t) => t.id === trackId);
+    if (!track) return;
+
+    onCommitHistory?.();
+
+    const clipStart = takeClip.startTime;
+    const clipEnd = takeClip.startTime + takeClip.duration;
+
+    const overlappingMainClips = track.clips.filter((c) => {
+      const cEnd = c.startTime + c.duration;
+      return c.startTime < clipEnd && cEnd > clipStart;
+    });
+
+    const currentTakes = track.takes ? [...track.takes] : [];
+    if (currentTakes[takeIdx]) {
+      const remainingTakeClips = currentTakes[takeIdx].filter((c) => c.id !== takeClip.id);
+      if (overlappingMainClips.length > 0) {
+        currentTakes[takeIdx] = [...remainingTakeClips, ...overlappingMainClips].sort((a, b) => a.startTime - b.startTime);
+      } else {
+        currentTakes[takeIdx] = remainingTakeClips;
+      }
+    }
+
+    const nonOverlappingMainClips = track.clips.filter((c) => !overlappingMainClips.includes(c));
+    const newMainClips = [...nonOverlappingMainClips, takeClip].sort((a, b) => a.startTime - b.startTime);
+
+    onUpdateTrack({
+      ...track,
+      clips: newMainClips,
+      takes: currentTakes,
+    });
+
+    showAlert(
+      'Take Promovido',
+      `O clipe "${takeClip.name}" foi promovido com sucesso para a linha principal da faixa!`,
+      'success'
+    );
+  }, [tracks, onCommitHistory, onUpdateTrack, showAlert]);
+
   // Transport time formatter
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -506,7 +701,6 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   }, [currentTime]);
 
-  const { showAlert, showConfirm, showPrompt } = useDialog();
 
   // Dragging Clips State
   const [draggingClip, setDraggingClip] = useState<{
@@ -1263,6 +1457,73 @@ function sliceAudioBuffer(
           );
         }
         break;
+      } else if (track.takes) {
+        let foundTake = false;
+        for (let tIdx = 0; tIdx < track.takes.length; tIdx++) {
+          const takeClipIndex = track.takes[tIdx].findIndex((c) => c.id === selectedClipId);
+          if (takeClipIndex >= 0) {
+            foundTake = true;
+            const clip = track.takes[tIdx][takeClipIndex];
+            const splitPoint = currentTime - clip.startTime;
+            if (splitPoint > 0.1 && splitPoint < clip.duration - 0.1) {
+              onCommitHistory?.();
+              let firstPeaks: number[] | undefined;
+              let secondPeaks: number[] | undefined;
+              if (clip.peaks && clip.peaks.length > 1) {
+                const ratio = splitPoint / clip.duration;
+                const splitIdx = Math.max(1, Math.min(clip.peaks.length - 1, Math.round(clip.peaks.length * ratio)));
+                firstPeaks = clip.peaks.slice(0, splitIdx);
+                secondPeaks = clip.peaks.slice(splitIdx);
+              }
+
+              let firstBuffer: AudioBuffer | undefined = clip.audioBuffer;
+              let secondBuffer: AudioBuffer | undefined = clip.audioBuffer;
+              let firstOffset = clip.offset;
+              let secondOffset = clip.offset + splitPoint;
+
+              if (clip.audioBuffer) {
+                try {
+                  firstBuffer = sliceAudioBuffer(clip.audioBuffer, clip.offset, splitPoint);
+                  secondBuffer = sliceAudioBuffer(clip.audioBuffer, clip.offset + splitPoint, clip.duration - splitPoint);
+                  firstOffset = 0;
+                  secondOffset = 0;
+                } catch (err) {
+                  console.warn('Erro ao particionar AudioBuffer no take', err);
+                }
+              }
+
+              const firstPart: AudioClip = {
+                ...clip,
+                id: `${clip.id}-take-part1-${Date.now()}`,
+                name: `${clip.name} (A)`,
+                duration: Number(splitPoint.toFixed(3)),
+                offset: firstOffset,
+                audioBuffer: firstBuffer,
+                peaks: firstPeaks,
+              };
+
+              const secondPart: AudioClip = {
+                ...clip,
+                id: `${clip.id}-take-part2-${Date.now()}`,
+                name: `${clip.name} (B)`,
+                startTime: Number(currentTime.toFixed(3)),
+                duration: Number((clip.duration - splitPoint).toFixed(3)),
+                offset: secondOffset,
+                audioBuffer: secondBuffer,
+                peaks: secondPeaks,
+              };
+
+              const newTakes = [...track.takes];
+              const newTakeClips = [...newTakes[tIdx]];
+              newTakeClips.splice(takeClipIndex, 1, firstPart, secondPart);
+              newTakes[tIdx] = newTakeClips;
+              onUpdateTrack({ ...track, takes: newTakes });
+              setSelectedClipId(secondPart.id);
+            }
+            break;
+          }
+        }
+        if (foundTake) break;
       }
     }
   };
@@ -1443,6 +1704,15 @@ function sliceAudioBuffer(
           e.preventDefault();
           handleSplitClip();
         }
+      } else if (!ctrl && !e.altKey && !e.metaKey && e.key >= '1' && e.key <= '9') {
+        // Marcadores de Seções da Timeline: Teclas 1 a 9 saltam instantaneamente o Playhead
+        const markerIdx = parseInt(e.key, 10) - 1;
+        const targetMarker = activeMarkers[markerIdx];
+        if (targetMarker) {
+          e.preventDefault();
+          onSeek(targetMarker.time);
+          audioEngine.onSeek?.(targetMarker.time);
+        }
       } else if (e.key === 'Escape') {
         setSelectedClipId(null);
         setSelectedTrackIds(new Set()); // limpar multi-seleção
@@ -1454,7 +1724,7 @@ function sliceAudioBuffer(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm]);
+  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm, activeMarkers, onSeek]);
 
   // --- Audio Upload to Track ---
   const triggerAudioUpload = (trackId: string) => {
@@ -1559,359 +1829,78 @@ function sliceAudioBuffer(
         onChange={handleAudioFileInputChange}
       />
 
-      {/* ─── Unified DAW Toolbar: Transport + Edit Controls ─── */}
-      <div className="h-11 bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800/80 px-3 flex items-center justify-between z-20 text-zinc-300">
-        {/* Left Section: Transport + History + Edit Tools + Anchors */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-
-          {/* ── Transport Group ── */}
-          <div className="flex items-center gap-1.5">
-            {/* Time display — updated via DOM ref to avoid React re-renders on every RAF tick */}
-            <div
-              ref={timeDisplayRef}
-              className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 font-mono text-xs font-bold text-emerald-400 tracking-wider shadow-inner"
-            >
-              {formatTime(currentTime)}
-            </div>
-
-            {/* Play / Stop / Record / Navigation */}
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 shadow-inner gap-0.5">
-              <button
-                onClick={handleGoToStart}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
-                title="Voltar ao Início da Timeline (Home)"
-              >
-                <SkipBack className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                onClick={onStop}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
-                title="Parar (Stop / Esc)"
-              >
-                <Square className="w-3.5 h-3.5" />
-              </button>
-
-              {isPlaying ? (
-                <button
-                  onClick={onPause}
-                  className="p-1.5 rounded-lg bg-emerald-700 text-white shadow-md hover:bg-emerald-600 transition-all"
-                  title="Pausar"
-                >
-                  <Pause className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  onClick={onPlay}
-                  className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-md hover:bg-emerald-500 transition-all shadow-emerald-950/40"
-                  title="Reproduzir (Play / Espaço)"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                </button>
-              )}
-
-              <button
-                onClick={onToggleRecord}
-                className={`p-1.5 rounded-lg transition-all ${
-                  isRecording
-                    ? 'bg-rose-600 text-white animate-pulse shadow-lg shadow-rose-600/30'
-                    : 'text-zinc-300 hover:text-rose-400 hover:bg-zinc-800'
-                }`}
-                title="Gravar Microfone na Faixa Armada"
-              >
-                <Circle className={`w-3.5 h-3.5 ${isRecording ? 'fill-current' : ''}`} />
-              </button>
-
-              <button
-                onClick={handleGoToEnd}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
-                title="Ir ao Final da Timeline (End)"
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* BPM */}
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 gap-1">
-              <span className="text-[9px] font-black text-zinc-400 uppercase tracking-wider">BPM</span>
-              <input
-                type="number"
-                min="40"
-                max="240"
-                value={bpm}
-                onChange={(e) => onChangeBpm?.(Number(e.target.value))}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-                className="w-10 bg-transparent text-xs font-mono font-bold text-white outline-none text-center"
-              />
-            </div>
-
-            {/* Metronome */}
-            <button
-              onClick={onToggleMetronome}
-              className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all ${
-                isMetronomeActive
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm shadow-cyan-950/40'
-                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white hover:bg-zinc-800'
-              }`}
-              title="Ligar/Desligar Metrônomo"
-            >
-              <MetronomeIcon className="w-3.5 h-3.5" />
-              {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
-            </button>
-
-            {/* Loop Toggle */}
-            <button
-              onClick={() => setIsLoopActive((v) => !v)}
-              className={`px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all ${
-                isLoopActive
-                  ? 'bg-violet-500/20 text-violet-300 border-violet-500/50 shadow-sm shadow-violet-950/40'
-                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:text-white hover:bg-zinc-800'
-              }`}
-              title={isLoopActive ? 'Loop ativo — clique para desativar' : 'Ativar Loop (região selecionável na régua)'}
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="flex-shrink-0">
-                <path d="M2 8C2 4.69 4.69 2 8 2c2.07 0 3.9.99 5.07 2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
-                <path d="M14 8c0 3.31-2.69 6-6 6-2.07 0-3.9-.99-5.07-2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
-                <polyline points="11,1 13.5,3 11,5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="5,11 2.5,13 5,15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-              {isLoopActive && <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />}
-            </button>
-
-          </div>
-
-          <div className="h-4 w-px bg-zinc-800 mx-0.5" />
-          {/* History Group: Undo / Redo / Save */}
-          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
-            <button
-              onClick={onUndo}
-              disabled={!canUndo}
-              className="p-1.5 rounded-md text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-              title="Desfazer (Ctrl+Z)"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={onRedo}
-              disabled={!canRedo}
-              className="p-1.5 rounded-md text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-              title="Refazer (Ctrl+Y)"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-            <div className="h-3 w-px bg-zinc-800 mx-0.5" />
-            <button
-              onClick={onSave}
-              className="px-2 py-1 rounded-md text-xs font-semibold text-zinc-200 hover:text-white hover:bg-zinc-800 flex items-center gap-1.5 transition-colors"
-              title="Salvar Projeto (Ctrl+S)"
-            >
-              <Save className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden md:inline">Salvar</span>
-            </button>
-          </div>
-
-          <div className="h-4 w-px bg-zinc-800/80 mx-0.5 hidden sm:block" />
-
-          {/* Edit Tools Group: Split / Delete */}
-          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
-            <button
-              onClick={handleSplitClip}
-              disabled={!selectedClipId}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                selectedClipId
-                  ? 'text-zinc-100 hover:text-white hover:bg-zinc-800'
-                  : 'text-zinc-500/50 cursor-not-allowed'
-              }`}
-              title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
-            >
-              <Scissors className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Cortar</span>
-            </button>
-
-            <button
-              onClick={handleDeleteClip}
-              disabled={!selectedClipId}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                selectedClipId
-                  ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-950/30'
-                  : 'text-zinc-500/50 cursor-not-allowed'
-              }`}
-              title="Excluir Bloco Selecionado (Del)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Excluir</span>
-            </button>
-          </div>
-
-          {/* Alignment & Anchors Group */}
-          <div className="flex items-center bg-zinc-900/90 rounded-lg p-0.5 border border-zinc-800 shadow-xs">
-            <button
-              onClick={handleSnapToPreviousClip}
-              disabled={!selectedClipId}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                selectedClipId
-                  ? 'text-cyan-300 hover:text-white hover:bg-zinc-800'
-                  : 'text-zinc-500/50 cursor-not-allowed'
-              }`}
-              title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
-            >
-              <Anchor className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Colar Anterior</span>
-            </button>
-
-            <button
-              onClick={handleSnapToPlayhead}
-              disabled={!selectedClipId}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                selectedClipId
-                  ? 'text-neutral-200 hover:text-white hover:bg-neutral-800'
-                  : 'text-neutral-400/50 cursor-not-allowed'
-              }`}
-              title="Alinhar início do bloco selecionado com o marcador"
-            >
-              <MoveRight className="w-3.5 h-3.5 text-rose-400" />
-              <span className="hidden lg:inline">No Marcador</span>
-            </button>
-
-            <div className="h-3 w-px bg-neutral-800 mx-0.5" />
-
-            <button
-              onClick={() => setIsSnapEnabled(!isSnapEnabled)}
-              className={`px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                isSnapEnabled
-                  ? 'bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
-                  : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800'
-              }`}
-              title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
-            >
-              <Magnet className={`w-3.5 h-3.5 ${isSnapEnabled ? 'text-cyan-400' : 'text-neutral-400'}`} />
-              <span className="hidden md:inline">Snap</span>
-              {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Right Section: Zoom & Track Management */}
-        <div className="flex items-center gap-2">
-          {/* Zoom Group */}
-          <div className="flex items-center bg-neutral-900/90 rounded-lg p-0.5 border border-neutral-800 shadow-xs">
-            {/* Horizontal Zoom */}
-            <div className="flex items-center px-1">
-              <span className="text-[10px] font-mono text-neutral-500 font-bold mr-1">H</span>
-              <button
-                onClick={handleZoomOut}
-                disabled={pixelsPerSecond <= 8}
-                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
-                title="Reduzir Zoom Horizontal"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <span
-                onDoubleClick={handleResetZoom}
-                className="text-[10px] font-mono text-neutral-300 w-10 text-center select-none cursor-pointer hover:text-white"
-                title="Duplo clique para 100%"
-              >
-                {Math.round((pixelsPerSecond / 40) * 100)}%
-              </span>
-              <button
-                onClick={handleZoomIn}
-                disabled={pixelsPerSecond >= 350}
-                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
-                title="Aumentar Zoom Horizontal (ou Ctrl+Scroll / Scroll na régua)"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="h-3.5 w-px bg-neutral-800 mx-0.5" />
-
-            {/* Vertical Track Height Control (Grid Zoom) */}
-            <div className="flex items-center gap-0.5 px-1 py-0.5 bg-neutral-900 border border-neutral-800 rounded-lg shadow-inner" title="Ajustar Altura das Faixas na Grade">
-              <MoveVertical className="w-3 h-3 text-neutral-400 mx-0.5" />
-              <button
-                onClick={handleTrackHeightZoomOut}
-                disabled={defaultTrackHeight <= 64}
-                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
-                title="Reduzir Altura das Faixas (V-)"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <span
-                onDoubleClick={() => {
-                  setDefaultTrackHeight(96);
-                  setTrackHeights({});
-                }}
-                className="text-[10px] font-mono text-neutral-300 w-8 text-center select-none cursor-pointer hover:text-white"
-                title="Duplo clique para redefinir para 96px"
-              >
-                {defaultTrackHeight}
-              </span>
-              <button
-                onClick={handleTrackHeightZoomIn}
-                disabled={defaultTrackHeight >= 200}
-                className="p-1 rounded text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
-                title="Aumentar Altura das Faixas (V+)"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="h-4 w-px bg-neutral-800 mx-0.5 hidden sm:block" />
-
-          {/* Clipboard indicator */}
-          {clipboardClip && (
-            <div
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[10px] font-mono"
-              title={`Área de transferência: "${clipboardClip.clip.name}" — Ctrl+V para colar`}
-            >
-              <Clipboard className="w-3 h-3" />
-              <span className="hidden md:inline truncate max-w-[80px]">{clipboardClip.clip.name}</span>
-            </div>
-          )}
-
-          {/* Create Track Group Button */}
-          <button
-            onClick={handleCreateGroup}
-            className="px-3 py-1.5 bg-violet-600/30 hover:bg-violet-600/50 text-violet-200 border border-violet-500/40 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-xs transition-colors"
-            title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
-          >
-            <FolderPlus className="w-3.5 h-3.5 text-violet-400" />
-            <span className="hidden sm:inline">Criar Grupo</span>
-          </button>
-
-          {/* Add Track Button (Minimalist & Sleek) */}
-          <button
-            onClick={() => {
-              setAddTrackModalMode('track');
-              setAddTrackTargetGroupId(undefined);
-              setIsAddTrackOpen(true);
-            }}
-            className="px-3 py-1.5 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 border border-indigo-400/20 shadow-xs transition-colors cursor-pointer"
-            title="Adicionar Nova Faixa"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Nova Faixa</span>
-          </button>
-
-          {/* Keyboard Shortcuts Button */}
-          <button
-            onClick={() => setShowShortcuts((v) => !v)}
-            className={`p-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-              showShortcuts
-                ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
-                : 'bg-neutral-900 text-neutral-500 border-neutral-800 hover:text-neutral-200'
-            }`}
-            title="Atalhos de teclado (?)"
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+      {/* ─── Unified Studio Top Bar ─── */}
+      <Toolbar
+        projectName={projectName}
+        midiDeviceCount={midiDeviceCount}
+        projectMode={projectMode}
+        onBackToVS={onBackToVS}
+        onOpenAIMaster={onOpenAIMaster}
+        onOpenExport={onOpenExport}
+        onOpenMedusaRouter={onOpenMedusaRouter}
+        onSaveProject={onSave}
+        onOpenSettings={onOpenSettings}
+        onOpenProfile={onOpenProfile}
+        onGoHome={onGoHome}
+        onOpenCompanionScanner={onOpenCompanionScanner}
+        layoutMode={layoutMode}
+        onChangeLayout={onChangeLayout}
+        currentTime={currentTime}
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onToggleRecord={onToggleRecord}
+        bpm={bpm}
+        onChangeBpm={onChangeBpm}
+        isMetronomeActive={isMetronomeActive}
+        onToggleMetronome={onToggleMetronome}
+        onSeek={onSeek}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        isLoopActive={isLoopActive}
+        onToggleLoop={() => setIsLoopActive((v) => !v)}
+        // Clip edit tools & snapping
+        selectedClipId={selectedClipId}
+        onSplitClip={handleSplitClip}
+        onDeleteClip={handleDeleteClip}
+        onSnapToPreviousClip={handleSnapToPreviousClip}
+        onSnapToPlayhead={handleSnapToPlayhead}
+        isSnapEnabled={isSnapEnabled}
+        onToggleSnap={() => setIsSnapEnabled((v) => !v)}
+        // Zoom & View
+        pixelsPerSecond={pixelsPerSecond}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onResetZoom={handleResetZoom}
+        defaultTrackHeight={defaultTrackHeight}
+        onTrackHeightZoomIn={handleTrackHeightZoomIn}
+        onTrackHeightZoomOut={handleTrackHeightZoomOut}
+        onResetTrackHeight={() => {
+          setDefaultTrackHeight(96);
+          setTrackHeights({});
+        }}
+        isGridVisible={isGridVisible}
+        onToggleGrid={onToggleGrid}
+        // Track Management
+        clipboardClip={clipboardClip}
+        onCreateGroup={handleCreateGroup}
+        onAddTrack={() => {
+          setAddTrackModalMode('track');
+          setAddTrackTargetGroupId(undefined);
+          setIsAddTrackOpen(true);
+        }}
+        showShortcuts={showShortcuts}
+        onToggleShortcuts={() => setShowShortcuts((v) => !v)}
+      />
 
       {/* Main Timeline Viewport */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden min-h-0">
+        {leftPanel}
+
         {/* Left: Track Headers Column */}
         <div
           style={{ width: `${trackHeaderWidth}px` }}
@@ -1932,6 +1921,24 @@ function sliceAudioBuffer(
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
+          </div>
+
+          {/* Section Markers Lane Left Header (20px high in Zinc) */}
+          <div className="h-5 bg-zinc-950 border-b border-zinc-900 flex items-center justify-between px-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider select-none flex-shrink-0">
+            <span className="flex items-center gap-1.5">
+              <Bookmark className="w-2.5 h-2.5 text-zinc-400" />
+              <span>Marcadores</span>
+            </span>
+            <div className="flex items-center gap-1">
+              <span className="text-[8px] text-zinc-600 font-bold">1–9</span>
+              <button
+                onClick={handleAddMarkerAtPlayhead}
+                className="ml-1 w-4 h-4 flex items-center justify-center rounded bg-zinc-800 hover:bg-indigo-600/60 border border-zinc-700 hover:border-indigo-500/60 text-zinc-400 hover:text-white transition-all"
+                title="Adicionar marcador na posição atual do playhead (ou duplo clique na lane)"
+              >
+                <Plus className="w-2.5 h-2.5" />
+              </button>
+            </div>
           </div>
 
           {/* Track Headers List — synchronized scroll with timeline lanes */}
@@ -2154,57 +2161,77 @@ function sliceAudioBuffer(
               const h = getTrackHeight(track.id);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
-                <div
-                  key={track.id}
-                  style={{ height: `${h}px` }}
-                  className={`track-header-item relative flex flex-col justify-between transition-all ${
-                    dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
-                  }`}
-                  onDragOver={(e) => handleTrackDragOver(e, track.id)}
-                  onDrop={(e) => handleTrackDrop(e, track.id)}
-                  onDragEnd={handleTrackDragEnd}
-                >
-                  {/* Left indicator for grouped tracks */}
-                  {item.isInGroup && (
-                    <div
-                      className="absolute left-0 top-0 bottom-0 w-1 z-10 pointer-events-none"
-                      style={{ backgroundColor: item.group?.color || '#8b5cf6' }}
-                    />
-                  )}
-                  {/* Drag-over indicator bar */}
-                  {dragOverTrackId === track.id && (
-                    <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
-                  )}
-                  <div className="w-full h-full min-h-0 overflow-hidden">
-                    <TrackHeader
-                      track={track}
-                      height={h}
-                      isSelected={isTrackSelected}
-                      isDragging={dragSrcIdRef.current === track.id}
-                      onSelect={(e) => handleTrackClick(e, track.id)}
-                      onUpdateTrack={onUpdateTrack}
-                      onDeleteTrack={onDeleteTrack}
-                      onOpenPlugins={onOpenPlugins}
-                      onOpenVI={onOpenVI}
-                      onContextMenu={handleOpenContextMenu}
-                      onDragStart={handleTrackDragStart}
-                      isActive={isPlaying || isRecording}
-                    />
-                  </div>
-                  {/* Track Height Resize Handle (específico para esta faixa) */}
+                <React.Fragment key={track.id}>
                   <div
-                    onMouseDown={(e) => handleTrackResizeMouseDown(e, track.id)}
-                    onDoubleClick={() => setTrackHeights((prev) => {
-                      const next = { ...prev };
-                      delete next[track.id];
-                      return next;
-                    })}
-                    className="absolute -bottom-1 left-0 right-0 h-2 cursor-row-resize flex items-center justify-center transition-colors group z-20 hover:bg-indigo-500/40"
-                    title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
+                    style={{ height: `${h}px` }}
+                    className={`track-header-item relative flex flex-col justify-between transition-all ${
+                      dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
+                    }`}
+                    onDragOver={(e) => handleTrackDragOver(e, track.id)}
+                    onDrop={(e) => handleTrackDrop(e, track.id)}
+                    onDragEnd={handleTrackDragEnd}
                   >
-                    <div className="w-10 h-0.5 rounded-full bg-transparent group-hover:bg-indigo-400 transition-colors" />
+                    {/* Left indicator for grouped tracks */}
+                    {item.isInGroup && (
+                      <div
+                        className="absolute left-0 top-0 bottom-0 w-1 z-10 pointer-events-none"
+                        style={{ backgroundColor: item.group?.color || '#8b5cf6' }}
+                      />
+                    )}
+                    {/* Drag-over indicator bar */}
+                    {dragOverTrackId === track.id && (
+                      <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
+                    )}
+                    <div className="w-full h-full min-h-0 overflow-hidden">
+                      <TrackHeader
+                        track={track}
+                        height={h}
+                        isSelected={isTrackSelected}
+                        isDragging={dragSrcIdRef.current === track.id}
+                        onSelect={(e) => handleTrackClick(e, track.id)}
+                        onUpdateTrack={onUpdateTrack}
+                        onDeleteTrack={onDeleteTrack}
+                        onOpenPlugins={onOpenPlugins}
+                        onOpenVI={onOpenVI}
+                        onContextMenu={handleOpenContextMenu}
+                        onDragStart={handleTrackDragStart}
+                        isActive={isPlaying || isRecording}
+                        takesCount={track.takes?.length}
+                        isTakesExpanded={expandedTakeTrackIds.has(track.id)}
+                        onToggleTakes={() => toggleTakeLanes(track.id)}
+                      />
+                    </div>
+                    {/* Track Height Resize Handle (específico para esta faixa) */}
+                    <div
+                      onMouseDown={(e) => handleTrackResizeMouseDown(e, track.id)}
+                      onDoubleClick={() => setTrackHeights((prev) => {
+                        const next = { ...prev };
+                        delete next[track.id];
+                        return next;
+                      })}
+                      className="absolute -bottom-1 left-0 right-0 h-2 cursor-row-resize flex items-center justify-center transition-colors group z-20 hover:bg-indigo-500/40"
+                      title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
+                    >
+                      <div className="w-10 h-0.5 rounded-full bg-transparent group-hover:bg-indigo-400 transition-colors" />
+                    </div>
                   </div>
-                </div>
+
+                  {/* Secondary Take Lanes Sub-Headers in Left Column */}
+                  {expandedTakeTrackIds.has(track.id) && track.takes?.map((takeClips, takeIdx) => (
+                    <div
+                      key={`take-hdr-${track.id}-${takeIdx}`}
+                      style={{ height: '36px' }}
+                      className="border-b border-dashed border-zinc-900/60 bg-zinc-950/70 flex items-center justify-between px-3 text-[9px] font-mono text-zinc-400 select-none flex-shrink-0"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-zinc-600 flex-shrink-0" />
+                        <span className="font-semibold text-zinc-300 truncate">Take {takeIdx + 1}</span>
+                        <span className="text-[8px] text-zinc-600">({takeClips.length})</span>
+                      </div>
+                      <span className="text-[8px] text-zinc-600 font-mono">Secundária</span>
+                    </div>
+                  ))}
+                </React.Fragment>
               );
             })}
             {/* Empty zone: right-click hint */}
@@ -2339,6 +2366,34 @@ function sliceAudioBuffer(
             </div>
           </div>
 
+          {/* Section Markers Lane (20px high in Zinc) */}
+          <div
+            className="h-5 bg-zinc-950 border-b border-zinc-900 sticky top-8 z-20 relative select-none cursor-default flex-shrink-0 overflow-hidden"
+            style={{ width: `${timelineWidth}px` }}
+            title="Use o botão '+' no painel esquerdo ou o menu de contexto da faixa para adicionar marcadores"
+          >
+            {activeMarkers.map((marker, idx) => (
+              <div
+                key={marker.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMarkerClick(marker);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleRemoveMarker(marker.id);
+                }}
+                className="timeline-marker-badge absolute top-0.5 bottom-0.5 bg-zinc-900 border border-zinc-850 text-zinc-300 font-mono text-[9px] px-1.5 py-0.5 rounded cursor-pointer hover:border-zinc-700 hover:text-white flex items-center gap-1 shadow-xs transition-colors z-25 group"
+                style={{ left: `${marker.time * pixelsPerSecond}px` }}
+                title={`${marker.name} (${marker.time.toFixed(1)}s) — Atalho '${idx + 1}' para saltar | Botão direito para remover`}
+              >
+                <span className="text-[8px] font-bold text-zinc-500 group-hover:text-zinc-300">{idx + 1}.</span>
+                <span className="truncate max-w-[85px]">{marker.name}</span>
+              </div>
+            ))}
+          </div>
+
 
           {/* Track Lanes Container — Full height grid background */}
           <div
@@ -2347,42 +2402,44 @@ function sliceAudioBuffer(
             style={{ width: `${timelineWidth}px` }}
           >
             {/* Grid beat & bar lines background (Subtle dark gray vertical guide lines) */}
-            <div className="absolute inset-0 pointer-events-none min-h-full flex overflow-hidden">
-              {Array.from({ length: totalBars }).map((_, barIdx) => {
-                const xPos = barIdx * secondsPerBar * pixelsPerSecond;
-                const isEvenBar = barIdx % 2 === 0;
-                return (
-                  <React.Fragment key={barIdx}>
-                    {/* Alternate Bar Column Subtle Tint for visual depth */}
-                    {isEvenBar && (
-                      <div
-                        className="absolute top-0 bottom-0 bg-zinc-900/[0.22] pointer-events-none"
-                        style={{
-                          left: `${xPos}px`,
-                          width: `${secondsPerBar * pixelsPerSecond}px`,
-                        }}
-                      />
-                    )}
-                    {/* Major Bar Line (cinza escuro sutil) */}
-                    <div
-                      className="absolute top-0 bottom-0 border-l border-zinc-800/80 pointer-events-none z-0"
-                      style={{ left: `${xPos}px` }}
-                    />
-                    {/* Beat subdivisions within bar (cinza escuro suave) */}
-                    {Array.from({ length: beatsPerBar - 1 }).map((_, beatIdx) => {
-                      const beatX = xPos + (beatIdx + 1) * secondsPerBeat * pixelsPerSecond;
-                      return (
+            {(isGridVisible ?? true) && (
+              <div className="absolute inset-0 pointer-events-none min-h-full flex overflow-hidden">
+                {Array.from({ length: totalBars }).map((_, barIdx) => {
+                  const xPos = barIdx * secondsPerBar * pixelsPerSecond;
+                  const isEvenBar = barIdx % 2 === 0;
+                  return (
+                    <React.Fragment key={barIdx}>
+                      {/* Alternate Bar Column Subtle Tint for visual depth */}
+                      {isEvenBar && (
                         <div
-                          key={`beat-${barIdx}-${beatIdx}`}
-                          className="absolute top-0 bottom-0 border-l border-zinc-900/80 pointer-events-none z-0"
-                          style={{ left: `${beatX}px` }}
+                          className="absolute top-0 bottom-0 bg-zinc-900/[0.22] pointer-events-none"
+                          style={{
+                            left: `${xPos}px`,
+                            width: `${secondsPerBar * pixelsPerSecond}px`,
+                          }}
                         />
-                      );
-                    })}
-                  </React.Fragment>
-                );
-              })}
-            </div>
+                      )}
+                      {/* Major Bar Line (cinza escuro sutil) */}
+                      <div
+                        className="absolute top-0 bottom-0 border-l border-zinc-800/80 pointer-events-none z-0"
+                        style={{ left: `${xPos}px` }}
+                      />
+                      {/* Beat subdivisions within bar (cinza escuro suave) */}
+                      {Array.from({ length: beatsPerBar - 1 }).map((_, beatIdx) => {
+                        const beatX = xPos + (beatIdx + 1) * secondsPerBeat * pixelsPerSecond;
+                        return (
+                          <div
+                            key={`beat-${barIdx}-${beatIdx}`}
+                            className="absolute top-0 bottom-0 border-l border-zinc-900/80 pointer-events-none z-0"
+                            style={{ left: `${beatX}px` }}
+                          />
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Magnetic Anchor Guideline (Glowing Cyan Line when Snapped) */}
             {snapGuideX !== null && (
@@ -2502,9 +2559,9 @@ function sliceAudioBuffer(
               const waveformHeight = Math.max(20, h - 36);
               const isTrackSelected = selectedTrackIds.has(track.id) || (selectedTrackIds.size === 0 && track.id === selectedTrackId);
               return (
-                <div
-                  key={track.id}
-                  onClick={(e) => handleTrackClick(e, track.id)}
+                <React.Fragment key={track.id}>
+                  <div
+                    onClick={(e) => handleTrackClick(e, track.id)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -2650,7 +2707,59 @@ function sliceAudioBuffer(
                     />
                   )}
                 </div>
-              );
+
+                {/* Secondary Take Lanes (Histórico de Gravações Visuais) */}
+                {expandedTakeTrackIds.has(track.id) && track.takes?.map((takeClips, takeIdx) => (
+                  <div
+                    key={`take-lane-${track.id}-${takeIdx}`}
+                    style={{ height: '36px', width: `${timelineWidth}px` }}
+                    className="bg-zinc-950/40 border-t border-dashed border-zinc-900/60 p-1 relative select-none flex items-center overflow-hidden"
+                  >
+                    {takeClips.map((clip) => {
+                      const clipLeft = clip.startTime * pixelsPerSecond;
+                      const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
+                      const isClipSelected = clip.id === selectedClipId;
+                      return (
+                        <div
+                          key={clip.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedClipId(clip.id);
+                            onSelectTrack(track.id);
+                          }}
+                          className={`audio-clip-block group absolute top-1 bottom-1 rounded border border-zinc-850 bg-zinc-900/70 px-2 flex items-center justify-between cursor-pointer transition-all shadow-xs ${
+                            isClipSelected ? 'border-zinc-400 ring-1 ring-zinc-500 bg-zinc-800 text-white z-20' : 'hover:border-zinc-700 text-zinc-300'
+                          }`}
+                          style={{
+                            left: `${clipLeft}px`,
+                            width: `${clipWidth}px`,
+                          }}
+                          title={`${clip.name} (${clip.duration.toFixed(1)}s) - Clique para selecionar | Cortar (C)`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+                            <span className="text-[8px] font-mono text-zinc-400 group-hover:text-zinc-200 truncate">
+                              {clip.name}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlePromoteTakeClip(track.id, takeIdx, clip);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[8px] font-mono uppercase tracking-wider flex items-center gap-1 transition-all shadow-sm cursor-pointer ml-1"
+                            title="Promover este trecho gravado para a linha principal de áudio"
+                          >
+                            Promover
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </React.Fragment>
+            );
             })}
             {/* Empty zone spacer to match trackHeadersRef empty zone */}
             {tracks.length > 0 && (
@@ -2661,6 +2770,8 @@ function sliceAudioBuffer(
             )}
           </div>
         </div>
+
+        {rightPanel}
       </div>
 
       {/* Keyboard Shortcuts Overlay Panel */}
@@ -2780,6 +2891,7 @@ function sliceAudioBuffer(
             showAlert('Faixa(s) Movida(s)', `${targetIds.length > 1 ? `${targetIds.length} faixas foram movidas` : 'Faixa movida'} para o grupo "${groupName}".`, 'success');
           }}
           selectedCount={selectedTrackIds.has(contextMenuState.track.id) ? selectedTrackIds.size : 1}
+          onAddMarker={() => handleAddMarkerAtTime(currentTime)}
         />
       )}
 

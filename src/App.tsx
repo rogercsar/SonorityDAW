@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ProjectData, AudioTrack, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
+import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
 import { convertVSProjectToDAW } from './services/vsProjectService';
@@ -12,7 +12,7 @@ import { VSProjectsPage } from './components/vs/VSProjectsPage';
 import { RecordingProjectsPage } from './components/recording/RecordingProjectsPage';
 
 // DAW Studio Components
-import { Toolbar } from './components/daw/Toolbar';
+import { Toolbar, LayoutMode } from './components/daw/Toolbar';
 import { Timeline } from './components/daw/Timeline';
 import { Mixer } from './components/daw/Mixer';
 import { PluginRack } from './components/plugins/PluginRack';
@@ -149,6 +149,8 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMixerOpen, setIsMixerOpen] = useState(true);
   const [isMedusaRouterOpen, setIsMedusaRouterOpen] = useState(false);
+  const [isGridVisible, setIsGridVisible] = useState(true);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('standard');
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>({
     isOpen: false,
     mode: 'login',
@@ -443,14 +445,14 @@ export function App() {
       const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
       if (targetTrack) {
         const peaks = audioEngine.extractPeaks(buffer);
-        const takeIndex = (targetTrack.clips.length + 1).toString().padStart(2, '0');
+        const takeIndex = ((targetTrack.takes?.length || 0) + 1).toString().padStart(2, '0');
         const now = new Date();
         const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
         const clipTitle = targetTrack.instrument
           ? `rec_${targetTrack.instrument}_take_${takeIndex}.wav`
           : `audio_take_${takeIndex}_${timeTag}.wav`;
 
-        const newClip = {
+        const newClip: AudioClip = {
           id: `clip-rec-${Date.now()}`,
           trackId: targetTrack.id,
           name: clipTitle.toLowerCase(),
@@ -461,8 +463,28 @@ export function App() {
           audioUrl: blob ? URL.createObjectURL(blob) : undefined,
           peaks,
         };
+
+        const recEnd = recStart + buffer.duration;
+        // Identificar blocos que colidem/sobrepõem a nova gravação na raia principal
+        const overlappingClips = targetTrack.clips.filter((c) => {
+          const cEnd = c.startTime + c.duration;
+          return c.startTime < recEnd && cEnd > recStart;
+        });
+
+        let updatedClips = [...targetTrack.clips];
+        let updatedTakes = targetTrack.takes ? [...targetTrack.takes] : [];
+
+        if (overlappingClips.length > 0) {
+          // Empurra os clipes antigos colidentes para uma nova sub-raia (Take 1, Take 2...)
+          updatedTakes.push(overlappingClips);
+          const nonOverlapping = targetTrack.clips.filter((c) => !overlappingClips.includes(c));
+          updatedClips = [...nonOverlapping, newClip].sort((a, b) => a.startTime - b.startTime);
+        } else {
+          updatedClips = [...targetTrack.clips, newClip].sort((a, b) => a.startTime - b.startTime);
+        }
+
         const updatedTracks = project.tracks.map((t) =>
-          t.id === targetTrack.id ? { ...t, clips: [...t.clips, newClip] } : t
+          t.id === targetTrack.id ? { ...t, clips: updatedClips, takes: updatedTakes } : t
         );
         setProject((prev) => ({ ...prev, tracks: updatedTracks }));
       }
@@ -1173,7 +1195,7 @@ export function App() {
 
   return (
     <div
-      className={`h-screen w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${
+      className={`h-dvh w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${
         audioSettings.theme === 'light'
           ? 'theme-light'
           : audioSettings.theme === 'cyberpunk'
@@ -1183,71 +1205,124 @@ export function App() {
           : 'theme-reaper'
       }`}
     >
-      <Toolbar
-        projectName={project.name}
-        midiDeviceCount={midiDevices.length}
-        projectMode={project.projectMode}
-        onBackToVS={() => navigateTo('vs')}
-        onOpenAIMaster={() => setIsAIMasterOpen(true)}
-        onOpenExport={() => setIsExportOpen(true)}
-        onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
-        onSaveProject={handleSaveProject}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenProfile={() => navigateTo('profile')}
-        onGoHome={() => navigateTo('dashboard')}
-        onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
-      />
-
-      <Timeline
-        tracks={project.tracks}
-        trackGroups={project.trackGroups}
-        onUpdateTrackGroups={(groups) => setProject((prev) => ({ ...prev, trackGroups: groups }))}
-        currentTime={currentTime}
-        bpm={project.bpm}
-        selectedTrackId={selectedTrackId}
-        onSelectTrack={handleSelectTrack}
-        onUpdateTrack={handleUpdateTrack}
-        onUpdateTracks={handleUpdateTracks}
-        onDeleteTrack={handleDeleteTrack}
-        onDeleteTracks={handleDeleteTracks}
-        onDuplicateTrack={handleDuplicateTrack}
-        onAddTrackWithPreset={handleAddTrack}
-        onReorderTracks={handleReorderTracks}
-        onSeek={handleSeek}
-        onOpenPlugins={(track) => setActivePluginTrack(track)}
-        onOpenVI={(track) => setActiveVITrack(track)}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        canUndo={undoStack.length > 0}
-        canRedo={redoStack.length > 0}
-        onSave={handleSaveProject}
-        onCommitHistory={commitToHistory}
-        isPlaying={isPlaying}
-        isRecording={isRecording}
-        recordingStartTime={recordingStartTime}
-        isMetronomeActive={isMetronomeActive}
-        onPlay={handlePlay}
-        onPause={handlePause}
-        onStop={handleStop}
-        onToggleRecord={handleToggleRecord}
-        onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
-        onToggleMetronome={handleToggleMetronome}
-      />
-
-      {isMixerOpen && (
-        <Mixer
+      {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+        <Timeline
+          projectName={project.name}
+          midiDeviceCount={midiDevices.length}
+          projectMode={project.projectMode}
+          onBackToVS={() => navigateTo('vs')}
+          onOpenAIMaster={() => setIsAIMasterOpen(true)}
+          onOpenExport={() => setIsExportOpen(true)}
+          onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenProfile={() => navigateTo('profile')}
+          onGoHome={() => navigateTo('dashboard')}
+          onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
+          layoutMode={layoutMode}
+          onChangeLayout={setLayoutMode}
           tracks={project.tracks}
-          masterVolume={masterVolume}
-          onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+          markers={project.markers}
+          onUpdateMarkers={(markers) => setProject((prev) => ({ ...prev, markers }))}
+          trackGroups={project.trackGroups}
+          onUpdateTrackGroups={(groups) => setProject((prev) => ({ ...prev, trackGroups: groups }))}
+          currentTime={currentTime}
+          bpm={project.bpm}
           selectedTrackId={selectedTrackId}
           onSelectTrack={handleSelectTrack}
           onUpdateTrack={handleUpdateTrack}
+          onUpdateTracks={handleUpdateTracks}
+          onDeleteTrack={handleDeleteTrack}
+          onDeleteTracks={handleDeleteTracks}
+          onDuplicateTrack={handleDuplicateTrack}
+          onAddTrackWithPreset={handleAddTrack}
+          onReorderTracks={handleReorderTracks}
+          onSeek={handleSeek}
           onOpenPlugins={(track) => setActivePluginTrack(track)}
           onOpenVI={(track) => setActiveVITrack(track)}
-          onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          onSave={handleSaveProject}
+          onCommitHistory={commitToHistory}
+          isPlaying={isPlaying}
+          isRecording={isRecording}
+          recordingStartTime={recordingStartTime}
           isMetronomeActive={isMetronomeActive}
+          onPlay={handlePlay}
+          onPause={handlePause}
+          onStop={handleStop}
+          onToggleRecord={handleToggleRecord}
+          onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
+          onToggleMetronome={handleToggleMetronome}
+          isGridVisible={isGridVisible}
+          onToggleGrid={() => setIsGridVisible((v) => !v)}
+          leftPanel={
+            layoutMode === 'split-wings' && isMixerOpen ? (
+              <div className="w-56 flex-shrink-0 border-r border-zinc-900 overflow-hidden flex flex-col bg-zinc-950">
+                <Mixer
+                  tracks={project.tracks}
+                  masterVolume={masterVolume}
+                  onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+                  selectedTrackId={selectedTrackId}
+                  onSelectTrack={handleSelectTrack}
+                  onUpdateTrack={handleUpdateTrack}
+                  onOpenPlugins={(track) => setActivePluginTrack(track)}
+                  onOpenVI={(track) => setActiveVITrack(track)}
+                  onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+                  isMetronomeActive={isMetronomeActive}
+                />
+              </div>
+            ) : undefined
+          }
+          rightPanel={
+            (layoutMode === 'vertical-console' || layoutMode === 'split-wings') && isMixerOpen ? (
+              <div className={`flex-shrink-0 border-l border-zinc-900 overflow-hidden flex flex-col bg-zinc-950 ${
+                layoutMode === 'vertical-console' ? 'w-64' : 'w-48'
+              }`}>
+                {layoutMode === 'vertical-console' && (
+                  <Mixer
+                    tracks={project.tracks}
+                    masterVolume={masterVolume}
+                    onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+                    selectedTrackId={selectedTrackId}
+                    onSelectTrack={handleSelectTrack}
+                    onUpdateTrack={handleUpdateTrack}
+                    onOpenPlugins={(track) => setActivePluginTrack(track)}
+                    onOpenVI={(track) => setActiveVITrack(track)}
+                    onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+                    isMetronomeActive={isMetronomeActive}
+                    masterOnly
+                  />
+                )}
+                {layoutMode === 'split-wings' && (
+                  <div className="flex flex-col items-center justify-center h-full gap-2 text-[9px] font-mono text-zinc-600 uppercase tracking-widest">
+                    <span className="rotate-90 whitespace-nowrap text-indigo-500 font-bold">MASTER OUT</span>
+                  </div>
+                )}
+              </div>
+            ) : undefined
+          }
         />
-      )}
+
+        {/* BOTTOM MIXER — standard layout only */}
+        {layoutMode === 'standard' && isMixerOpen && (
+          <Mixer
+            tracks={project.tracks}
+            masterVolume={masterVolume}
+            onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+            selectedTrackId={selectedTrackId}
+            onSelectTrack={handleSelectTrack}
+            onUpdateTrack={handleUpdateTrack}
+            onOpenPlugins={(track) => setActivePluginTrack(track)}
+            onOpenVI={(track) => setActiveVITrack(track)}
+            onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+            isMetronomeActive={isMetronomeActive}
+          />
+        )}
+      </div>
+      {/* ── End Workspace ─────────────────────────────────────────────── */}
 
       {activePluginTrack && (
         <PluginRack

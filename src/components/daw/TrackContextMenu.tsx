@@ -14,7 +14,8 @@ import {
   Sparkles,
   FolderPlus,
   FolderMinus,
-  Folder
+  Folder,
+  Bookmark
 } from 'lucide-react';
 
 export interface ContextMenuPosition {
@@ -41,6 +42,7 @@ interface TrackContextMenuProps {
   existingGroups?: { id: string; name: string; color: string }[];
   onMoveToGroup?: (groupId: string, groupName: string, groupColor: string) => void;
   selectedCount?: number;
+  onAddMarker?: () => void;
 }
 
 const COLOR_OPTIONS = [
@@ -71,6 +73,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   existingGroups = [],
   onMoveToGroup,
   selectedCount = 1,
+  onAddMarker,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -134,6 +137,16 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
           <Copy className="w-3.5 h-3.5 text-cyan-400" />
           <span>Duplicar Faixa</span>
         </button>
+
+        {onAddMarker && (
+          <button
+            onClick={() => { onAddMarker(); onClose(); }}
+            className="w-full px-2 py-1 rounded-lg flex items-center gap-2.5 text-left text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60 transition-all cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Adicionar Marcador de Seção</span>
+          </button>
+        )}
 
         <button
           onClick={() => { onSplit(); onClose(); }}

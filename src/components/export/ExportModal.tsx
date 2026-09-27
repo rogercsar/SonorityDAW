@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
-import { Download, X, CheckCircle2, Loader2, Disc, CloudUpload } from 'lucide-react';
+import { encodeAudioBufferToMp3 } from '../../services/mp3EncoderService';
+import { Download, X, CheckCircle2, Loader2, Disc, CloudUpload, Cpu } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 
 interface ExportModalProps {
@@ -23,6 +24,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [exportType, setExportType] = useState<'master' | 'stems'>('master');
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [statusMessage, setStatusMessage] = useState('Processando via OfflineAudioContext...');
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [cloudUrl, setCloudUrl] = useState<string | null>(null);
   const [exportedFileName, setExportedFileName] = useState('');
@@ -32,6 +34,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handleStartExport = async () => {
     setIsExporting(true);
     setProgress(0);
+    setStatusMessage('Renderizando áudio master offline...');
     setDownloadUrl(null);
     setCloudUrl(null);
 
@@ -46,19 +49,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const renderedBuffer = await audioEngine.renderProjectOffline(
         tracks,
         maxTime,
-        (p) => setProgress(Math.round(p * 100))
+        (p) => {
+          setProgress(Math.round(p * 50));
+        }
       );
 
-      // Convert AudioBuffer to WAV Blob
-      const wavBlob = audioEngine.audioBufferToWavBlob(renderedBuffer);
-      const url = URL.createObjectURL(wavBlob);
+      let finalBlob: Blob;
+
+      if (format === 'mp3') {
+        setStatusMessage('Codificando MP3 320kbps via Web Worker...');
+        finalBlob = await encodeAudioBufferToMp3(renderedBuffer, (p) => {
+          setProgress(50 + Math.round(p * 50));
+        });
+      } else {
+        setStatusMessage('Gerando cabeçalhos WAV PCM 16-bit...');
+        finalBlob = audioEngine.audioBufferToWavBlob(renderedBuffer);
+        setProgress(100);
+      }
+
+      const url = URL.createObjectURL(finalBlob);
       const filename = `${projectName.toLowerCase().replace(/\s+/g, '_')}_final.${format}`;
 
       setDownloadUrl(url);
       setExportedFileName(filename);
 
       // Upload to Supabase Storage in the background
-      const uploadedCloudUrl = await uploadAudioToStorage(wavBlob, filename);
+      const uploadedCloudUrl = await uploadAudioToStorage(finalBlob, filename);
       if (uploadedCloudUrl) {
         setCloudUrl(uploadedCloudUrl);
       }
@@ -180,7 +196,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="flex justify-between text-xs font-mono text-zinc-400">
                 <span className="flex items-center gap-1.5 text-zinc-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
-                  Processando via OfflineAudioContext...
+                  {statusMessage}
                 </span>
                 <span className="text-zinc-200 font-bold">{progress}%</span>
               </div>

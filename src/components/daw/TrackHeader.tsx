@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
-import { Sliders, Mic, Trash2, Disc, MoreVertical, ChevronDown, GripVertical } from 'lucide-react';
+import { Sliders, Mic, Trash2, Disc, MoreVertical, ChevronDown, GripVertical, Layers } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 import { audioEngine } from '../../services/audioEngine';
 import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
@@ -23,6 +23,9 @@ interface TrackHeaderProps {
   height?: number;
   /** Pass `isPlaying || isRecording` — gates the analyser polling loop. */
   isActive?: boolean;
+  takesCount?: number;
+  isTakesExpanded?: boolean;
+  onToggleTakes?: () => void;
 }
 
 export const TrackHeader: React.FC<TrackHeaderProps> = ({
@@ -38,6 +41,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   onDragStart,
   height,
   isActive = false,
+  takesCount,
+  isTakesExpanded,
+  onToggleTakes,
 }) => {
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameVal, setNameVal] = useState(track.name);
@@ -338,6 +344,24 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               </div>
             )}
           </div>
+          {takesCount && takesCount > 0 ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleTakes?.();
+              }}
+              className={`px-1.5 py-0.5 rounded text-[8px] font-mono border transition-all flex items-center gap-1 cursor-pointer flex-shrink-0 ${
+                isTakesExpanded
+                  ? 'bg-zinc-800 text-zinc-200 border-zinc-700 shadow-sm'
+                  : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+              }`}
+              title={isTakesExpanded ? 'Ocultar raias de takes secundárias' : 'Exibir raias de takes secundárias'}
+            >
+              <Layers className="w-2.5 h-2.5" />
+              <span>Takes ({takesCount})</span>
+            </button>
+          ) : null}
           <button onClick={(e) => { e.stopPropagation(); if (onContextMenu) onContextMenu(e, track); }}
             className="p-0.5 rounded text-neutral-500 hover:text-white hover:bg-neutral-800 transition-colors" title="Ferramentas">
             <MoreVertical className="w-3 h-3" />

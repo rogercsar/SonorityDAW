@@ -889,6 +889,10 @@ export class AudioEngine {
     }
   }
 
+  public onSeek(time: number, tracks?: AudioTrack[]) {
+    this.seek(time, tracks);
+  }
+
   // --- Loop Controls ---
   public setLoop(enabled: boolean, start?: number, end?: number) {
     this.isLooping = enabled;

@@ -144,7 +144,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       setSelectedPresetId(preset.id);
       setParams(preset.params);
       virtualInstrumentEngine.loadInstrument(track.id, preset, preset.params);
-      const isDrum = preset.category === 'Percussão' || preset.category === 'Baterias' || preset.type === 'membrane' || preset.type === 'snare';
+      const isDrum = preset.category === 'Percussão' || preset.category === 'Baterias' || preset.category === 'drums';
       onUpdateTrack({
         ...track,
         viPresetId: preset.id,
@@ -264,9 +264,9 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
 
   // Decisão sobre exibir Pads ou Teclas
   const isDrumPreset =
-    activePreset.type === 'membrane' ||
-    activePreset.type === 'metalsynth' ||
-    activePreset.category === 'Percussão';
+    activePreset.category === 'Percussão' ||
+    activePreset.category === 'Baterias' ||
+    activePreset.category === 'drums';
 
   const showPads =
     controllerMode === 'pads' || (controllerMode === 'auto' && isDrumPreset);

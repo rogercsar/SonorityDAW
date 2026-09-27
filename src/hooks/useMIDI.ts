@@ -3,6 +3,22 @@ import { virtualInstrumentEngine } from '../services/virtualInstrumentEngine';
 import { audioEngine } from '../services/audioEngine';
 import { AudioTrack } from '../types/daw';
 
+// ─── MIDI Learn Map ───────────────────────────────────────────────────────────────────
+/**
+ * Maps a physical CC code to a DAW parameter target.
+ * Each entry in the array applies to all tracks with a matching deviceId (or 'all').
+ */
+export type MidiLearnTarget = 'volume' | 'pan';
+export interface MidiLearnEntry {
+  ccNumber: number;         // e.g. 7, 10, 74…
+  trackId: string;          // Target track ID
+  target: MidiLearnTarget;  // 'volume' or 'pan'
+}
+/** Global, mutable MIDI Learn map. Call setMidiLearnMap() to update from UI. */
+let midiLearnEntries: MidiLearnEntry[] = [];
+export function getMidiLearnEntries(): MidiLearnEntry[] { return midiLearnEntries; }
+export function setMidiLearnEntries(entries: MidiLearnEntry[]): void { midiLearnEntries = entries; }
+
 export interface MIDIDeviceInfo {
   id: string;
   name: string;
@@ -139,12 +155,70 @@ export function useMIDI(
 
     const handleMIDIMessage: MIDIMessageListener = (event: any, sourceDeviceId?: string) => {
       if (!event?.data || event.data.length < 2) return;
-      const [statusByte, note, velocity = 0] = event.data;
+      const [statusByte, data1, data2 = 0] = event.data;
 
       // Identifica o ID do dispositivo de hardware que gerou o sinal
       const deviceId: string | undefined = sourceDeviceId || event?.target?.id || undefined;
 
+      // ─── Control Change (CC) Handler ───────────────────────────────────────────────
       const command = statusByte & 0xf0;
+      if (command === 0xb0) {
+        const ccNumber = data1;
+        const ccValue  = data2;
+
+        if (ccNumber === 64) {
+          // ── CC64: Sustain Pedal ──
+          // Route to all armed tracks or to the currently selected track
+          const currentTracks = tracksRef.current || [];
+          const currentSelectedId = selectedTrackIdRef.current;
+
+          const targetTracks = currentTracks.filter((t) => {
+            if (t.isArmed) return true;
+            if (t.id === currentSelectedId) return true;
+            return false;
+          });
+
+          const isDown = ccValue >= 64;
+          if (targetTracks.length > 0) {
+            targetTracks.forEach((t) => {
+              virtualInstrumentEngine.setSustain(t.id, isDown);
+            });
+          } else if (currentSelectedId) {
+            // Fallback: apply to selected track even if not armed
+            virtualInstrumentEngine.setSustain(currentSelectedId, isDown);
+          }
+          return; // CC64 fully handled — skip Note On/Off logic below
+        }
+
+        // ── Other CCs: MIDI Learn ──
+        // Look for a mapping entry that matches this CC number
+        const matchingEntries = midiLearnEntries.filter((e) => e.ccNumber === ccNumber);
+        if (matchingEntries.length > 0) {
+          const normalizedValue = ccValue / 127; // 0.0 → 1.0
+          matchingEntries.forEach((entry) => {
+            if (entry.target === 'volume') {
+              // Map 0–1 to -60dB–0dB (log scale)
+              const db = normalizedValue <= 0 ? -Infinity : (normalizedValue - 1) * 60;
+              virtualInstrumentEngine.setChannelVolume(entry.trackId, db);
+              (audioEngine as any).setTrackVolume?.(entry.trackId, db);
+            } else if (entry.target === 'pan') {
+              // Map 0–1 to -1–1
+              const pan = (normalizedValue * 2) - 1;
+              virtualInstrumentEngine.setChannelPan(entry.trackId, pan);
+            }
+          });
+        }
+
+        // Forward CC to external callbacks if any are registered
+        if (onNoteOnRef.current) {
+          // not a note; do not fire note callbacks
+        }
+        return; // CC fully handled
+      }
+
+      // ─── Note On / Note Off Handler ───────────────────────────────────────────────
+      const note     = data1;
+      const velocity = data2;
       const isNoteOn = (command === 0x90 || statusByte === 0x90) && velocity > 0;
       const isNoteOff =
         command === 0x80 ||

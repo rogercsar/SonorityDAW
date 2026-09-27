@@ -32,6 +32,7 @@ export interface AudioTrack {
   groupName?: string; // Nome legível do grupo
   groupColor?: string; // Cor do grupo
   clips: AudioClip[];
+  takes?: AudioClip[][]; // Histórico de gravações passadas (Take Lanes)
   plugins: TrackPlugins;
 }
 
@@ -120,6 +121,13 @@ export interface TrackGroup {
   collapsed?: boolean;
 }
 
+export interface TimelineMarker {
+  id: string;
+  name: string;
+  time: number; // tempo em segundos na timeline
+  color?: string;
+}
+
 export interface ProjectData {
   id: string;
   userId?: string;
@@ -129,6 +137,7 @@ export interface ProjectData {
   duration: number; // timeline total duration in seconds
   tracks: AudioTrack[];
   trackGroups?: TrackGroup[];
+  markers?: TimelineMarker[]; // Marcadores de seções da timeline (Intro, Refrão, etc.)
   createdAt: string;
   updatedAt: string;
   projectMode?: 'vs' | 'recording'; // NEW: mode tag
