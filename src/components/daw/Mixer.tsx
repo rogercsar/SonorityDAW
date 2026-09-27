@@ -291,11 +291,10 @@ export const Mixer: React.FC<MixerProps> = ({
           <div className="flex items-center gap-1 flex-shrink-0">
             <button
               onClick={toggleLink}
-              className={`p-1 rounded text-[9px] font-bold border transition-all flex items-center gap-0.5 cursor-pointer ${
-                masterLinked
+              className={`p-1 rounded text-[9px] font-bold border transition-all flex items-center gap-0.5 cursor-pointer ${masterLinked
                   ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
                   : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
-              }`}
+                }`}
               title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
             >
               {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3 text-amber-400" />}
@@ -315,18 +314,17 @@ export const Mixer: React.FC<MixerProps> = ({
 
         {/* Console Body — auto-fitting and nicely proportioned */}
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 flex flex-col gap-2 justify-between">
-          
+
           {/* Digital Readout & Peak Meter Card */}
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-lg p-2 flex items-center justify-between flex-shrink-0 shadow-sm">
             <div className="flex flex-col">
               <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider">True Peak</span>
-              <span className={`font-mono text-xs font-bold ${
-                isOverload ? 'text-rose-400 animate-pulse font-black' : masterPeak > 0.79 ? 'text-amber-400' : 'text-emerald-400'
-              }`}>
+              <span className={`font-mono text-xs font-bold ${isOverload ? 'text-rose-400 animate-pulse font-black' : masterPeak > 0.79 ? 'text-amber-400' : 'text-emerald-400'
+                }`}>
                 {peakDb} dB
               </span>
             </div>
-            
+
             <div className="flex flex-col items-center">
               <span className="text-[8px] font-mono text-zinc-500 uppercase tracking-wider">Level</span>
               <span className="font-mono text-xs font-bold text-indigo-300">
@@ -359,11 +357,10 @@ export const Mixer: React.FC<MixerProps> = ({
                   handleMasterVolumeChange(0);
                 }
               }}
-              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                masterVolume === 0
+              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${masterVolume === 0
                   ? 'bg-rose-600 text-white border-rose-500 shadow-sm shadow-rose-950/50'
                   : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-white hover:bg-zinc-800'
-              }`}
+                }`}
               title="Silenciar Saída Master (Mute)"
             >
               <VolumeX className="w-2.5 h-2.5" />
@@ -378,11 +375,10 @@ export const Mixer: React.FC<MixerProps> = ({
                   handleMasterVolumeChange(0.1);
                 }
               }}
-              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                Math.abs(masterVolume - 0.1) < 0.02
+              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${Math.abs(masterVolume - 0.1) < 0.02
                   ? 'bg-amber-600 text-white border-amber-500 shadow-sm shadow-amber-950/50'
                   : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-white hover:bg-zinc-800'
-              }`}
+                }`}
               title="Diminuir saída em -20 dB (Dim)"
             >
               DIM
@@ -390,11 +386,10 @@ export const Mixer: React.FC<MixerProps> = ({
 
             <button
               onClick={toggleLink}
-              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                !masterLinked
+              className={`py-1 rounded text-[9px] font-mono font-black border transition-all cursor-pointer flex items-center justify-center gap-1 ${!masterLinked
                   ? 'bg-indigo-600 text-white border-indigo-500'
                   : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-white hover:bg-zinc-800'
-              }`}
+                }`}
               title={masterLinked ? "Modo Stereo Unificado" : "Modo Canais L/R Separados"}
             >
               {masterLinked ? 'STEREO' : 'SPLIT'}
@@ -403,7 +398,7 @@ export const Mixer: React.FC<MixerProps> = ({
 
           {/* Fader & Dual Meters Section — proportioned within available space, min 140px, max 300px */}
           <div className="flex-1 min-h-[140px] max-h-[300px] flex items-stretch justify-between p-2 bg-zinc-900/40 rounded-xl border border-zinc-800/80 shadow-inner relative gap-2">
-            
+
             {/* dB scale markings */}
             <div className="flex flex-col justify-between text-[7px] font-mono text-zinc-500 select-none py-1 uppercase flex-shrink-0">
               <span className="text-rose-400">+6</span>
@@ -429,7 +424,7 @@ export const Mixer: React.FC<MixerProps> = ({
                 <div className="absolute w-2 bg-zinc-950 rounded-full border border-zinc-800 pointer-events-none" style={{ top: '6px', bottom: '6px' }} />
                 {/* 0dB unity center tick line */}
                 <div className="absolute w-5 h-px bg-zinc-600 pointer-events-none" style={{ top: '33.33%' }} />
-                
+
                 <input
                   type="range"
                   min="0"
@@ -573,18 +568,16 @@ export const Mixer: React.FC<MixerProps> = ({
           <div className="flex items-center bg-zinc-900/80 rounded p-0.5 text-[9px] font-semibold text-zinc-400 border border-zinc-800">
             <button
               onClick={() => setViewMode('compact')}
-              className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-                viewMode === 'compact' ? 'bg-indigo-600 text-white font-bold' : 'hover:text-zinc-200'
-              }`}
+              className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${viewMode === 'compact' ? 'bg-indigo-600 text-white font-bold' : 'hover:text-zinc-200'
+                }`}
               title="Modo Compacto"
             >
               Compacto
             </button>
             <button
               onClick={() => setViewMode('standard')}
-              className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-                viewMode === 'standard' ? 'bg-indigo-600 text-white font-bold' : 'hover:text-zinc-200'
-              }`}
+              className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${viewMode === 'standard' ? 'bg-indigo-600 text-white font-bold' : 'hover:text-zinc-200'
+                }`}
               title="Modo Padrão"
             >
               Padrão
@@ -615,7 +608,7 @@ export const Mixer: React.FC<MixerProps> = ({
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`min-w-[88px] flex-1 max-w-[160px] flex-shrink-0 rounded-xl border flex flex-col p-1.5 transition-all cursor-pointer ${
+                className={`min-w-[102px] w-[138px] max-w-[162px] flex-shrink-0 rounded-xl border flex flex-col p-1.5 transition-all cursor-pointer ${
                   isSelected
                     ? isArmed
                       ? 'border-red-500/70 bg-red-950/20 ring-1 ring-red-500/50 shadow-xl shadow-red-950/40 z-10'
@@ -624,8 +617,8 @@ export const Mixer: React.FC<MixerProps> = ({
                 }`}
               >
                 {/* TRACK HEADER (Color, Name, FX, VI) */}
-                <div className="flex items-center justify-between border-b border-zinc-900 pb-1 mb-1 flex-shrink-0">
-                  <div className="flex items-center gap-1.5 overflow-hidden flex-1">
+                <div className="flex items-center justify-between border-b border-zinc-900 pb-1 mb-1 flex-shrink-0 gap-1">
+                  <div className="flex items-center gap-1.5 overflow-hidden flex-1 min-w-0">
                     <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: track.color }} />
                     <span className="text-[10px] font-bold text-zinc-100 truncate" title={track.name}>
                       {track.name}
@@ -818,13 +811,12 @@ export const Mixer: React.FC<MixerProps> = ({
               <div
                 key={track.id}
                 onClick={() => onSelectTrack(track.id)}
-                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${
-                  isSelected
+                className={`flex items-center gap-2 h-9 px-2 rounded-lg border flex-shrink-0 cursor-pointer transition-all ${isSelected
                     ? isArmed
                       ? 'border-red-500/70 bg-red-950/20 ring-1 ring-red-500/50 shadow-md shadow-red-950/30 z-10'
                       : 'border-indigo-500/50 bg-zinc-900/40 ring-1 ring-indigo-500/40 shadow-md shadow-indigo-950/30 z-10'
                     : 'border-zinc-900 bg-zinc-950 hover:border-zinc-800 opacity-95 hover:opacity-100'
-                }`}
+                  }`}
               >
                 {/* Cor e Nome */}
                 <div className="flex items-center gap-1.5 w-28 flex-shrink-0 overflow-hidden">
@@ -841,11 +833,10 @@ export const Mixer: React.FC<MixerProps> = ({
                       e.stopPropagation();
                       onOpenVI?.(track);
                     }}
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors cursor-pointer ${
-                      track.viPresetId
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors cursor-pointer ${track.viPresetId
                         ? 'bg-indigo-600 text-white border-indigo-400'
                         : 'bg-zinc-800 hover:bg-indigo-600 text-indigo-400 hover:text-white border-zinc-700/60'
-                    }`}
+                      }`}
                     title="Instrumentos Virtuais (Tone.js)"
                   >
                     VI
@@ -921,11 +912,10 @@ export const Mixer: React.FC<MixerProps> = ({
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isMuted: !track.isMuted });
                     }}
-                    className={`w-7 h-6 flex items-center justify-center rounded text-[9px] border transition-all cursor-pointer ${
-                      track.isMuted
+                    className={`w-7 h-6 flex items-center justify-center rounded text-[9px] border transition-all cursor-pointer ${track.isMuted
                         ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 font-bold'
                         : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-                    }`}
+                      }`}
                     title="Mute"
                   >
                     M
@@ -935,11 +925,10 @@ export const Mixer: React.FC<MixerProps> = ({
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
                     }}
-                    className={`w-7 h-6 flex items-center justify-center rounded text-[9px] border transition-all cursor-pointer ${
-                      track.isSoloed
+                    className={`w-7 h-6 flex items-center justify-center rounded text-[9px] border transition-all cursor-pointer ${track.isSoloed
                         ? 'bg-amber-500/20 text-amber-400 border-amber-500/30 font-bold'
                         : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-                    }`}
+                      }`}
                     title="Solo"
                   >
                     S
@@ -949,11 +938,10 @@ export const Mixer: React.FC<MixerProps> = ({
                       e.stopPropagation();
                       onUpdateTrack({ ...track, isArmed: !track.isArmed });
                     }}
-                    className={`w-7 h-6 flex items-center justify-center rounded border transition-all cursor-pointer ${
-                      track.isArmed
+                    className={`w-7 h-6 flex items-center justify-center rounded border transition-all cursor-pointer ${track.isArmed
                         ? 'bg-rose-600 text-white border-rose-500 animate-pulse'
                         : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-rose-400'
-                    }`}
+                      }`}
                     title="Rec"
                   >
                     <Circle className={`w-2.5 h-2.5 ${track.isArmed ? 'fill-current' : ''}`} />
@@ -1032,18 +1020,16 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
         <div className="flex items-center gap-1 flex-shrink-0">
           <button
             onClick={handleToggleMute}
-            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all cursor-pointer ${
-              isMuted ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 font-bold' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-            }`}
+            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all cursor-pointer ${isMuted ? 'bg-rose-500/20 text-rose-400 border-rose-500/30 font-bold' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
+              }`}
             title="Mute do Metrônomo"
           >
             M
           </button>
           <button
             onClick={handleToggleSolo}
-            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all cursor-pointer ${
-              isSoloed ? 'bg-amber-500/20 text-amber-400 border-amber-500/30 font-bold' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-            }`}
+            className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all cursor-pointer ${isSoloed ? 'bg-amber-500/20 text-amber-400 border-amber-500/30 font-bold' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
+              }`}
             title="Solo do Metrônomo"
           >
             S
@@ -1087,34 +1073,32 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
   }
 
   return (
-    <div className="w-28 flex flex-col justify-between p-2 rounded-xl border border-cyan-800/60 bg-gradient-to-b from-cyan-950/20 to-zinc-950 flex-shrink-0 shadow-lg select-none">
+    <div className="min-w-[102px] w-[138px] max-w-[162px] flex flex-col justify-between p-1.5 rounded-xl border border-cyan-800/60 bg-gradient-to-b from-cyan-950/20 to-zinc-950 flex-shrink-0 shadow-lg select-none">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-cyan-900/60 pb-1.5 mb-1.5 flex-shrink-0">
-        <div className="flex items-center gap-1.5 overflow-hidden flex-1">
-          <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
-          <span className="text-[11px] font-bold text-cyan-200 truncate">Metrônomo</span>
+      <div className="flex items-center justify-between border-b border-cyan-900/60 pb-1 mb-1 flex-shrink-0 gap-0.5">
+        <div className="flex items-center gap-1 overflow-hidden flex-1 min-w-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
+          <span className="text-[9.5px] font-bold text-cyan-200 truncate">Metrônomo</span>
         </div>
-        <span className="text-[7.5px] font-mono font-black px-1 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-          CLICK
+        <span className="text-[7px] font-mono font-black px-1 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+          CLK
         </span>
       </div>
 
       {/* Mute / Solo Buttons */}
-      <div className="flex items-center justify-center gap-1.5 mb-1.5 flex-shrink-0">
+      <div className="flex items-center justify-center gap-1 mb-1 flex-shrink-0">
         <button
           onClick={handleToggleMute}
-          className={`flex-1 py-1 rounded text-[9px] font-bold border transition-all cursor-pointer ${
-            isMuted ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-          }`}
+          className={`flex-1 py-0.5 rounded text-[8.5px] font-bold border transition-all cursor-pointer ${isMuted ? 'bg-rose-500/20 text-rose-400 border-rose-500/30' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
+            }`}
           title="Mute do Metrônomo"
         >
           M
         </button>
         <button
           onClick={handleToggleSolo}
-          className={`flex-1 py-1 rounded text-[9px] font-bold border transition-all cursor-pointer ${
-            isSoloed ? 'bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
-          }`}
+          className={`flex-1 py-0.5 rounded text-[8.5px] font-bold border transition-all cursor-pointer ${isSoloed ? 'bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-zinc-900/60 text-zinc-500 border-zinc-800 hover:text-zinc-200'
+            }`}
           title="Solo do Metrônomo"
         >
           S
@@ -1122,8 +1106,8 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
       </div>
 
       {/* PAN */}
-      <div className="flex items-center justify-between text-[9px] font-mono text-zinc-400 mb-1.5 bg-zinc-950/80 px-1.5 py-1 rounded border border-cyan-900/40 flex-shrink-0">
-        <span className="text-[8px] font-bold text-cyan-400">PAN</span>
+      <div className="flex items-center justify-between text-[8px] font-mono text-zinc-400 mb-1 bg-zinc-950/80 px-1 py-0.5 rounded border border-cyan-900/40 flex-shrink-0">
+        <span className="text-[7px] font-bold text-cyan-400">PAN</span>
         <input
           type="range"
           min="-1"
@@ -1132,12 +1116,12 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
           value={pan}
           onChange={(e) => handlePanChange(parseFloat(e.target.value))}
           onDoubleClick={() => handlePanChange(0)}
-          className="mixer-slider-cyan w-12 cursor-pointer"
+          className="mixer-slider-cyan w-8 cursor-pointer"
           title="Pan (Duplo clique para Centro)"
         />
         <span
-          className="font-bold text-cyan-300 w-6 text-right cursor-pointer hover:text-white"
-          onDoubleClick={() => handlePanChange(0)}
+          className="font-bold text-cyan-300 w-4 text-right cursor-pointer hover:text-white text-[7.5px]"
+          onDoubleClick={(e) => handlePanChange(0)}
           title="Duplo clique para Centro"
         >
           {pan === 0 ? 'C' : pan > 0 ? `R${Math.round(pan * 100)}` : `L${Math.abs(Math.round(pan * 100))}`}
@@ -1145,16 +1129,16 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
       </div>
 
       {/* VOLUME FADER */}
-      <div className="flex-1 flex items-center justify-between px-1 py-1 bg-zinc-950/60 rounded-lg border border-cyan-900/40 relative my-0.5">
-        <div className="flex flex-col justify-between h-24 text-[7px] font-mono text-zinc-500 select-none py-1">
+      <div className="flex-1 flex items-stretch justify-between px-0.5 py-1 bg-zinc-950/60 rounded-lg border border-cyan-900/40 relative my-0.5 min-h-0">
+        <div className="flex flex-col justify-between text-[6.5px] font-mono text-zinc-500 select-none py-0.5 pl-0.5">
           <span>+6</span><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-∞</span>
         </div>
         <div
-          className="relative h-24 flex items-center justify-center cursor-pointer"
+          className="relative flex-1 flex items-center justify-center cursor-pointer"
           onDoubleClick={() => handleVolChange(1.0)}
           title="Fader de Volume (Duplo clique para 0dB)"
         >
-          <div className="absolute w-1.5 h-20 bg-zinc-900 rounded-full border border-zinc-800 pointer-events-none" />
+          <div className="absolute w-1.5 bg-zinc-900 rounded-full border border-zinc-800 pointer-events-none" style={{ top: '4px', bottom: '4px' }} />
           <input
             type="range"
             min="0"
@@ -1162,13 +1146,13 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
             step="0.01"
             value={vol}
             onChange={(e) => handleVolChange(parseFloat(e.target.value))}
-            onDoubleClick={() => handleVolChange(1.0)}
-            className="studio-fader cursor-pointer accent-cyan-400"
+            onDoubleClick={(e) => handleVolChange(1.0)}
+            className="studio-fader cursor-pointer accent-cyan-400 w-2 h-full"
             title={`Volume: ${Math.round(vol * 100)}%`}
           />
         </div>
         {/* Visual Level Indicator */}
-        <div className="w-2.5 h-24 bg-zinc-950 rounded-full border border-cyan-900/60 overflow-hidden flex flex-col-reverse p-0.5">
+        <div className="w-2 bg-zinc-950 rounded flex-shrink-0 self-stretch mr-0.5 border border-cyan-900/60 overflow-hidden flex flex-col-reverse p-0.5">
           <div
             className="w-full rounded-full transition-all duration-75 bg-gradient-to-t from-cyan-600 via-cyan-400 to-cyan-200"
             style={{ height: `${Math.min(100, Math.round(vol * 65))}%` }}
@@ -1177,13 +1161,13 @@ const MetronomeStrip: React.FC<MetronomeStripProps> = ({ compact }) => {
       </div>
 
       {/* dB readout */}
-      <div className="text-center font-mono text-[10px] text-cyan-300 font-bold my-1 flex-shrink-0">
+      <div className="text-center font-mono text-[9px] text-cyan-300 font-bold my-0.5 flex-shrink-0">
         {volDb} dB
       </div>
 
       {/* Footer note */}
-      <div className="py-1 text-center border-t border-cyan-950/80 flex items-center justify-center gap-1 text-[8px] font-mono text-cyan-500/70">
-        <span>Canal Auxiliar</span>
+      <div className="py-0.5 text-center border-t border-cyan-950/80 flex items-center justify-center gap-1 text-[7.5px] font-mono text-cyan-500/70">
+        <span>AUX</span>
       </div>
     </div>
   );
@@ -1243,11 +1227,10 @@ const MasterStrip: React.FC<MasterStripProps> = ({
         )}
         <button
           onClick={onToggleLink}
-          className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 cursor-pointer ${
-            masterLinked
+          className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all flex-shrink-0 cursor-pointer ${masterLinked
               ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
               : 'bg-zinc-800 text-zinc-400 border-zinc-700/60 hover:text-white'
-          }`}
+            }`}
           title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
         >
           {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}
@@ -1331,21 +1314,20 @@ const MasterStrip: React.FC<MasterStripProps> = ({
   // ── STANDARD MASTER ─────────────────────────────────────────────────────────
   return (
     <div
-      className="min-w-[140px] w-44 max-w-[200px] flex-shrink-0 bg-zinc-950 border border-indigo-500/40 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative select-none h-full min-h-0"
+      className="min-w-[102px] w-[138px] max-w-[162px] flex-shrink-0 bg-zinc-950 border border-indigo-500/40 rounded-xl flex flex-col p-2 ml-auto shadow-2xl relative select-none h-full min-h-0"
     >
       {/* Header */}
       <div className="border-b border-zinc-900 pb-1.5 mb-1.5 flex items-center justify-between flex-shrink-0">
         <span className="text-[11px] font-black text-indigo-400 tracking-wider">
-          MASTER OUT
+          MASTER
         </span>
         <div className="flex items-center gap-1">
           <button
             onClick={onToggleLink}
-            className={`flex items-center justify-center p-1 rounded border transition-all flex-shrink-0 cursor-pointer ${
-              masterLinked
+            className={`flex items-center justify-center p-1 rounded border transition-all flex-shrink-0 cursor-pointer ${masterLinked
                 ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/50'
                 : 'bg-zinc-800 text-zinc-400 border-zinc-700/60 hover:text-white'
-            }`}
+              }`}
             title={masterLinked ? 'Stereo Linked — clique para separar L/R' : 'Split L/R — clique para unificar'}
           >
             {masterLinked ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3" />}

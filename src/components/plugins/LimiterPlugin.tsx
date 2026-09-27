@@ -158,9 +158,8 @@ function PeakMeter({ ceiling }: { ceiling: number }) {
         height={120}
         className="rounded-lg bg-zinc-900 border border-zinc-800"
       />
-      <div className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold transition-colors ${
-        isClipping ? 'bg-red-600 text-white animate-pulse' : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
-      }`}>
+      <div className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold transition-colors ${isClipping ? 'bg-red-600 text-white animate-pulse' : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
+        }`}>
         {isClipping ? '⚠ CLIP' : 'PEAK'}
       </div>
     </div>
@@ -181,7 +180,7 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
           <ShieldAlert className="w-4 h-4 text-zinc-400" />
           <span className="text-xs font-semibold uppercase tracking-wider text-zinc-200">Limiter de Pico</span>
           <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
-            MASTER OUT
+            MASTER
           </span>
         </div>
         {/* Switch de Console Padronizado com LED */}
@@ -192,11 +191,10 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
           title={settings.enabled ? 'Clique para Bypass' : 'Clique para Ativar'}
         >
           <div
-            className={`w-2 h-2 rounded-full transition-all ${
-              settings.enabled
+            className={`w-2 h-2 rounded-full transition-all ${settings.enabled
                 ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400'
                 : 'bg-zinc-700/60 border border-zinc-600'
-            }`}
+              }`}
           />
           <span className="text-[10px] font-mono uppercase font-bold text-zinc-400">
             {settings.enabled ? 'POWER' : 'BYPASS'}
@@ -205,9 +203,8 @@ export const LimiterPlugin: React.FC<LimiterPluginProps> = ({ settings, onChange
       </div>
 
       <div
-        className={`flex flex-col gap-4 transition-all duration-200 ${
-          settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
-        }`}
+        className={`flex flex-col gap-4 transition-all duration-200 ${settings.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
+          }`}
       >
         <div className="flex items-start gap-6">
           {/* Peak Meter */}

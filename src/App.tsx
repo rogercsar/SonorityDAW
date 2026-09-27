@@ -68,7 +68,7 @@ export function App() {
     if (currentView !== 'studio') {
       try {
         audioEngine.stop();
-      } catch {}
+      } catch { }
       setIsPlaying(false);
     }
   }, [currentView]);
@@ -324,7 +324,7 @@ export function App() {
               if (userInst) preset = convertUserInstrumentToPreset(userInst);
             }
             if (preset && !virtualInstrumentEngine.getActiveVI(t.id)) {
-              virtualInstrumentEngine.loadInstrument(t.id, preset).catch(() => {});
+              virtualInstrumentEngine.loadInstrument(t.id, preset).catch(() => { });
             }
           }
         }
@@ -550,7 +550,7 @@ export function App() {
         let armedTrack = project.tracks.find(t => t.isArmed);
         if (!armedTrack && project.tracks.length > 0) {
           const fallbackTrackId = selectedTrackId || project.tracks[0].id;
-          const updatedTracks = project.tracks.map(t => 
+          const updatedTracks = project.tracks.map(t =>
             t.id === fallbackTrackId ? { ...t, isArmed: true } : t
           );
           setProject(prev => ({ ...prev, tracks: updatedTracks }));
@@ -969,39 +969,39 @@ export function App() {
         flanger: ep.flanger || { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.2 },
         delayReverb: sug.pluginSettings?.delayReverb
           ? {
-              enabled: sug.pluginSettings.delayReverb.enabled,
-              delayTime: sug.pluginSettings.delayReverb.delayTime ?? 0.25,
-              feedback: sug.pluginSettings.delayReverb.feedback ?? 0.2,
-              reverbDecay: sug.pluginSettings.delayReverb.reverbDecay ?? 1.8,
-              mix: sug.pluginSettings.delayReverb.mix ?? 0.15,
-            }
+            enabled: sug.pluginSettings.delayReverb.enabled,
+            delayTime: sug.pluginSettings.delayReverb.delayTime ?? 0.25,
+            feedback: sug.pluginSettings.delayReverb.feedback ?? 0.2,
+            reverbDecay: sug.pluginSettings.delayReverb.reverbDecay ?? 1.8,
+            mix: sug.pluginSettings.delayReverb.mix ?? 0.15,
+          }
           : ep.delayReverb,
         distortion: sug.pluginSettings?.distortion
           ? {
-              enabled: sug.pluginSettings.distortion.enabled,
-              drive: sug.pluginSettings.distortion.drive ?? 15,
-              tone: sug.pluginSettings.distortion.tone ?? 3500,
-              mode: sug.pluginSettings.distortion.mode ?? 'soft',
-            }
+            enabled: sug.pluginSettings.distortion.enabled,
+            drive: sug.pluginSettings.distortion.drive ?? 15,
+            tone: sug.pluginSettings.distortion.tone ?? 3500,
+            mode: sug.pluginSettings.distortion.mode ?? 'soft',
+          }
           : ep.distortion,
         limiter: sug.pluginSettings?.limiter
           ? {
-              enabled: sug.pluginSettings.limiter.enabled,
-              ceiling: sug.pluginSettings.limiter.ceiling ?? -0.3,
-              release: sug.pluginSettings.limiter.release ?? 0.05,
-            }
+            enabled: sug.pluginSettings.limiter.enabled,
+            ceiling: sug.pluginSettings.limiter.ceiling ?? -0.3,
+            release: sug.pluginSettings.limiter.release ?? 0.05,
+          }
           : ep.limiter,
         autotune: sug.autotuneSettings
           ? {
-              enabled: sug.autotuneSettings.enabled,
-              key: sug.autotuneSettings.key || 'C',
-              scale: (sug.autotuneSettings.scale as any) || 'major',
-              speed: sug.autotuneSettings.speed ?? 20,
-              amount: sug.autotuneSettings.amount ?? 85,
-              humanize: sug.autotuneSettings.humanize ?? 25,
-              formantCorrection: true,
-              preset: 'IA Calibrada',
-            }
+            enabled: sug.autotuneSettings.enabled,
+            key: sug.autotuneSettings.key || 'C',
+            scale: (sug.autotuneSettings.scale as any) || 'major',
+            speed: sug.autotuneSettings.speed ?? 20,
+            amount: sug.autotuneSettings.amount ?? 85,
+            humanize: sug.autotuneSettings.humanize ?? 25,
+            formantCorrection: true,
+            preset: 'IA Calibrada',
+          }
           : ep.autotune,
       };
 
@@ -1098,8 +1098,8 @@ export function App() {
   // VS Projects
   if (currentView === 'vs') {
     return (
-      <VSProjectsPage 
-        onBack={() => navigateTo('dashboard')} 
+      <VSProjectsPage
+        onBack={() => navigateTo('dashboard')}
         onOpenProjectInDAW={handleOpenVSProjectInDAW}
       />
     );
@@ -1177,7 +1177,7 @@ export function App() {
                 name: newName,
               },
             };
-            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch {}
+            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
             return updated;
           });
 
@@ -1195,15 +1195,14 @@ export function App() {
 
   return (
     <div
-      className={`h-dvh w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${
-        audioSettings.theme === 'light'
+      className={`h-dvh w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${audioSettings.theme === 'light'
           ? 'theme-light'
           : audioSettings.theme === 'cyberpunk'
-          ? 'theme-cyberpunk'
-          : audioSettings.theme === 'midnight'
-          ? 'theme-midnight'
-          : 'theme-reaper'
-      }`}
+            ? 'theme-cyberpunk'
+            : audioSettings.theme === 'midnight'
+              ? 'theme-midnight'
+              : 'theme-reaper'
+        }`}
     >
       {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
@@ -1278,9 +1277,8 @@ export function App() {
           }
           rightPanel={
             (layoutMode === 'vertical-console' || layoutMode === 'split-wings') && isMixerOpen ? (
-              <div className={`flex-shrink-0 border-l border-zinc-900 overflow-hidden flex flex-col bg-zinc-950 ${
-                layoutMode === 'vertical-console' ? 'w-64' : 'w-48'
-              }`}>
+              <div className={`flex-shrink-0 border-l border-zinc-900 overflow-hidden flex flex-col bg-zinc-950 ${layoutMode === 'vertical-console' ? 'w-64' : 'w-48'
+                }`}>
                 {layoutMode === 'vertical-console' && (
                   <Mixer
                     tracks={project.tracks}
@@ -1298,7 +1296,7 @@ export function App() {
                 )}
                 {layoutMode === 'split-wings' && (
                   <div className="flex flex-col items-center justify-center h-full gap-2 text-[9px] font-mono text-zinc-600 uppercase tracking-widest">
-                    <span className="rotate-90 whitespace-nowrap text-indigo-500 font-bold">MASTER OUT</span>
+                    <span className="rotate-90 whitespace-nowrap text-indigo-500 font-bold">MASTER</span>
                   </div>
                 )}
               </div>
