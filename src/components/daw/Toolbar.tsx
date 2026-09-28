@@ -34,6 +34,7 @@ import {
   FolderPlus,
   Plus,
   Keyboard,
+  Timer,
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 
@@ -70,6 +71,9 @@ export interface ToolbarProps {
   onChangeBpm?: (bpm: number) => void;
   isMetronomeActive?: boolean;
   onToggleMetronome?: () => void;
+  isCountInActive?: boolean;
+  onToggleCountIn?: () => void;
+  countInBeat?: number | null;
   onSeek?: (time: number) => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -153,6 +157,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onChangeBpm,
   isMetronomeActive = false,
   onToggleMetronome,
+  isCountInActive = false,
+  onToggleCountIn,
+  countInBeat = null,
   onSeek,
   onUndo,
   onRedo,
@@ -342,6 +349,35 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         <MetronomeIcon className="w-3.5 h-3.5" />
         {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
       </button>
+
+      {/* Count-in Toggle */}
+      {onToggleCountIn && (
+        <button
+          onClick={onToggleCountIn}
+          className={`px-2 py-1 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-all flex-shrink-0 cursor-pointer bg-zinc-900 hover:bg-zinc-800 ${
+            countInBeat !== null && countInBeat !== undefined
+              ? 'text-rose-400 border-rose-500 bg-rose-950/40 animate-pulse ring-1 ring-rose-500 shadow-md shadow-rose-950/50'
+              : isCountInActive
+              ? 'text-amber-400 border-amber-500/50 shadow-xs'
+              : 'text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-white'
+          }`}
+          title={
+            countInBeat !== null && countInBeat !== undefined
+              ? `Contagem Regressiva Ativa: ${countInBeat}!`
+              : isCountInActive
+              ? 'Contagem Regressiva Ativa (1 compasso: 4, 3, 2, 1 antes de gravar)'
+              : 'Ativar Contagem Regressiva (Count-in de 1 compasso)'
+          }
+        >
+          <Timer className="w-3.5 h-3.5" />
+          <span className="text-[10px] font-bold tracking-tight">
+            {countInBeat !== null && countInBeat !== undefined ? `${countInBeat}!` : '1234'}
+          </span>
+          {isCountInActive && countInBeat === null && (
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+          )}
+        </button>
+      )}
 
       {/* Loop Toggle */}
       {onToggleLoop && (

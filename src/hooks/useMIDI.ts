@@ -1,130 +1,90 @@
 import { useState, useEffect, useRef } from 'react';
+import { midiService, MIDIDeviceInfo } from '../services/midiService';
 import { virtualInstrumentEngine } from '../services/virtualInstrumentEngine';
 import { audioEngine } from '../services/audioEngine';
 import { AudioTrack } from '../types/daw';
 
+// Exporta o serviço e os tipos para uso direto em qualquer parte do sistema
+export { midiService };
+export type { MIDIDeviceInfo };
+
 // ─── MIDI Learn Map ───────────────────────────────────────────────────────────────────
 /**
- * Maps a physical CC code to a DAW parameter target.
- * Each entry in the array applies to all tracks with a matching deviceId (or 'all').
+ * Mapeia um código CC físico para um parâmetro da DAW.
  */
 export type MidiLearnTarget = 'volume' | 'pan';
 export interface MidiLearnEntry {
-  ccNumber: number;         // e.g. 7, 10, 74…
-  trackId: string;          // Target track ID
-  target: MidiLearnTarget;  // 'volume' or 'pan'
+  ccNumber: number;         // ex: 7, 10, 74…
+  trackId: string;          // ID da faixa alvo
+  target: MidiLearnTarget;  // 'volume' ou 'pan'
 }
-/** Global, mutable MIDI Learn map. Call setMidiLearnMap() to update from UI. */
+
 let midiLearnEntries: MidiLearnEntry[] = [];
 export function getMidiLearnEntries(): MidiLearnEntry[] { return midiLearnEntries; }
 export function setMidiLearnEntries(entries: MidiLearnEntry[]): void { midiLearnEntries = entries; }
 
-export interface MIDIDeviceInfo {
-  id: string;
-  name: string;
-  manufacturer: string;
-}
-
-// ─── Singleton MIDI Hardware Hub ─────────────────────────────────────────────
-type MIDIMessageListener = (event: any, sourceDeviceId?: string) => void;
-type DevicesChangeListener = (devices: MIDIDeviceInfo[]) => void;
-
-let isMidiInitialized = false;
-let globalDevices: MIDIDeviceInfo[] = [];
-const midiMessageListeners = new Set<MIDIMessageListener>();
-const devicesChangeListeners = new Set<DevicesChangeListener>();
-
-function dispatchMIDIMessage(event: any, sourceDeviceId?: string) {
-  for (const listener of midiMessageListeners) {
-    try {
-      listener(event, sourceDeviceId);
-    } catch (err) {
-      console.error('[Web MIDI] Erro no listener:', err);
-    }
-  }
-}
-
-function updateGlobalDevices(midiAccess: any) {
-  const inputList: MIDIDeviceInfo[] = [];
-  midiAccess.inputs.forEach((entry: any) => {
-    inputList.push({
-      id: entry.id,
-      name: entry.name || 'Dispositivo Desconhecido',
-      manufacturer: entry.manufacturer || 'Genérico',
-    });
-    // Conecta o despachante centralizado passando estritamente o ID do dispositivo de hardware
-    entry.onmidimessage = (event: any) => dispatchMIDIMessage(event, entry.id);
-  });
-  globalDevices = inputList;
-  devicesChangeListeners.forEach((cb) => cb(inputList));
-}
-
-function initGlobalMIDI() {
-  if (isMidiInitialized || typeof navigator === 'undefined' || !(navigator as any).requestMIDIAccess) {
-    return;
-  }
-  isMidiInitialized = true;
-  (navigator as any).requestMIDIAccess().then(
-    (midiAccess: any) => {
-      updateGlobalDevices(midiAccess);
-      midiAccess.onstatechange = () => updateGlobalDevices(midiAccess);
-    },
-    (err: any) => {
-      console.warn('[Web MIDI] Acesso negado ou não suportado:', err);
-    }
-  );
-}
-
-/** Hook leve para listar dispositivos MIDI em componentes de UI sem interceptar notas */
+/**
+ * Hook leve para listar controladores MIDI (USB e Bluetooth) em componentes de UI
+ * Atualiza automaticamente via webmidi.js quando dispositivos são conectados/desconectados.
+ */
 export function useMIDIDevices() {
-  const [devices, setDevices] = useState<MIDIDeviceInfo[]>(globalDevices);
-  const [isSupported] = useState<boolean>(
-    typeof navigator !== 'undefined' && Boolean((navigator as any).requestMIDIAccess)
-  );
+  const [devices, setDevices] = useState<MIDIDeviceInfo[]>(() => midiService.getInputs());
+  const [isSupported] = useState<boolean>(() => midiService.isMidiSupported());
+  const [isEnabled, setIsEnabled] = useState<boolean>(() => midiService.isMidiEnabled());
 
   useEffect(() => {
-    initGlobalMIDI();
-    if (globalDevices.length > 0) {
-      setDevices(globalDevices);
-    }
-    const handler = (newDevices: MIDIDeviceInfo[]) => setDevices(newDevices);
-    devicesChangeListeners.add(handler);
+    midiService.init().then((ok) => {
+      setIsEnabled(ok && midiService.isMidiEnabled());
+      setDevices(midiService.getInputs());
+    });
+
+    const unsubscribe = midiService.onDevicesChange((updatedList) => {
+      setDevices(updatedList);
+      setIsEnabled(midiService.isMidiEnabled());
+    });
+
     return () => {
-      devicesChangeListeners.delete(handler);
+      unsubscribe();
     };
   }, []);
 
-  return { isSupported, devices };
+  return { isSupported, isEnabled, devices };
 }
 
-/** Hook principal de controle MIDI com roteamento isolado multipista e prevenção de notas presas */
+/**
+ * Hook principal de controle e roteamento MIDI profissional
+ * Utiliza webmidi.js para conexão limpa com teclado USB/Bluetooth,
+ * tratamento de noteon, noteoff, pitch bend, CC64 (sustain) e reconexão em tempo real.
+ */
 export function useMIDI(
   onNoteOn?: (note: number, velocity: number, deviceId?: string) => void,
   onNoteOff?: (note: number, deviceId?: string) => void,
   selectedTrackId?: string | null,
-  tracks?: AudioTrack[]
+  tracks?: AudioTrack[],
+  onPitchBend?: (value: number, deviceId?: string) => void
 ) {
-  const [devices, setDevices] = useState<MIDIDeviceInfo[]>(globalDevices);
+  const [devices, setDevices] = useState<MIDIDeviceInfo[]>(() => midiService.getInputs());
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
-  const [isSupported] = useState<boolean>(
-    typeof navigator !== 'undefined' && Boolean((navigator as any).requestMIDIAccess)
-  );
+  const [isSupported] = useState<boolean>(() => midiService.isMidiSupported());
+  const [isEnabled, setIsEnabled] = useState<boolean>(() => midiService.isMidiEnabled());
   const [lastNote, setLastNote] = useState<{ note: number; velocity: number; time: number } | null>(null);
+  const [pitchBend, setPitchBend] = useState<number>(0);
 
-  // Filtro de duplicação por hardware controller (chave deviceId:note)
-  const activeNotesRef = useRef<Set<string>>(new Set());
-
-  // Refs para manter callbacks e estados atualizados em tempo real sem reconectar listeners
+  // Refs para manter callbacks e estados sempre sincronizados sem desconectar ouvintes
   const onNoteOnRef = useRef(onNoteOn);
   onNoteOnRef.current = onNoteOn;
   const onNoteOffRef = useRef(onNoteOff);
   onNoteOffRef.current = onNoteOff;
+  const onPitchBendRef = useRef(onPitchBend);
+  onPitchBendRef.current = onPitchBend;
   const selectedTrackIdRef = useRef(selectedTrackId);
   selectedTrackIdRef.current = selectedTrackId;
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
+  const selectedDeviceRef = useRef(selectedDevice);
+  selectedDeviceRef.current = selectedDevice;
 
-  // Silenciamento Preventivo ao Mudar de Track
+  // Silenciamento preventivo ao alternar de faixa
   const prevTrackIdRef = useRef(selectedTrackId);
   useEffect(() => {
     const prevId = prevTrackIdRef.current;
@@ -140,129 +100,142 @@ export function useMIDI(
   }, [selectedTrackId]);
 
   useEffect(() => {
-    initGlobalMIDI();
-
-    const handleDevicesChange = (list: MIDIDeviceInfo[]) => {
-      setDevices(list);
-      if (list.length > 0) {
-        setSelectedDevice((prev) => prev || list[0].id);
+    // Inicialização assíncrona do WebMidi.js
+    midiService.init().then((ok) => {
+      setIsEnabled(ok && midiService.isMidiEnabled());
+      const inputs = midiService.getInputs();
+      setDevices(inputs);
+      if (inputs.length > 0) {
+        setSelectedDevice((prev) => prev || inputs[0].id);
       }
-    };
-    devicesChangeListeners.add(handleDevicesChange);
-    if (globalDevices.length > 0) {
-      handleDevicesChange(globalDevices);
-    }
+    });
 
-    const handleMIDIMessage: MIDIMessageListener = (event: any, sourceDeviceId?: string) => {
-      if (!event?.data || event.data.length < 2) return;
-      const [statusByte, data1, data2 = 0] = event.data;
+    // 1. Escuta mudanças na lista de dispositivos (reconexão automática USB / Bluetooth)
+    const unsubDevices = midiService.onDevicesChange((updatedList) => {
+      setDevices(updatedList);
+      setIsEnabled(midiService.isMidiEnabled());
+      if (updatedList.length > 0) {
+        setSelectedDevice((prev) => (prev && updatedList.some((d) => d.id === prev) ? prev : updatedList[0].id));
+      } else {
+        setSelectedDevice(null);
+      }
+    });
 
-      // Identifica o ID do dispositivo de hardware que gerou o sinal
-      const deviceId: string | undefined = sourceDeviceId || event?.target?.id || undefined;
+    // 2. Note On
+    const unsubNoteOn = midiService.onNoteOn((note, velocity, deviceId) => {
+      setLastNote({ note, velocity, time: Date.now() });
 
-      // ─── Control Change (CC) Handler ───────────────────────────────────────────────
-      const command = statusByte & 0xf0;
-      if (command === 0xb0) {
-        const ccNumber = data1;
-        const ccValue  = data2;
+      if (onNoteOnRef.current) {
+        onNoteOnRef.current(note, velocity, deviceId);
+      }
+    });
 
-        if (ccNumber === 64) {
-          // ── CC64: Sustain Pedal ──
-          // Route to all armed tracks or to the currently selected track
-          const currentTracks = tracksRef.current || [];
-          const currentSelectedId = selectedTrackIdRef.current;
+    // 3. Note Off
+    const unsubNoteOff = midiService.onNoteOff((note, deviceId) => {
+      if (onNoteOffRef.current) {
+        onNoteOffRef.current(note, deviceId);
+      }
+    });
 
-          const targetTracks = currentTracks.filter((t) => {
-            if (t.isArmed) return true;
-            if (t.id === currentSelectedId) return true;
-            return false;
+    // 4. Pitch Bend
+    const unsubPitchBend = midiService.onPitchBend((bendVal, deviceId) => {
+      setPitchBend(bendVal);
+
+      // Notifica callback customizado
+      if (onPitchBendRef.current) {
+        onPitchBendRef.current(bendVal, deviceId);
+      }
+
+      // Aplica pitch bend à trilha atualmente ativa/selecionada ou armada
+      const currentTracks = tracksRef.current || [];
+      const currentSelected = selectedTrackIdRef.current;
+      const targetTracks = currentTracks.filter((t) => t.isArmed || t.id === currentSelected);
+
+      targetTracks.forEach((t) => {
+        virtualInstrumentEngine.setPitchBend(t.id, bendVal);
+        audioEngine.setPitchBend(t.id, bendVal);
+      });
+      if (targetTracks.length === 0 && currentSelected) {
+        virtualInstrumentEngine.setPitchBend(currentSelected, bendVal);
+        audioEngine.setPitchBend(currentSelected, bendVal);
+      }
+    });
+
+    // 5. Control Change (Pedal CC64, MIDI Learn, etc.)
+    const unsubCC = midiService.onControlChange((ccNumber, ccValue, _deviceId) => {
+      if (ccNumber === 64) {
+        // ── CC64: Pedal de Sustain ──
+        const currentTracks = tracksRef.current || [];
+        const currentSelectedId = selectedTrackIdRef.current;
+
+        const targetTracks = currentTracks.filter((t) => t.isArmed || t.id === currentSelectedId);
+        const isDown = ccValue >= 64;
+
+        if (targetTracks.length > 0) {
+          targetTracks.forEach((t) => {
+            virtualInstrumentEngine.setSustain(t.id, isDown);
           });
-
-          const isDown = ccValue >= 64;
-          if (targetTracks.length > 0) {
-            targetTracks.forEach((t) => {
-              virtualInstrumentEngine.setSustain(t.id, isDown);
-            });
-          } else if (currentSelectedId) {
-            // Fallback: apply to selected track even if not armed
-            virtualInstrumentEngine.setSustain(currentSelectedId, isDown);
-          }
-          return; // CC64 fully handled — skip Note On/Off logic below
+        } else if (currentSelectedId) {
+          virtualInstrumentEngine.setSustain(currentSelectedId, isDown);
         }
-
-        // ── Other CCs: MIDI Learn ──
-        // Look for a mapping entry that matches this CC number
-        const matchingEntries = midiLearnEntries.filter((e) => e.ccNumber === ccNumber);
-        if (matchingEntries.length > 0) {
-          const normalizedValue = ccValue / 127; // 0.0 → 1.0
-          matchingEntries.forEach((entry) => {
-            if (entry.target === 'volume') {
-              // Map 0–1 to -60dB–0dB (log scale)
-              const db = normalizedValue <= 0 ? -Infinity : (normalizedValue - 1) * 60;
-              virtualInstrumentEngine.setChannelVolume(entry.trackId, db);
-              (audioEngine as any).setTrackVolume?.(entry.trackId, db);
-            } else if (entry.target === 'pan') {
-              // Map 0–1 to -1–1
-              const pan = (normalizedValue * 2) - 1;
-              virtualInstrumentEngine.setChannelPan(entry.trackId, pan);
-            }
-          });
-        }
-
-        // Forward CC to external callbacks if any are registered
-        if (onNoteOnRef.current) {
-          // not a note; do not fire note callbacks
-        }
-        return; // CC fully handled
+        return;
       }
 
-      // ─── Note On / Note Off Handler ───────────────────────────────────────────────
-      const note     = data1;
-      const velocity = data2;
-      const isNoteOn = (command === 0x90 || statusByte === 0x90) && velocity > 0;
-      const isNoteOff =
-        command === 0x80 ||
-        statusByte === 0x80 ||
-        ((command === 0x90 || statusByte === 0x90) && velocity === 0);
-
-      const activeNotes = activeNotesRef.current;
-      const noteKey = `${deviceId || 'all'}:${note}`;
-
-      if (isNoteOn) {
-        // Se a mesma nota já estiver soando neste dispositivo, desliga a voz anterior para evitar empilhamento
-        if (activeNotes.has(noteKey)) {
-          if (onNoteOffRef.current) {
-            onNoteOffRef.current(note, deviceId);
-          }
-          activeNotes.delete(noteKey);
+      // ── CC1: Modulation Wheel ──
+      if (ccNumber === 1) {
+        const modNormalized = ccValue / 127;
+        const currentSelectedId = selectedTrackIdRef.current;
+        if (currentSelectedId) {
+          // Ajusta parâmetros sutis de filtro ou expressão
+          const cutoff = 2000 + modNormalized * 12000;
+          virtualInstrumentEngine.setParameter(currentSelectedId, 'cutoff', cutoff);
         }
-
-        activeNotes.add(noteKey);
-        setLastNote({ note, velocity, time: Date.now() });
-
-        if (onNoteOnRef.current) {
-          onNoteOnRef.current(note, velocity, deviceId);
-        }
-      } else if (isNoteOff) {
-        activeNotes.delete(noteKey);
-        if (onNoteOffRef.current) {
-          onNoteOffRef.current(note, deviceId);
-        }
+        return;
       }
-    };
 
-    midiMessageListeners.add(handleMIDIMessage);
+      // ── Outros CCs: MIDI Learn ──
+      const matchingEntries = midiLearnEntries.filter((e) => e.ccNumber === ccNumber);
+      if (matchingEntries.length > 0) {
+        const normalizedValue = ccValue / 127;
+        matchingEntries.forEach((entry) => {
+          if (entry.target === 'volume') {
+            const db = normalizedValue <= 0 ? -Infinity : (normalizedValue - 1) * 60;
+            virtualInstrumentEngine.setChannelVolume(entry.trackId, db);
+            (audioEngine as any).setTrackVolume?.(entry.trackId, db);
+          } else if (entry.target === 'pan') {
+            const pan = normalizedValue * 2 - 1;
+            virtualInstrumentEngine.setChannelPan(entry.trackId, pan);
+          }
+        });
+      }
+    });
+
     return () => {
-      midiMessageListeners.delete(handleMIDIMessage);
-      devicesChangeListeners.delete(handleDevicesChange);
+      unsubDevices();
+      unsubNoteOn();
+      unsubNoteOff();
+      unsubPitchBend();
+      unsubCC();
     };
   }, []);
 
+  const panic = () => {
+    midiService.panic();
+    const currentSelectedId = selectedTrackIdRef.current;
+    if (currentSelectedId) {
+      virtualInstrumentEngine.allMidiNotesOff(currentSelectedId);
+      audioEngine.allMidiNotesOff(currentSelectedId);
+    }
+  };
+
   return {
     isSupported,
+    isEnabled,
     devices,
     selectedDevice,
     setSelectedDevice,
     lastNote,
+    pitchBend,
+    panic,
   };
 }

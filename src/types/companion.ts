@@ -82,6 +82,10 @@ export interface VstInspectionResult {
   parameter_count: number;
   parameters: VstParameterInfo[];
   ui_schema: UiSchema;
+  chunk_data_base64?: string;
+  sample_rate?: number;
+  block_size?: number;
+  inspected_via?: string;
 }
 
 export interface UserInstrumentRecord {
@@ -104,6 +108,60 @@ export interface UserInstrumentRecord {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface NativeDeviceInfo {
+  id: string;
+  name: string;
+  host_api: string; // "ASIO", "WASAPI", "CoreAudio", "ALSA"
+  is_default_input: boolean;
+  is_default_output: boolean;
+  max_input_channels: number;
+  max_output_channels: number;
+  default_sample_rate: number;
+  supported_sample_rates: number[];
+  supported_buffer_sizes: number[];
+}
+
+export interface NativeAudioSettings {
+  output_device_name?: string | null;
+  input_device_name?: string | null;
+  host_api?: string | null; // "ASIO" | "WASAPI" | "CoreAudio"
+  sample_rate: number;      // 44100, 48000, 96000
+  buffer_size: number;      // 64, 128, 256, 512
+  direct_monitoring: boolean;
+  input_gain?: number;      // 0.0 to 2.0
+  master_volume?: number;   // 0.0 to 1.5
+}
+
+export interface NativeEngineStatus {
+  is_running: boolean;
+  active_host: string;
+  active_output_device: string;
+  active_input_device: string;
+  sample_rate: number;
+  buffer_size: number;
+  latency_ms: number;
+  output_peak_db: number;
+  input_peak_db: number;
+  direct_monitoring: boolean;
+}
+
+export interface NativeWsMessage {
+  type: 'status' | 'meter' | 'recording_finished' | 'error';
+  is_running?: boolean;
+  active_host?: string;
+  active_output_device?: string;
+  active_input_device?: string;
+  sample_rate?: number;
+  buffer_size?: number;
+  latency_ms?: number;
+  output_peak_db?: number;
+  input_peak_db?: number;
+  direct_monitoring?: boolean;
+  samples_count?: number;
+  audio_data?: number[];
+  message?: string;
 }
 
 export interface ScanOptions {

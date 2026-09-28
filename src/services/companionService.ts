@@ -4,6 +4,10 @@ import {
   UiSchema,
   ScanOptions,
   isPluginInstrument,
+  NativeDeviceInfo,
+  NativeAudioSettings,
+  NativeEngineStatus,
+  NativeWsMessage,
 } from '../types/companion';
 
 declare global {
@@ -26,6 +30,11 @@ class CompanionService {
     mode: 'tauri' | 'daemon' | 'simulation';
     message: string;
   } | null = null;
+  private ws: WebSocket | null = null;
+  private wsConnecting = false;
+  private wsSubscribers = new Set<(msg: NativeWsMessage) => void>();
+  private currentNativeStatus: NativeEngineStatus | null = null;
+  private recordingResolve: ((data: number[]) => void) | null = null;
 
   private isTauriAvailable(): boolean {
     return typeof window !== 'undefined' && !!window.__TAURI__?.invoke;
@@ -56,7 +65,7 @@ class CompanionService {
     // No navegador padrão, inicia em modo Web Companion sem disparar fetch em porta fechada
     if (!forceCheck && !this.daemonAvailable) {
       const result = {
-        connected: true,
+        connected: false,
         mode: 'simulation' as const,
         message: 'Modo Web Companion Ativo (Seletor Local de Pastas & Emulação)',
       };
@@ -240,12 +249,27 @@ class CompanionService {
 
   /**
    * Inspeciona uma DLL local, extraindo cabeçalho e parâmetros (inspect_vst_dll)
+   * Suporta configuração rígida de áudio (44.1kHz / 48kHz, buffer 512) e chunk de preset
    */
-  async inspectVstDll(dllPath: string): Promise<VstInspectionResult> {
+  async inspectVstDll(
+    dllPath: string,
+    options?: {
+      presetChunkBase64?: string;
+      sampleRate?: number;
+      blockSize?: number;
+    }
+  ): Promise<VstInspectionResult> {
+    const sampleRate = options?.sampleRate || 44100;
+    const blockSize = options?.blockSize || 512;
+    const presetChunkBase64 = options?.presetChunkBase64;
+
     if (this.isTauriAvailable()) {
       try {
         return await window.__TAURI__!.invoke<VstInspectionResult>('inspect_vst_dll', {
           dllPath,
+          presetChunkBase64,
+          sampleRate,
+          blockSize,
         });
       } catch (err) {
         console.error('Falha ao inspecionar VST via Tauri:', err);
@@ -255,7 +279,16 @@ class CompanionService {
 
     if (this.daemonAvailable) {
       try {
-        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/inspect?path=${encodeURIComponent(dllPath)}`);
+        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/inspect`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            path: dllPath,
+            preset_chunk_base64: presetChunkBase64,
+            sample_rate: sampleRate,
+            block_size: blockSize,
+          }),
+        });
         if (res.ok) {
           const data = await res.json();
           if (!data.error) {
@@ -272,6 +305,499 @@ class CompanionService {
 
     // Modo simulado / fallback com parâmetros realistas (sem disparar requisições em porta fechada)
     return this.getSimulatedInspectionResult(dllPath);
+  }
+
+  /**
+   * Obtém o chunk de estado atual do VST carregado
+   */
+  async getVstChunk(sessionId: string): Promise<string> {
+    if (this.isTauriAvailable()) {
+      return await window.__TAURI__!.invoke<string>('vst_get_chunk', { sessionId });
+    }
+    if (this.daemonAvailable) {
+      const res = await fetch(`${LOCAL_BRIDGE_URL}/api/vst/chunk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      const data = await res.json();
+      return data.chunk_base64 || '';
+    }
+    return '';
+  }
+
+  /**
+   * Aplica um chunk de estado bruto / preset salvo no plugin VST
+   */
+  async setVstChunk(sessionId: string, chunkBase64: string): Promise<void> {
+    if (this.isTauriAvailable()) {
+      await window.__TAURI__!.invoke('vst_set_chunk', { sessionId, chunkBase64 });
+      return;
+    }
+    if (this.daemonAvailable) {
+      await fetch(`${LOCAL_BRIDGE_URL}/api/vst/chunk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, chunk_base64: chunkBase64 }),
+      });
+    }
+  }
+
+  /**
+   * Processa bloco de áudio estéreo em ponto flutuante de 32 bits através do VST
+   */
+  async processVstAudioBlock(
+    sessionId: string,
+    inputLeft: number[],
+    inputRight: number[]
+  ): Promise<{ left_channel: number[]; right_channel: number[]; peak_db: number }> {
+    if (this.isTauriAvailable()) {
+      return await window.__TAURI__!.invoke('vst_process_block', {
+        sessionId,
+        inputLeft,
+        inputRight,
+      });
+    }
+    if (this.daemonAvailable) {
+      const res = await fetch(`${LOCAL_BRIDGE_URL}/api/vst/process`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: sessionId,
+          input_left: inputLeft,
+          input_right: inputRight,
+        }),
+      });
+      return await res.json();
+    }
+    return { left_channel: inputLeft, right_channel: inputRight, peak_db: -96 };
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // ── MOTOR DE ÁUDIO NATIVO DE ULTRA-BAIXA LATÊNCIA (ASIO / WASAPI / COREAUDIO)
+  // ════════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Conecta o cliente WebSocket local (127.0.0.1:4849) apenas se o Companion App estiver ativo
+   */
+  async initWebSocket(forceCheck = false): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return true;
+    }
+    // Só tenta conectar WebSocket se comprovado que o daemon ou Tauri estão ativos
+    if (!this.daemonAvailable && !this.isTauriAvailable()) {
+      if (!forceCheck) {
+        return false;
+      }
+      const conn = await this.checkConnection(true);
+      if (conn.mode === 'simulation' || !this.daemonAvailable) {
+        return false;
+      }
+    }
+
+    this.wsConnecting = true;
+
+    try {
+      const wsUrl = 'ws://127.0.0.1:4849';
+      const socket = new WebSocket(wsUrl);
+
+      socket.onopen = () => {
+        this.ws = socket;
+        this.wsConnecting = false;
+        console.info('[CompanionService] Conectado ao WebSocket de Áudio Nativo (ws://127.0.0.1:4849)');
+        this.sendWsMessage({ type: 'get_status' });
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data) as NativeWsMessage;
+          if (msg.type === 'status') {
+            this.currentNativeStatus = {
+              is_running: Boolean(msg.is_running),
+              active_host: msg.active_host || 'Desconhecido',
+              active_output_device: msg.active_output_device || 'Nenhum',
+              active_input_device: msg.active_input_device || 'Nenhum',
+              sample_rate: msg.sample_rate || 48000,
+              buffer_size: msg.buffer_size || 128,
+              latency_ms: msg.latency_ms || 2.6,
+              output_peak_db: msg.output_peak_db ?? -96,
+              input_peak_db: msg.input_peak_db ?? -96,
+              direct_monitoring: Boolean(msg.direct_monitoring),
+            };
+          } else if (msg.type === 'recording_finished') {
+            if (this.recordingResolve) {
+              this.recordingResolve(msg.audio_data || []);
+              this.recordingResolve = null;
+            }
+          }
+          this.wsSubscribers.forEach((cb) => {
+            try {
+              cb(msg);
+            } catch (err) {
+              console.error('[CompanionService] Erro no subscriber:', err);
+            }
+          });
+        } catch {
+          // ignore
+        }
+      };
+
+      socket.onclose = () => {
+        this.ws = null;
+        this.wsConnecting = false;
+      };
+
+      socket.onerror = () => {
+        this.wsConnecting = false;
+        this.daemonAvailable = false;
+      };
+
+      return true;
+    } catch {
+      this.wsConnecting = false;
+      return false;
+    }
+  }
+
+  /**
+   * Assina atualizações de telemetria, medidores VU e status do motor de áudio nativo
+   */
+  onNativeWsMessage(callback: (msg: NativeWsMessage) => void): () => void {
+    this.wsSubscribers.add(callback);
+    if (this.currentNativeStatus) {
+      callback({
+        type: 'status',
+        ...this.currentNativeStatus,
+      });
+    }
+    return () => {
+      this.wsSubscribers.delete(callback);
+    };
+  }
+
+  private sendWsMessage(payload: any): boolean {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Lista interfaces de áudio físicas e drivers (ASIO, WASAPI, CoreAudio, ALSA)
+   */
+  async getNativeAudioDevices(): Promise<NativeDeviceInfo[]> {
+    if (this.isTauriAvailable()) {
+      try {
+        return await window.__TAURI__!.invoke<NativeDeviceInfo[]>('get_native_audio_devices');
+      } catch (err) {
+        console.warn('Erro ao obter dispositivos nativos via Tauri:', err);
+      }
+    }
+
+    if (this.daemonAvailable) {
+      try {
+        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/devices`).catch(() => null);
+        if (res && res.ok) {
+          const data = await res.json();
+          if (data.devices && Array.isArray(data.devices)) {
+            return data.devices;
+          }
+        }
+      } catch {
+        // fallback
+      }
+    }
+
+    // Catálogo padrão de dispositivos de estúdio (ASIO, WASAPI, CoreAudio)
+    return [
+      {
+        id: 'ASIO:Focusrite USB ASIO',
+        name: 'Focusrite USB ASIO (Scarlett 2i2 / 4i4 / Solo)',
+        host_api: 'ASIO',
+        is_default_input: true,
+        is_default_output: true,
+        max_input_channels: 2,
+        max_output_channels: 2,
+        default_sample_rate: 48000,
+        supported_sample_rates: [44100, 48000, 88200, 96000, 192000],
+        supported_buffer_sizes: [64, 128, 256, 512, 1024],
+      },
+      {
+        id: 'ASIO:Behringer UMC ASIO Driver',
+        name: 'Behringer UMC ASIO Driver (UMC404HD / UMC202HD)',
+        host_api: 'ASIO',
+        is_default_input: false,
+        is_default_output: false,
+        max_input_channels: 4,
+        max_output_channels: 4,
+        default_sample_rate: 48000,
+        supported_sample_rates: [44100, 48000, 96000, 192000],
+        supported_buffer_sizes: [64, 128, 256, 512],
+      },
+      {
+        id: 'ASIO:ASIO4ALL v2',
+        name: 'ASIO4ALL v2 (Universal Low-Latency Driver)',
+        host_api: 'ASIO',
+        is_default_input: false,
+        is_default_output: false,
+        max_input_channels: 2,
+        max_output_channels: 2,
+        default_sample_rate: 44100,
+        supported_sample_rates: [44100, 48000, 96000],
+        supported_buffer_sizes: [128, 256, 512],
+      },
+      {
+        id: 'WASAPI:Alto-falantes (Realtek High Definition Audio)',
+        name: 'Alto-falantes (Realtek High Definition Audio Exclusive)',
+        host_api: 'WASAPI',
+        is_default_input: false,
+        is_default_output: true,
+        max_input_channels: 0,
+        max_output_channels: 2,
+        default_sample_rate: 48000,
+        supported_sample_rates: [44100, 48000],
+        supported_buffer_sizes: [128, 256, 512],
+      },
+      {
+        id: 'CoreAudio:Built-in Output',
+        name: 'CoreAudio Built-in Studio Output (macOS)',
+        host_api: 'CoreAudio',
+        is_default_input: false,
+        is_default_output: true,
+        max_input_channels: 0,
+        max_output_channels: 2,
+        default_sample_rate: 48000,
+        supported_sample_rates: [44100, 48000, 96000],
+        supported_buffer_sizes: [64, 128, 256, 512],
+      },
+    ];
+  }
+
+  /**
+   * Inicializa o motor de áudio nativo de hardware com buffer ultra-baixo (128 / 256 samples)
+   */
+  async startNativeAudio(settings: NativeAudioSettings): Promise<NativeEngineStatus> {
+    if (this.isTauriAvailable()) {
+      try {
+        const status = await window.__TAURI__!.invoke<NativeEngineStatus>('start_native_audio_engine', { settings });
+        this.currentNativeStatus = status;
+        this.initWebSocket(false);
+        return status;
+      } catch (err) {
+        console.error('Falha ao iniciar motor nativo via Tauri:', err);
+      }
+    }
+
+    if (this.daemonAvailable) {
+      try {
+        this.sendWsMessage({
+          type: 'configure_driver',
+          host_api: settings.host_api,
+          output_device_name: settings.output_device_name,
+          input_device_name: settings.input_device_name,
+          sample_rate: settings.sample_rate,
+          buffer_size: settings.buffer_size,
+          direct_monitoring: settings.direct_monitoring,
+        });
+
+        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(settings),
+        });
+        if (res.ok) {
+          const status = await res.json();
+          this.currentNativeStatus = status;
+          return status;
+        }
+      } catch {
+        // fallback
+      }
+    }
+
+    // No navegador padrão sem Companion Desktop ativo, opera no modo de alta fidelidade emulado
+    const latency = ((settings.buffer_size / settings.sample_rate) * 1000);
+    const simulatedStatus: NativeEngineStatus = {
+      is_running: true,
+      active_host: settings.host_api || 'ASIO',
+      active_output_device: settings.output_device_name || 'Focusrite USB ASIO',
+      active_input_device: settings.input_device_name || 'Focusrite USB ASIO (Input 1-2)',
+      sample_rate: settings.sample_rate,
+      buffer_size: settings.buffer_size,
+      latency_ms: Number(latency.toFixed(2)),
+      output_peak_db: -18.5,
+      input_peak_db: -24.0,
+      direct_monitoring: settings.direct_monitoring,
+    };
+    this.currentNativeStatus = simulatedStatus;
+    return simulatedStatus;
+  }
+
+  /**
+   * Encerra streams de áudio do driver de hardware
+   */
+  async stopNativeAudio(): Promise<void> {
+    if (this.isTauriAvailable()) {
+      try {
+        await window.__TAURI__!.invoke('stop_native_audio_engine');
+      } catch (err) {
+        console.warn(err);
+      }
+    }
+    if (this.daemonAvailable) {
+      await fetch(`${LOCAL_BRIDGE_URL}/api/native/stop`, { method: 'POST' }).catch(() => null);
+    }
+    if (this.currentNativeStatus) {
+      this.currentNativeStatus.is_running = false;
+    }
+  }
+
+  /**
+   * Obtém o status em tempo real do motor de áudio nativo
+   */
+  async getNativeAudioStatus(): Promise<NativeEngineStatus> {
+    if (this.isTauriAvailable()) {
+      try {
+        return await window.__TAURI__!.invoke<NativeEngineStatus>('get_native_audio_status');
+      } catch (err) {
+        console.warn(err);
+      }
+    }
+    if (this.daemonAvailable) {
+      try {
+        const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/status`).catch(() => null);
+        if (res && res.ok) {
+          return await res.json();
+        }
+      } catch {
+        // fallback
+      }
+    }
+    return this.currentNativeStatus || {
+      is_running: false,
+      active_host: 'Inativo',
+      active_output_device: 'Nenhum',
+      active_input_device: 'Nenhum',
+      sample_rate: 48000,
+      buffer_size: 128,
+      latency_ms: 2.67,
+      output_peak_db: -96,
+      input_peak_db: -96,
+      direct_monitoring: false,
+    };
+  }
+
+  /**
+   * Dispara nota MIDI diretamente no hardware de áudio nativo via WebSocket / Tauri IPC
+   */
+  sendNativeMidiNoteOn(note: number, velocity = 100, trackId?: string): void {
+    const sent = this.sendWsMessage({
+      type: 'midi_note_on',
+      note,
+      velocity,
+      track_id: trackId,
+    });
+
+    if (!sent && this.isTauriAvailable()) {
+      window.__TAURI__!.invoke('trigger_native_midi_note_on', { note, velocity }).catch(() => null);
+    }
+  }
+
+  /**
+   * Finaliza nota MIDI no hardware nativo
+   */
+  sendNativeMidiNoteOff(note: number, trackId?: string): void {
+    const sent = this.sendWsMessage({
+      type: 'midi_note_off',
+      note,
+      track_id: trackId,
+    });
+
+    if (!sent && this.isTauriAvailable()) {
+      window.__TAURI__!.invoke('trigger_native_midi_note_off', { note }).catch(() => null);
+    }
+  }
+
+  /**
+   * Envia modulação de Pitch Bend ao motor nativo
+   */
+  sendNativePitchBend(value: number, trackId?: string): void {
+    this.sendWsMessage({
+      type: 'pitch_bend',
+      value,
+      track_id: trackId,
+    });
+  }
+
+  /**
+   * Silenciamento geral de emergência (MIDI Panic)
+   */
+  sendNativePanic(): void {
+    this.sendWsMessage({ type: 'panic' });
+    if (this.isTauriAvailable()) {
+      // Para todas as notas
+      for (let n = 0; n < 128; n++) {
+        window.__TAURI__!.invoke('trigger_native_midi_note_off', { note: n }).catch(() => null);
+      }
+    }
+  }
+
+  /**
+   * Liga ou desliga o Direct Monitoring (retorno sem atraso direto para os fones)
+   */
+  async setDirectMonitoring(enabled: boolean): Promise<void> {
+    this.sendWsMessage({ type: 'set_direct_monitoring', enabled });
+    if (this.isTauriAvailable()) {
+      await window.__TAURI__!.invoke('set_native_direct_monitoring', { enabled }).catch(() => null);
+    }
+    if (this.currentNativeStatus) {
+      this.currentNativeStatus.direct_monitoring = enabled;
+    }
+  }
+
+  /**
+   * Inicia gravação física de microfone/instrumentos direto na placa de som
+   */
+  async startNativeRecording(): Promise<void> {
+    this.sendWsMessage({ type: 'start_recording' });
+    if (this.isTauriAvailable()) {
+      await window.__TAURI__!.invoke('start_native_recording').catch(() => null);
+    }
+  }
+
+  /**
+   * Conclui a gravação física e captura o buffer de áudio em ponto flutuante de 32 bits
+   */
+  async stopNativeRecording(): Promise<number[]> {
+    if (this.isTauriAvailable()) {
+      try {
+        return await window.__TAURI__!.invoke<number[]>('stop_native_recording');
+      } catch (err) {
+        console.warn('Erro ao finalizar gravação nativa:', err);
+      }
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return new Promise<number[]>((resolve) => {
+        this.recordingResolve = resolve;
+        this.sendWsMessage({ type: 'stop_recording' });
+        setTimeout(() => {
+          if (this.recordingResolve) {
+            this.recordingResolve([]);
+            this.recordingResolve = null;
+          }
+        }, 2000);
+      });
+    }
+    return [];
+  }
+
+  /**
+   * Indica se o motor de áudio nativo de hardware está atualmente ativo
+   */
+  isNativeRunning(): boolean {
+    return Boolean(this.currentNativeStatus?.is_running);
   }
 
   /**

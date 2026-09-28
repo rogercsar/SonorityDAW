@@ -4,10 +4,11 @@
     "beforeBuildCommand": "npm run build",
     "beforeDevCommand": "npm run dev",
     "devPath": "http://localhost:5173",
-    "distDir": "../dist"
+    "distDir": "../dist",
+    "withGlobalTauri": true
   },
   "package": {
-    "productName": "RecDAW Companion",
+    "productName": "Sonority.DAW",
     "version": "0.1.0"
   },
   "tauri": {
@@ -35,7 +36,7 @@
     },
     "bundle": {
       "active": true,
-      "category": "AudioVideo",
+      "category": "Music",
       "copyright": "",
       "deb": {
         "depends": []
@@ -48,8 +49,8 @@
         "icons/icon.icns",
         "icons/icon.ico"
       ],
-      "identifier": "com.recdaw.companion",
-      "longDescription": "RecDAW Companion Application for Local VST Hosting, Parameter Inspection and Cloud Sync",
+      "identifier": "com.sonority.daw",
+      "longDescription": "Sonority.DAW - Estação de Trabalho de Áudio Digital Profissional com motor de baixa latência nativo e suporte a VST",
       "macOS": {
         "frameworks": [],
         "minimumSystemVersion": "",
@@ -59,7 +60,7 @@
         "entitlements": null
       },
       "resources": [],
-      "shortDescription": "RecDAW Companion App",
+      "shortDescription": "Sonority.DAW Professional Audio Workstation",
       "targets": "all",
       "windows": {
         "certificateThumbprint": null,
@@ -75,7 +76,7 @@
         "fullscreen": false,
         "height": 720,
         "resizable": true,
-        "title": "RecDAW Companion & VST Host",
+        "title": "Sonority.DAW",
         "width": 1100,
         "minWidth": 800,
         "minHeight": 600

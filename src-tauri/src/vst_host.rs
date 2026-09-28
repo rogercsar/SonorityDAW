@@ -1,23 +1,64 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "vst-loading")]
-use vst::host::{Host, PluginLoader};
-#[cfg(feature = "vst-loading")]
+use vst::host::{Host, PluginLoader, PluginInstance};
 use vst::plugin::Plugin;
+use vst::buffer::AudioBuffer;
 
-/// Host local para instanciar plugins VST em background
-pub struct LocalAudioHost;
+// ─── 1. Configuração Rígida de Áudio (Sample Rate e Buffer) ──────────────────────────
+pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;
+pub const STUDIO_SAMPLE_RATE: f32 = 48000.0;
+pub const FIXED_BLOCK_SIZE: usize = 512;
 
-#[cfg(feature = "vst-loading")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct AudioEngineConfig {
+    pub sample_rate: f32,
+    pub block_size: usize,
+}
+
+impl Default for AudioEngineConfig {
+    fn default() -> Self {
+        Self {
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            block_size: FIXED_BLOCK_SIZE,
+        }
+    }
+}
+
+/// Host local para instanciar plugins VST em background com sample rate e block size fixos
+pub struct LocalAudioHost {
+    pub sample_rate: f32,
+    pub block_size: isize,
+}
+
+impl Default for LocalAudioHost {
+    fn default() -> Self {
+        Self {
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            block_size: FIXED_BLOCK_SIZE as isize,
+        }
+    }
+}
+
 impl Host for LocalAudioHost {
     fn automate(&self, index: i32, value: f32) {
         println!("[LocalAudioHost] Parâmetro VST alterado localmente: index {}, valor {}", index, value);
     }
+
+    fn get_block_size(&self) -> isize {
+        self.block_size
+    }
+
+    fn get_info(&self) -> (isize, String, String) {
+        (2400, "RecDAW VST Host".to_string(), "RecDAW Companion".to_string())
+    }
 }
+
+// ─── Estruturas de Dados ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VstParameterData {
@@ -48,10 +89,452 @@ pub struct VstInspectionOutput {
     pub parameters: Vec<VstParameterData>,
     pub ui_schema: serde_json::Value,
     pub inspected_via: String, // "live_host" | "pe_binary_header"
+    pub chunk_data_base64: Option<String>,
+    pub sample_rate: f32,
+    pub block_size: usize,
 }
 
-/// Inspeciona um arquivo .dll local com isolamento seguro
-pub fn inspect_vst_dll_internal(dll_path: &str) -> Result<VstInspectionOutput, String> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VstProcessOutput {
+    pub left_channel: Vec<f32>,
+    pub right_channel: Vec<f32>,
+    pub peak_db: f32,
+    pub samples_rendered: usize,
+}
+
+// ─── 2. Tratamento de Estados e Presets (Chunks) ─────────────────────────────────────
+
+const BASE64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn base64_encode(data: &[u8]) -> String {
+    let mut result = String::new();
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i] as u32;
+        let b1 = if i + 1 < data.len() { data[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        result.push(BASE64_ALPHABET[((triple >> 18) & 0x3F) as usize] as char);
+        result.push(BASE64_ALPHABET[((triple >> 12) & 0x3F) as usize] as char);
+        if i + 1 < data.len() {
+            result.push(BASE64_ALPHABET[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            result.push('=');
+        }
+        if i + 2 < data.len() {
+            result.push(BASE64_ALPHABET[(triple & 0x3F) as usize] as char);
+        } else {
+            result.push('=');
+        }
+        i += 3;
+    }
+    result
+}
+
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return Err("Comprimento de Base64 inválido".to_string());
+    }
+    let decode_char = |b: u8| -> Result<u32, String> {
+        match b {
+            b'A'..=b'Z' => Ok((b - b'A') as u32),
+            b'a'..=b'z' => Ok((b - b'a' + 26) as u32),
+            b'0'..=b'9' => Ok((b - b'0' + 52) as u32),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            b'=' => Ok(0),
+            _ => Err(format!("Caractere Base64 inválido: {}", b as char)),
+        }
+    };
+    let mut out = Vec::new();
+    for chunk in clean.chunks(4) {
+        let n0 = decode_char(chunk[0])?;
+        let n1 = decode_char(chunk[1])?;
+        let n2 = decode_char(chunk[2])?;
+        let n3 = decode_char(chunk[3])?;
+        let triple = (n0 << 18) | (n1 << 12) | (n2 << 6) | n3;
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if chunk[2] != b'=' {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Extrai o estado bruto (chunk) do plugin VST via get_bank_data ou get_preset_data
+pub fn extract_vst_chunk(instance: &mut PluginInstance) -> Option<Vec<u8>> {
+    let params = instance.get_parameter_object();
+    // 1. Tenta recuperar bloco completo de banco (Bank Chunk - opcode 23 / effGetChunk)
+    let bank = params.get_bank_data();
+    if !bank.is_empty() {
+        return Some(bank);
+    }
+
+    // 2. Tenta recuperar bloco do preset individual (Preset Chunk)
+    let preset = params.get_preset_data();
+    if !preset.is_empty() {
+        return Some(preset);
+    }
+
+    // 3. Fallback: Serialização de mapa float de parâmetros (caso o plugin não use chunks binários)
+    let info = instance.get_info();
+    if info.parameters > 0 {
+        let mut vals = Vec::with_capacity(info.parameters as usize);
+        for i in 0..info.parameters {
+            vals.push(params.get_parameter(i));
+        }
+        if let Ok(serialized) = serde_json::to_vec(&vals) {
+            return Some(serialized);
+        }
+    }
+
+    None
+}
+
+/// Aplica o estado de bloco de dados (chunk) no plugin VST via load_bank_data ou load_preset_data
+pub fn apply_vst_chunk(instance: &mut PluginInstance, data: &[u8]) -> Result<(), String> {
+    if data.is_empty() {
+        return Err("Chunk de dados vazio fornecido.".into());
+    }
+
+    let params = instance.get_parameter_object();
+    // Aplica o chunk na instância
+    params.load_bank_data(data);
+    params.load_preset_data(data);
+
+    // Se o dado for um array JSON de parâmetros flutuantes, atualiza cada índice
+    if let Ok(vals) = serde_json::from_slice::<Vec<f32>>(data) {
+        for (idx, val) in vals.into_iter().enumerate() {
+            params.set_parameter(idx as i32, val);
+        }
+    }
+
+    Ok(())
+}
+
+/// Procura automaticamente arquivos de patch ou preset associados (.fxp / .fxb) no mesmo diretório
+pub fn find_associated_preset_file(dll_path: &Path) -> Option<PathBuf> {
+    let stem = dll_path.file_stem()?;
+    let parent = dll_path.parent()?;
+
+    // 1. Procura arquivo com mesmo nome e extensão .fxp ou .fxb
+    let candidates = [
+        parent.join(format!("{}.fxp", stem.to_string_lossy())),
+        parent.join(format!("{}.fxb", stem.to_string_lossy())),
+        parent.join("default.fxp"),
+        parent.join("default.fxb"),
+    ];
+
+    for candidate in &candidates {
+        if candidate.exists() && candidate.is_file() {
+            return Some(candidate.clone());
+        }
+    }
+
+    None
+}
+
+// ─── 3. Normalização de 32-bit Float e Proteção contra Clipping ──────────────────────
+
+/// Higieniza e normaliza buffers de áudio em ponto flutuante de 32 bits (f32).
+/// Previne NaN / Infinity decorrentes de filtros ressonantes descalibrados
+/// e aplica saturação analógica suave (tanh) para evitar clipping digital abrupto.
+pub fn sanitize_and_normalize_32bit_float(channel_data: &mut [f32]) {
+    for sample in channel_data.iter_mut() {
+        if sample.is_nan() || sample.is_infinite() {
+            *sample = 0.0;
+        } else if *sample > 1.0 || *sample < -1.0 {
+            // Saturação suave (soft-knee compression / tanh) estilo fita e válvula de estúdio
+            *sample = sample.tanh();
+        }
+    }
+}
+
+/// Calcula o pico máximo em dBFS de um buffer de áudio estéreo
+pub fn calculate_peak_db(left: &[f32], right: &[f32]) -> f32 {
+    let mut max_abs: f32 = 0.0;
+    for &s in left.iter().chain(right.iter()) {
+        let abs = s.abs();
+        if abs > max_abs {
+            max_abs = abs;
+        }
+    }
+
+    if max_abs <= 1e-6 {
+        -96.0
+    } else {
+        20.0 * max_abs.log10()
+    }
+}
+
+// ─── Sessão VST Ativa em Memória ─────────────────────────────────────────────────────
+
+pub struct VstActiveSession {
+    pub instance: PluginInstance,
+    pub config: AudioEngineConfig,
+    pub name: String,
+    pub inputs_count: usize,
+    pub outputs_count: usize,
+}
+
+unsafe impl Send for VstActiveSession {}
+
+impl VstActiveSession {
+    pub fn process_block(&mut self, input_left: &[f32], input_right: &[f32]) -> Result<VstProcessOutput, String> {
+        let block_size = self.config.block_size;
+
+        // Garante buffers estéreo de 32 bits exatamente do tamanho do bloco (512 samples)
+        let mut in_l = vec![0.0f32; block_size];
+        let mut in_r = vec![0.0f32; block_size];
+
+        let copy_l_len = input_left.len().min(block_size);
+        in_l[..copy_l_len].copy_from_slice(&input_left[..copy_l_len]);
+
+        let copy_r_len = input_right.len().min(block_size);
+        in_r[..copy_r_len].copy_from_slice(&input_right[..copy_r_len]);
+
+        let mut out_l = vec![0.0f32; block_size];
+        let mut out_r = vec![0.0f32; block_size];
+
+        // Monta ponteiros brutos para a API VST
+        let inputs_ptrs = [in_l.as_ptr(), in_r.as_ptr()];
+        let mut outputs_ptrs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+
+        unsafe {
+            let mut audio_buffer = AudioBuffer::from_raw(
+                inputs_ptrs.len(),
+                outputs_ptrs.len(),
+                inputs_ptrs.as_ptr(),
+                outputs_ptrs.as_mut_ptr(),
+                block_size,
+            );
+            self.instance.process(&mut audio_buffer);
+        }
+
+        // Normalização rígida de 32-bit float nos canais de saída
+        sanitize_and_normalize_32bit_float(&mut out_l);
+        sanitize_and_normalize_32bit_float(&mut out_r);
+
+        let peak_db = calculate_peak_db(&out_l, &out_r);
+
+        Ok(VstProcessOutput {
+            left_channel: out_l,
+            right_channel: out_r,
+            peak_db,
+            samples_rendered: block_size,
+        })
+    }
+}
+
+// Gerenciador global de instâncias VST ativas no Companion App
+pub struct VstSessionManager {
+    sessions: HashMap<String, VstActiveSession>,
+}
+
+impl VstSessionManager {
+    pub fn new() -> Self {
+        Self {
+            sessions: HashMap::new(),
+        }
+    }
+
+    pub fn load_session(
+        &mut self,
+        session_id: &str,
+        dll_path: &str,
+        config: AudioEngineConfig,
+        preset_chunk_base64: Option<&str>,
+    ) -> Result<VstInspectionOutput, String> {
+        let path = Path::new(dll_path);
+        if !path.exists() {
+            return Err(format!("Arquivo VST não encontrado: {}", dll_path));
+        }
+
+        let host = Arc::new(Mutex::new(LocalAudioHost {
+            sample_rate: config.sample_rate,
+            block_size: config.block_size as isize,
+        }));
+
+        let mut loader = PluginLoader::load(path, host.clone())
+            .map_err(|e| format!("Falha ao carregar VST via vst-rs: {}", e))?;
+
+        let mut instance = loader.instance()
+            .map_err(|e| format!("Falha ao instanciar plugin VST: {}", e))?;
+
+        // 1. Configuração Rígida de Áudio
+        instance.set_sample_rate(config.sample_rate);
+        instance.set_block_size(config.block_size as i64);
+        instance.init();
+        instance.resume();
+
+        // 2. Tratamento e Aplicação de Presets / Chunks
+        if let Some(b64) = preset_chunk_base64 {
+            if let Ok(bytes) = base64_decode(b64) {
+                let _ = apply_vst_chunk(&mut instance, &bytes);
+            }
+        } else if let Some(preset_file) = find_associated_preset_file(path) {
+            if let Ok(mut f) = File::open(&preset_file) {
+                let mut data = Vec::new();
+                if f.read_to_end(&mut data).is_ok() {
+                    let _ = apply_vst_chunk(&mut instance, &data);
+                    println!("[VstSessionManager] Preset inicial carregado: {:?}", preset_file);
+                }
+            }
+        }
+
+        let info = instance.get_info();
+        let param_count = info.parameters;
+        let mut parameters = Vec::new();
+        let params_obj = instance.get_parameter_object();
+
+        for i in 0..param_count {
+            let name = params_obj.get_parameter_name(i);
+            let label = params_obj.get_parameter_label(i);
+            let text = params_obj.get_parameter_text(i);
+            let val = params_obj.get_parameter(i);
+
+            let clean_name = if name.trim().is_empty() {
+                format!("Param {}", i + 1)
+            } else {
+                name.trim().to_string()
+            };
+
+            parameters.push(VstParameterData {
+                index: i,
+                name: clean_name,
+                label: label.trim().to_string(),
+                display_text: text.trim().to_string(),
+                default_value: val,
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                category: categorize_parameter_name(&name),
+            });
+        }
+
+        let category = if info.inputs == 0 && info.outputs > 0 {
+            "instrument".to_string()
+        } else {
+            "effect".to_string()
+        };
+
+        let plugin_name = if !info.name.trim().is_empty() {
+            info.name.trim().to_string()
+        } else {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "VST Plugin".to_string())
+        };
+
+        let ui_schema = crate::ui_schema::generate_schema_from_parameters(
+            &plugin_name,
+            &info.vendor,
+            info.unique_id,
+            &category,
+            "vst2",
+            &parameters,
+        );
+
+        let chunk_data = extract_vst_chunk(&mut instance).map(|c| base64_encode(&c));
+
+        let output = VstInspectionOutput {
+            file_path: dll_path.to_string(),
+            file_name: path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
+            format: "vst2".to_string(),
+            name: plugin_name.clone(),
+            vendor: if info.vendor.is_empty() { "VST Vendor".into() } else { info.vendor },
+            version: format!("{}.{}", info.version / 1000, (info.version % 1000) / 100),
+            unique_id: format!("{:x}", info.unique_id),
+            category,
+            inputs: info.inputs,
+            outputs: info.outputs,
+            parameter_count: param_count,
+            parameters,
+            ui_schema,
+            inspected_via: "live_host".to_string(),
+            chunk_data_base64: chunk_data,
+            sample_rate: config.sample_rate,
+            block_size: config.block_size,
+        };
+
+        let session = VstActiveSession {
+            instance,
+            config,
+            name: plugin_name,
+            inputs_count: info.inputs as usize,
+            outputs_count: info.outputs as usize,
+        };
+
+        self.sessions.insert(session_id.to_string(), session);
+        Ok(output)
+    }
+
+    pub fn set_chunk(&mut self, session_id: &str, chunk_base64: &str) -> Result<(), String> {
+        let session = self.sessions.get_mut(session_id)
+            .ok_or_else(|| format!("Sessão VST não encontrada: {}", session_id))?;
+        let bytes = base64_decode(chunk_base64)?;
+        apply_vst_chunk(&mut session.instance, &bytes)
+    }
+
+    pub fn get_chunk(&mut self, session_id: &str) -> Result<String, String> {
+        let session = self.sessions.get_mut(session_id)
+            .ok_or_else(|| format!("Sessão VST não encontrada: {}", session_id))?;
+        let chunk = extract_vst_chunk(&mut session.instance)
+            .ok_or_else(|| "Não foi possível obter chunk do plugin".to_string())?;
+        Ok(base64_encode(&chunk))
+    }
+
+    pub fn set_parameter(&mut self, session_id: &str, index: i32, value: f32) -> Result<(), String> {
+        let session = self.sessions.get_mut(session_id)
+            .ok_or_else(|| format!("Sessão VST não encontrada: {}", session_id))?;
+        let params = session.instance.get_parameter_object();
+        params.set_parameter(index, value);
+        Ok(())
+    }
+
+    pub fn process_block(
+        &mut self,
+        session_id: &str,
+        input_left: &[f32],
+        input_right: &[f32],
+    ) -> Result<VstProcessOutput, String> {
+        let session = self.sessions.get_mut(session_id)
+            .ok_or_else(|| format!("Sessão VST não encontrada: {}", session_id))?;
+        session.process_block(input_left, input_right)
+    }
+
+    pub fn close_session(&mut self, session_id: &str) -> Result<(), String> {
+        if let Some(mut session) = self.sessions.remove(session_id) {
+            session.instance.suspend();
+            println!("[VstSessionManager] Sessão encerrada: {}", session_id);
+            Ok(())
+        } else {
+            Err(format!("Sessão não encontrada: {}", session_id))
+        }
+    }
+}
+
+// Singleton global do Session Manager protegido por Mutex
+use std::sync::OnceLock;
+static SESSION_MANAGER: OnceLock<Mutex<VstSessionManager>> = OnceLock::new();
+
+pub fn get_global_session_manager() -> &'static Mutex<VstSessionManager> {
+    SESSION_MANAGER.get_or_init(|| Mutex::new(VstSessionManager::new()))
+}
+
+// ─── Função de Inspeção Principal com Fallback Seguro ────────────────────────────────
+
+/// Inspeciona um arquivo .dll local com configuração rígida de áudio e extração de chunk
+pub fn inspect_vst_dll_internal(
+    dll_path: &str,
+    preset_data: Option<&[u8]>,
+    custom_config: Option<AudioEngineConfig>,
+) -> Result<VstInspectionOutput, String> {
     let path = Path::new(dll_path);
     if !path.exists() {
         return Err(format!("Arquivo DLL não encontrado: {}", dll_path));
@@ -62,94 +545,120 @@ pub fn inspect_vst_dll_internal(dll_path: &str) -> Result<VstInspectionOutput, S
         .map(|f| f.to_string_lossy().to_string())
         .unwrap_or_else(|| "Unknown.dll".to_string());
 
-    // 1. Tentar carregar através de live host se compilado com suporte
-    #[cfg(feature = "vst-loading")]
-    {
-        let host = Arc::new(Mutex::new(LocalAudioHost));
-        if let Ok(mut loader) = PluginLoader::load(path, host.clone()) {
-            if let Ok(mut instance) = loader.instance() {
-                let info = instance.get_info();
-                let param_count = info.parameters;
-                let mut parameters = Vec::new();
+    let config = custom_config.unwrap_or_default();
 
-                for i in 0..param_count {
-                    let name = instance.get_parameter_name(i);
-                    let label = instance.get_parameter_label(i);
-                    let text = instance.get_parameter_text(i);
-                    let val = instance.get_parameter(i);
+    // 1. Tentar carregar através de live host com vst-rs
+    let host = Arc::new(Mutex::new(LocalAudioHost {
+        sample_rate: config.sample_rate,
+        block_size: config.block_size as isize,
+    }));
 
-                    let clean_name = if name.trim().is_empty() {
-                        format!("Param {}", i + 1)
-                    } else {
-                        name.trim().to_string()
-                    };
+    if let Ok(mut loader) = PluginLoader::load(path, host.clone()) {
+        if let Ok(mut instance) = loader.instance() {
+            // 1. Configuração Rígida de Áudio
+            instance.set_sample_rate(config.sample_rate);
+            instance.set_block_size(config.block_size as i64);
+            instance.init();
+            instance.resume();
 
-                    parameters.push(VstParameterData {
-                        index: i,
-                        name: clean_name,
-                        label: label.trim().to_string(),
-                        display_text: text.trim().to_string(),
-                        default_value: val,
-                        min: 0.0,
-                        max: 1.0,
-                        step: 0.01,
-                        category: categorize_parameter_name(&name),
-                    });
+            // 2. Aplicação de Preset ou Chunk inicial se fornecido ou encontrado
+            if let Some(bytes) = preset_data {
+                let _ = apply_vst_chunk(&mut instance, bytes);
+            } else if let Some(preset_file) = find_associated_preset_file(path) {
+                if let Ok(mut f) = File::open(&preset_file) {
+                    let mut data = Vec::new();
+                    if f.read_to_end(&mut data).is_ok() {
+                        let _ = apply_vst_chunk(&mut instance, &data);
+                    }
                 }
+            }
 
-                let category = if info.inputs == 0 && info.outputs > 0 {
-                    "instrument".to_string()
+            let info = instance.get_info();
+            let param_count = info.parameters;
+            let mut parameters = Vec::new();
+            let params_obj = instance.get_parameter_object();
+
+            for i in 0..param_count {
+                let name = params_obj.get_parameter_name(i);
+                let label = params_obj.get_parameter_label(i);
+                let text = params_obj.get_parameter_text(i);
+                let val = params_obj.get_parameter(i);
+
+                let clean_name = if name.trim().is_empty() {
+                    format!("Param {}", i + 1)
                 } else {
-                    "effect".to_string()
+                    name.trim().to_string()
                 };
 
-                let plugin_name = if !info.name.trim().is_empty() {
-                    info.name.trim().to_string()
-                } else {
-                    path.file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "VST Plugin".to_string())
-                };
-
-                let ui_schema = crate::ui_schema::generate_schema_from_parameters(
-                    &plugin_name,
-                    &info.vendor,
-                    info.unique_id,
-                    &category,
-                    "vst2",
-                    &parameters,
-                );
-
-                return Ok(VstInspectionOutput {
-                    file_path: dll_path.to_string(),
-                    file_name,
-                    format: "vst2".to_string(),
-                    name: plugin_name,
-                    vendor: if info.vendor.is_empty() { "VST Vendor".into() } else { info.vendor },
-                    version: format!("{}.{}", info.version / 1000, (info.version % 1000) / 100),
-                    unique_id: format!("{:x}", info.unique_id),
-                    category,
-                    inputs: info.inputs,
-                    outputs: info.outputs,
-                    parameter_count: param_count,
-                    parameters,
-                    ui_schema,
-                    inspected_via: "live_host".to_string(),
+                parameters.push(VstParameterData {
+                    index: i,
+                    name: clean_name,
+                    label: label.trim().to_string(),
+                    display_text: text.trim().to_string(),
+                    default_value: val,
+                    min: 0.0,
+                    max: 1.0,
+                    step: 0.01,
+                    category: categorize_parameter_name(&name),
                 });
             }
+
+            let category = if info.inputs == 0 && info.outputs > 0 {
+                "instrument".to_string()
+            } else {
+                "effect".to_string()
+            };
+
+            let plugin_name = if !info.name.trim().is_empty() {
+                info.name.trim().to_string()
+            } else {
+                path.file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "VST Plugin".to_string())
+            };
+
+            let ui_schema = crate::ui_schema::generate_schema_from_parameters(
+                &plugin_name,
+                &info.vendor,
+                info.unique_id,
+                &category,
+                "vst2",
+                &parameters,
+            );
+
+            let chunk_data = extract_vst_chunk(&mut instance).map(|c| base64_encode(&c));
+
+            return Ok(VstInspectionOutput {
+                file_path: dll_path.to_string(),
+                file_name,
+                format: "vst2".to_string(),
+                name: plugin_name,
+                vendor: if info.vendor.is_empty() { "VST Vendor".into() } else { info.vendor },
+                version: format!("{}.{}", info.version / 1000, (info.version % 1000) / 100),
+                unique_id: format!("{:x}", info.unique_id),
+                category,
+                inputs: info.inputs,
+                outputs: info.outputs,
+                parameter_count: param_count,
+                parameters,
+                ui_schema,
+                inspected_via: "live_host".to_string(),
+                chunk_data_base64: chunk_data,
+                sample_rate: config.sample_rate,
+                block_size: config.block_size,
+            });
         }
     }
 
     // 2. Fallback Seguro: Inspeção direta de binário PE / Header da DLL
-    // Evita crash caso a DLL seja 32-bit em host 64-bit ou falte runtime do C++
-    inspect_dll_pe_binary(path, &file_name)
+    // Evita crash caso a DLL seja de arquitetura diferente ou falte runtime do C++
+    inspect_dll_pe_binary(path, &file_name, config)
 }
 
 /// Inspeciona o cabeçalho PE (Portable Executable) da DLL para extrair metadados e parâmetros
-fn inspect_dll_pe_binary(path: &Path, file_name: &str) -> Result<VstInspectionOutput, String> {
+fn inspect_dll_pe_binary(path: &Path, file_name: &str, config: AudioEngineConfig) -> Result<VstInspectionOutput, String> {
     let mut file = File::open(path).map_err(|e| format!("Falha ao abrir arquivo: {}", e))?;
     let mut buffer = Vec::new();
-    // Lê os primeiros 2MB para análise rápida de cabeçalho e strings
     file.take(2 * 1024 * 1024)
         .read_to_end(&mut buffer)
         .map_err(|e| format!("Falha na leitura do binário: {}", e))?;
@@ -158,7 +667,6 @@ fn inspect_dll_pe_binary(path: &Path, file_name: &str) -> Result<VstInspectionOu
         return Err("O arquivo fornecido não é um binário PE válido (assinatura MZ ausente).".into());
     }
 
-    // Offset do PE Header em 0x3C
     let pe_offset = u32::from_le_bytes([buffer[0x3C], buffer[0x3D], buffer[0x3E], buffer[0x3F]]) as usize;
     if pe_offset + 4 > buffer.len() || &buffer[pe_offset..pe_offset + 4] != b"PE\0\0" {
         return Err("Cabeçalho PE inválido na DLL.".into());
@@ -172,14 +680,12 @@ fn inspect_dll_pe_binary(path: &Path, file_name: &str) -> Result<VstInspectionOu
     let is_vst3 = path.extension().map(|e| e == "vst3").unwrap_or(false)
         || file_name.to_lowercase().contains("vst3");
 
-    // Procura por exportações conhecidas de VST no binário
     let contains_vst_main = buffer.windows(13).any(|w| w == b"VSTPluginMain");
     let contains_vst_old = buffer.windows(4).any(|w| w == b"main");
     let contains_vst3 = buffer.windows(11).any(|w| w == b"GetPluginFactory");
 
     let is_vst = contains_vst_main || contains_vst_old || contains_vst3 || is_vst3;
 
-    // Detecta strings de parâmetros comuns embutidos no binário (Cutoff, Reso, Gain, etc.)
     let extracted_param_names = extract_candidate_parameter_names(&buffer);
 
     let default_param_candidates = if !extracted_param_names.is_empty() {
@@ -248,10 +754,12 @@ fn inspect_dll_pe_binary(path: &Path, file_name: &str) -> Result<VstInspectionOu
         parameters,
         ui_schema,
         inspected_via: if is_vst { "pe_vst_verified".into() } else { "pe_binary_header".into() },
+        chunk_data_base64: None,
+        sample_rate: config.sample_rate,
+        block_size: config.block_size,
     })
 }
 
-/// Extrai nomes candidatos de parâmetros analisando blocos de strings ASCII no binário
 fn extract_candidate_parameter_names(buffer: &[u8]) -> Vec<(String, String, f32)> {
     let known_audio_terms = [
         "Cutoff", "Resonance", "Drive", "Tone", "Mix", "Dry/Wet", "Feedback", "Delay",

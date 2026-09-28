@@ -1,8 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { AudioDeviceSettings } from '../../types/daw';
 import { isSupabaseConfigured } from '../../services/supabase';
-import { Sliders, X, Mic, Volume2, Database, Palette, Check } from 'lucide-react';
+import {
+  Sliders,
+  X,
+  Mic,
+  Volume2,
+  Database,
+  Palette,
+  Check,
+  Zap,
+  Radio,
+  Headphones,
+  Activity,
+  Play,
+  RefreshCw,
+  Cpu,
+} from 'lucide-react';
 import { MIDIControllerSelector } from './MIDIControllerSelector';
+import { companionService } from '../../services/companionService';
+import { NativeDeviceInfo, NativeEngineStatus } from '../../types/companion';
 
 interface AudioSettingsModalProps {
   isOpen: boolean;
@@ -19,10 +36,31 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   onUpdateSettings,
   selectedTrackId,
 }) => {
+  const [activeTab, setActiveTab] = useState<'native' | 'standard' | 'midi' | 'theme'>('native');
   const [localSettings, setLocalSettings] = useState<AudioDeviceSettings>(settings);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  // Estados do Motor Nativo (ASIO / WASAPI / CoreAudio)
+  const [nativeDevices, setNativeDevices] = useState<NativeDeviceInfo[]>([]);
+  const [nativeStatus, setNativeStatus] = useState<NativeEngineStatus | null>(null);
+  const [selectedHostApi, setSelectedHostApi] = useState<string>('ASIO');
+  const [selectedNativeOut, setSelectedNativeOut] = useState<string>('');
+  const [selectedNativeIn, setSelectedNativeIn] = useState<string>('');
+  const [nativeBufferSize, setNativeBufferSize] = useState<number>(128);
+  const [nativeSampleRate, setNativeSampleRate] = useState<number>(48000);
+  const [directMonitoring, setDirectMonitoring] = useState<boolean>(false);
+  const [isStartingNative, setIsStartingNative] = useState<boolean>(false);
+  const [nativeMeter, setNativeMeter] = useState<{ outPeak: number; inPeak: number }>({
+    outPeak: -96,
+    inPeak: -96,
+  });
+  const [companionConn, setCompanionConn] = useState<{
+    connected: boolean;
+    mode: 'tauri' | 'daemon' | 'simulation';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setLocalSettings(settings);
@@ -31,20 +69,116 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
-    // Enumera microfones e interfaces físicas conectadas (ex: Behringer UMC404HD)
+    // 0. Verifica conexão com o Companion App
+    companionService.checkConnection().then((conn) => {
+      setCompanionConn(conn);
+    });
+
+    // 1. Enumera dispositivos do navegador
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-      navigator.mediaDevices.enumerateDevices().then((devices) => {
-        setInputDevices(devices.filter((d) => d.kind === 'audioinput'));
-        setOutputDevices(devices.filter((d) => d.kind === 'audiooutput'));
-      }).catch((err) => {
-        console.warn('[AudioSettingsModal] Falha ao enumerar dispositivos:', err);
-      });
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          setInputDevices(devices.filter((d) => d.kind === 'audioinput'));
+          setOutputDevices(devices.filter((d) => d.kind === 'audiooutput'));
+        })
+        .catch((err) => {
+          console.warn('[AudioSettingsModal] Falha ao enumerar dispositivos web:', err);
+        });
     }
+
+    // 2. Enumera dispositivos de hardware nativo do Companion App (ASIO / WASAPI / CoreAudio)
+    companionService.getNativeAudioDevices().then((devs) => {
+      setNativeDevices(devs);
+      const defaultOut = devs.find((d) => d.is_default_output) || devs[0];
+      const defaultIn = devs.find((d) => d.is_default_input) || devs[0];
+      if (defaultOut && !selectedNativeOut) setSelectedNativeOut(defaultOut.name);
+      if (defaultIn && !selectedNativeIn) setSelectedNativeIn(defaultIn.name);
+    });
+
+    // 3. Obtém status atual do motor nativo
+    companionService.getNativeAudioStatus().then((status) => {
+      if (status) {
+        setNativeStatus(status);
+        if (status.buffer_size) setNativeBufferSize(status.buffer_size);
+        if (status.sample_rate) setNativeSampleRate(status.sample_rate);
+        if (status.direct_monitoring !== undefined) setDirectMonitoring(status.direct_monitoring);
+        if (status.active_host) setSelectedHostApi(status.active_host);
+        if (status.active_output_device && status.active_output_device !== 'Nenhum') {
+          setSelectedNativeOut(status.active_output_device);
+        }
+        if (status.active_input_device && status.active_input_device !== 'Nenhum') {
+          setSelectedNativeIn(status.active_input_device);
+        }
+      }
+    });
+
+    // 4. Assina telemetria do WebSocket
+    const unsub = companionService.onNativeWsMessage((msg) => {
+      if (msg.type === 'status') {
+        setNativeStatus({
+          is_running: Boolean(msg.is_running),
+          active_host: msg.active_host || 'ASIO',
+          active_output_device: msg.active_output_device || 'Nenhum',
+          active_input_device: msg.active_input_device || 'Nenhum',
+          sample_rate: msg.sample_rate || 48000,
+          buffer_size: msg.buffer_size || 128,
+          latency_ms: msg.latency_ms || 2.6,
+          output_peak_db: msg.output_peak_db ?? -96,
+          input_peak_db: msg.input_peak_db ?? -96,
+          direct_monitoring: Boolean(msg.direct_monitoring),
+        });
+      } else if (msg.type === 'meter') {
+        setNativeMeter({
+          outPeak: msg.output_peak_db ?? -96,
+          inPeak: msg.input_peak_db ?? -96,
+        });
+      }
+    });
+
+    return () => {
+      unsub();
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSave = () => {
+  const handleApplyNativeAudio = async () => {
+    setIsStartingNative(true);
+    try {
+      const res = await companionService.startNativeAudio({
+        host_api: selectedHostApi,
+        output_device_name: selectedNativeOut || null,
+        input_device_name: selectedNativeIn || null,
+        sample_rate: nativeSampleRate,
+        buffer_size: nativeBufferSize,
+        direct_monitoring: directMonitoring,
+      });
+      setNativeStatus(res);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 800);
+    } catch (err) {
+      console.error('Erro ao configurar driver nativo:', err);
+    } finally {
+      setIsStartingNative(false);
+    }
+  };
+
+  const handleToggleDirectMonitoring = async () => {
+    const nextVal = !directMonitoring;
+    setDirectMonitoring(nextVal);
+    await companionService.setDirectMonitoring(nextVal);
+  };
+
+  const handleTestNote = () => {
+    // Dispara nota de teste C4 (60) no motor de hardware
+    companionService.sendNativeMidiNoteOn(60, 110);
+    setTimeout(() => {
+      companionService.sendNativeMidiNoteOff(60);
+    }, 350);
+  };
+
+  const handleSaveGeneral = () => {
     onUpdateSettings(localSettings);
     setSavedSuccess(true);
     setTimeout(() => {
@@ -53,12 +187,12 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     }, 600);
   };
 
-  // Estimativa de latência do buffer DSP: bufferSize / sampleRate * 1000
   const latencyMs = ((localSettings.bufferSize / localSettings.sampleRate) * 1000).toFixed(1);
+  const nativeLatencyMs = ((nativeBufferSize / nativeSampleRate) * 1000).toFixed(2);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-      <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
+      <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-zinc-900/60 bg-zinc-950/40 backdrop-blur-md flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -66,11 +200,14 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               <Sliders className="w-4 h-4 text-indigo-400" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-zinc-100">
+              <h3 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
                 Preferências de Áudio & Studio
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                  v2.0
+                </span>
               </h3>
               <p className="text-xs text-zinc-400">
-                DSP engine, dispositivos I/O e personalização
+                Driver nativo ASIO/CoreAudio, latência e I/O de hardware
               </p>
             </div>
           </div>
@@ -82,148 +219,510 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-6 space-y-5 overflow-y-auto max-h-[75vh]">
-          {/* Buffer Size & Latency */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-zinc-300">
-                Tamanho do Buffer (Buffer Size)
-              </label>
-              <span className="text-[11px] font-mono text-indigo-400">
-                Latência aprox: ~{latencyMs} ms
-              </span>
-            </div>
-            <select
-              value={localSettings.bufferSize}
-              onChange={(e) =>
-                setLocalSettings({ ...localSettings, bufferSize: Number(e.target.value) })
-              }
-              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
-            >
-              <option value={128}>128 Samples (Ultra Baixa Latência - CPU alta)</option>
-              <option value={256}>256 Samples (Gravação ao Vivo recomendada)</option>
-              <option value={512}>512 Samples (Balanceado Mix/Produção)</option>
-              <option value={1024}>1024 Samples (Mixagem Pesada & Plugins)</option>
-              <option value={2048}>2048 Samples (Masterização Máxima)</option>
-            </select>
-          </div>
+        {/* Navigation Tabs */}
+        <div className="px-6 pt-3 border-b border-zinc-900/60 flex items-center gap-2 bg-zinc-950/60">
+          <button
+            onClick={() => setActiveTab('native')}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'native'
+                ? 'border-indigo-500 text-indigo-400 font-bold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            Driver Nativo (ASIO / Hardware)
+          </button>
+          <button
+            onClick={() => setActiveTab('standard')}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'standard'
+                ? 'border-indigo-500 text-indigo-400 font-bold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            Web Audio (Navegador)
+          </button>
+          <button
+            onClick={() => setActiveTab('midi')}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'midi'
+                ? 'border-indigo-500 text-indigo-400 font-bold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            MIDI USB/Bluetooth
+          </button>
+          <button
+            onClick={() => setActiveTab('theme')}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'theme'
+                ? 'border-indigo-500 text-indigo-400 font-bold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            Tema & Cloud
+          </button>
+        </div>
 
-          {/* Sample Rate */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-zinc-300">
-              Taxa de Amostragem (Sample Rate)
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {[44100, 48000, 96000].map((rate) => (
+        {/* Tab Content */}
+        <div className="p-6 space-y-5 overflow-y-auto max-h-[72vh]">
+          {/* TAB 1: MOTOR NATIVO (ASIO / WASAPI / COREAUDIO) */}
+          {activeTab === 'native' && (
+            <div className="space-y-4">
+              {/* Native Status Card */}
+              <div className="p-4 rounded-xl bg-gradient-to-r from-indigo-950/40 via-zinc-900/60 to-purple-950/30 border border-indigo-500/20 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          nativeStatus?.is_running ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                          nativeStatus?.is_running ? 'bg-emerald-500' : 'bg-amber-500'
+                        }`}
+                      />
+                    </span>
+                    <span className="text-xs font-bold text-zinc-200">
+                      {nativeStatus?.is_running
+                        ? `Motor Nativo Ativo: ${nativeStatus.active_host}`
+                        : 'Motor Nativo Pronto para Inicialização'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-black/40 px-2.5 py-1 rounded-md border border-zinc-800 text-[11px] font-mono text-emerald-400">
+                    <Zap className="w-3 h-3 text-amber-400" />
+                    <span>Latência de Hardware: ~{nativeLatencyMs} ms</span>
+                  </div>
+                </div>
+
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  O companion local processa o áudio através de bibliotecas de baixo nível em Rust
+                  (CPAL) acopladas aos drivers físicos do sistema operacional, contornando a latência
+                  e limitações de buffer do navegador web.
+                </p>
+
+                {/* Companion App Connection Mode Indicator */}
+                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-black/30 border border-zinc-800/80 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-3.5 h-3.5 text-indigo-400" />
+                    <span className="text-zinc-300 font-medium">Link com Companion App:</span>
+                  </div>
+                  <span
+                    className={`font-mono font-semibold ${
+                      companionConn?.mode === 'tauri'
+                        ? 'text-emerald-400'
+                        : companionConn?.mode === 'daemon'
+                        ? 'text-cyan-400'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    {companionConn?.mode === 'tauri'
+                      ? 'Tauri Desktop IPC (Conectado)'
+                      : companionConn?.mode === 'daemon'
+                      ? 'Companion Daemon (127.0.0.1:4848 / 4849)'
+                      : 'Modo Web DAW (Aguardando Companion Desktop)'}
+                  </span>
+                </div>
+
+                {/* Live VU Peak Meters */}
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
+                      <span>Saída Master (DAC)</span>
+                      <span>
+                        {nativeMeter.outPeak > -90
+                          ? `${nativeMeter.outPeak.toFixed(1)} dBFS`
+                          : '-∞ dB'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-indigo-500 transition-all duration-75"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, ((nativeMeter.outPeak + 60) / 60) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
+                      <span>Entrada de Linha/Mic</span>
+                      <span>
+                        {nativeMeter.inPeak > -90
+                          ? `${nativeMeter.inPeak.toFixed(1)} dBFS`
+                          : '-∞ dB'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500 transition-all duration-75"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, ((nativeMeter.inPeak + 60) / 60) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Host API Selection */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center justify-between">
+                  <span>Arquitetura do Driver do Sistema</span>
+                  <span className="text-[10px] text-zinc-500 font-normal">
+                    Recomendado: ASIO no Windows, CoreAudio no macOS
+                  </span>
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'ASIO', label: 'ASIO (Ultra Baixa Latência)' },
+                    { id: 'WASAPI', label: 'WASAPI Exclusive' },
+                    { id: 'CoreAudio', label: 'CoreAudio (macOS)' },
+                  ].map((api) => (
+                    <button
+                      key={api.id}
+                      type="button"
+                      onClick={() => setSelectedHostApi(api.id)}
+                      className={`py-2 px-2.5 rounded-xl text-xs font-medium text-left transition-all cursor-pointer ${
+                        selectedHostApi === api.id
+                          ? 'bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-bold shadow-sm'
+                          : 'bg-zinc-900/30 border border-zinc-850 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {api.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Native Output Soundcard Device */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-indigo-400" />
+                  Placa de Som / Interface de Saída Dedicada
+                </label>
+                <select
+                  value={selectedNativeOut}
+                  onChange={(e) => setSelectedNativeOut(e.target.value)}
+                  className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
+                >
+                  {nativeDevices
+                    .filter((d) => d.max_output_channels > 0 || d.is_default_output)
+                    .map((dev) => (
+                      <option key={dev.id} value={dev.name}>
+                        {dev.name} ({dev.host_api} - {dev.max_output_channels} canais)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {/* Native Input Device */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-cyan-400" />
+                  Entrada Física da Placa (Microfone / Instrumentos)
+                </label>
+                <select
+                  value={selectedNativeIn}
+                  onChange={(e) => setSelectedNativeIn(e.target.value)}
+                  className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
+                >
+                  {nativeDevices
+                    .filter((d) => d.max_input_channels > 0 || d.is_default_input)
+                    .map((dev) => (
+                      <option key={dev.id} value={dev.name}>
+                        {dev.name} ({dev.host_api} - {dev.max_input_channels} canais de entrada)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {/* Ultra-low Buffer Size */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-300">
+                    Tamanho do Buffer de Hardware (Samples)
+                  </label>
+                  <span className="text-[11px] font-mono text-indigo-400">
+                    Latência estimada: ~{nativeLatencyMs} ms
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { size: 64, label: '64 (~1.3ms)', desc: 'Extrema' },
+                    { size: 128, label: '128 (~2.6ms)', desc: 'Recomendado' },
+                    { size: 256, label: '256 (~5.3ms)', desc: 'Estável' },
+                    { size: 512, label: '512 (~10.6ms)', desc: 'Mixagem' },
+                  ].map((b) => (
+                    <button
+                      key={b.size}
+                      type="button"
+                      onClick={() => setNativeBufferSize(b.size)}
+                      className={`p-2 rounded-xl text-center transition-all cursor-pointer ${
+                        nativeBufferSize === b.size
+                          ? 'bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-bold'
+                          : 'bg-zinc-900/30 border border-zinc-850 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <div className="text-xs font-mono">{b.label}</div>
+                      <div className="text-[10px] text-zinc-500 font-normal">{b.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Sample Rate */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300">
+                  Taxa de Amostragem do Driver (Sample Rate)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[44100, 48000, 96000].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => setNativeSampleRate(rate)}
+                      className={`py-2 rounded-xl text-xs font-mono transition-all cursor-pointer ${
+                        nativeSampleRate === rate
+                          ? 'bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-bold'
+                          : 'bg-zinc-900/30 border border-zinc-850 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {(rate / 1000).toFixed(1)} kHz {rate === 48000 ? '(Estúdio)' : ''}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Direct Monitoring Toggle */}
+              <div className="p-3.5 rounded-xl bg-zinc-900/40 border border-zinc-850 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+                    <Headphones className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-zinc-200">
+                      Monitoração Direta Sem Latência (Direct Monitoring)
+                    </h4>
+                    <p className="text-[11px] text-zinc-400 leading-snug">
+                      Roteia a entrada do microfone/instrumento diretamente para os fones sem delay
+                    </p>
+                  </div>
+                </div>
                 <button
-                  key={rate}
                   type="button"
-                  onClick={() => setLocalSettings({ ...localSettings, sampleRate: rate })}
-                  className={`py-2 rounded-xl text-xs font-mono transition-all cursor-pointer ${
-                    localSettings.sampleRate === rate
-                      ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
-                      : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  onClick={handleToggleDirectMonitoring}
+                  className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer ${
+                    directMonitoring ? 'bg-indigo-600' : 'bg-zinc-800'
                   }`}
                 >
-                  {(rate / 1000).toFixed(1)} kHz
+                  <span
+                    className={`absolute top-1 left-1 bg-white w-4 h-4 rounded-full transition-transform ${
+                      directMonitoring ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
 
-          {/* Audio Input Device */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <Mic className="w-3.5 h-3.5 text-indigo-400" />
-              Dispositivo de Entrada (Interface / Microfone)
-            </label>
-            <select
-              value={localSettings.inputDeviceId}
-              onChange={(e) =>
-                setLocalSettings({ ...localSettings, inputDeviceId: e.target.value })
-              }
-              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
-            >
-              <option value="default">Padrão do Sistema Operacional</option>
-              {inputDevices.map((dev) => (
-                <option key={dev.deviceId} value={dev.deviceId}>
-                  {dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Audio Output Device */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
-              Dispositivo de Saída (Monitores / Fones)
-            </label>
-            <select
-              value={localSettings.outputDeviceId}
-              onChange={(e) =>
-                setLocalSettings({ ...localSettings, outputDeviceId: e.target.value })
-              }
-              className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
-            >
-              <option value="default">Padrão do Sistema Operacional</option>
-              {outputDevices.map((dev) => (
-                <option key={dev.deviceId} value={dev.deviceId}>
-                  {dev.label || `Monitores / Alto-falantes (${dev.deviceId.slice(0, 8)})`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Visual Theme Selection */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5 text-indigo-400" />
-              Tema do Workspace DAW
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
-                { id: 'dark', label: 'Dark Studio (Padrão)' },
-                { id: 'midnight', label: 'Midnight Blue' },
-                { id: 'cyberpunk', label: 'Cyberpunk Neon' },
-                { id: 'light', label: 'Light Studio' },
-              ].map((t) => (
+              {/* Test & Action Controls */}
+              <div className="flex items-center justify-between pt-2">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => {
-                    const updated = { ...localSettings, theme: t.id as any };
-                    setLocalSettings(updated);
-                    onUpdateSettings(updated);
-                  }}
-                  className={`py-2 rounded-xl text-xs transition-all cursor-pointer ${
-                    localSettings.theme === t.id
-                      ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
-                      : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  onClick={handleTestNote}
+                  className="px-3.5 py-2 rounded-xl text-xs font-medium bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-300 flex items-center gap-1.5 transition-all cursor-pointer"
                 >
-                  {t.label}
+                  <Play className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Testar Disparo Nativo</span>
                 </button>
-              ))}
-            </div>
-          </div>
 
-          {/* MIDI Controllers Section */}
-          <MIDIControllerSelector selectedTrackId={selectedTrackId} />
-
-          {/* Supabase Status Box */}
-          <div className="bg-zinc-900/20 border border-zinc-900 rounded-xl p-3 flex items-center justify-between text-xs text-zinc-400">
-            <div className="flex items-center gap-2">
-              <Database className="w-4 h-4 text-emerald-400" />
-              <div>
-                <span className="font-semibold text-zinc-300">Conexão Supabase: </span>
-                <span className={isSupabaseConfigured ? 'text-emerald-400 font-mono font-bold' : 'text-amber-400 font-mono'}>
-                  {isSupabaseConfigured ? 'Conectado ao Cloud' : 'Modo Studio Local (Offline Ready)'}
-                </span>
+                <button
+                  type="button"
+                  onClick={handleApplyNativeAudio}
+                  disabled={isStartingNative}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 transition-all shadow-md shadow-indigo-600/20 cursor-pointer disabled:opacity-50"
+                >
+                  {isStartingNative ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Iniciando Driver...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Ativar Motor Nativo</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
-          </div>
+          )}
+
+          {/* TAB 2: WEB AUDIO (NAVEGADOR) */}
+          {activeTab === 'standard' && (
+            <div className="space-y-4">
+              {/* Buffer Size & Latency */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-300">
+                    Tamanho do Buffer Web Audio
+                  </label>
+                  <span className="text-[11px] font-mono text-indigo-400">
+                    Latência aprox: ~{latencyMs} ms
+                  </span>
+                </div>
+                <select
+                  value={localSettings.bufferSize}
+                  onChange={(e) =>
+                    setLocalSettings({ ...localSettings, bufferSize: Number(e.target.value) })
+                  }
+                  className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
+                >
+                  <option value={128}>128 Samples (Ultra Baixa Latência - CPU alta)</option>
+                  <option value={256}>256 Samples (Gravação ao Vivo recomendada)</option>
+                  <option value={512}>512 Samples (Balanceado Mix/Produção)</option>
+                  <option value={1024}>1024 Samples (Mixagem Pesada & Plugins)</option>
+                  <option value={2048}>2048 Samples (Masterização Máxima)</option>
+                </select>
+              </div>
+
+              {/* Sample Rate */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300">
+                  Taxa de Amostragem (Sample Rate)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[44100, 48000, 96000].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => setLocalSettings({ ...localSettings, sampleRate: rate })}
+                      className={`py-2 rounded-xl text-xs font-mono transition-all cursor-pointer ${
+                        localSettings.sampleRate === rate
+                          ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
+                          : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {(rate / 1000).toFixed(1)} kHz
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Audio Input Device */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-indigo-400" />
+                  Dispositivo de Entrada do Navegador
+                </label>
+                <select
+                  value={localSettings.inputDeviceId}
+                  onChange={(e) =>
+                    setLocalSettings({ ...localSettings, inputDeviceId: e.target.value })
+                  }
+                  className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="default">Padrão do Sistema Operacional</option>
+                  {inputDevices.map((dev) => (
+                    <option key={dev.deviceId} value={dev.deviceId}>
+                      {dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Audio Output Device */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+                  Dispositivo de Saída do Navegador
+                </label>
+                <select
+                  value={localSettings.outputDeviceId}
+                  onChange={(e) =>
+                    setLocalSettings({ ...localSettings, outputDeviceId: e.target.value })
+                  }
+                  className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="default">Padrão do Sistema Operacional</option>
+                  {outputDevices.map((dev) => (
+                    <option key={dev.deviceId} value={dev.deviceId}>
+                      {dev.label || `Monitores / Alto-falantes (${dev.deviceId.slice(0, 8)})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: MIDI CONTROLLERS */}
+          {activeTab === 'midi' && (
+            <div className="space-y-4">
+              <MIDIControllerSelector selectedTrackId={selectedTrackId} />
+            </div>
+          )}
+
+          {/* TAB 4: THEME & CLOUD */}
+          {activeTab === 'theme' && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-indigo-400" />
+                  Tema do Workspace DAW
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { id: 'dark', label: 'Dark Studio (Padrão)' },
+                    { id: 'midnight', label: 'Midnight Blue' },
+                    { id: 'cyberpunk', label: 'Cyberpunk Neon' },
+                    { id: 'light', label: 'Light Studio' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        const updated = { ...localSettings, theme: t.id as any };
+                        setLocalSettings(updated);
+                        onUpdateSettings(updated);
+                      }}
+                      className={`py-2 rounded-xl text-xs transition-all cursor-pointer ${
+                        localSettings.theme === t.id
+                          ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold'
+                          : 'bg-zinc-900/20 border border-zinc-900 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Supabase Status Box */}
+              <div className="bg-zinc-900/20 border border-zinc-900 rounded-xl p-3 flex items-center justify-between text-xs text-zinc-400">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-emerald-400" />
+                  <div>
+                    <span className="font-semibold text-zinc-300">Conexão Supabase: </span>
+                    <span
+                      className={
+                        isSupabaseConfigured
+                          ? 'text-emerald-400 font-mono font-bold'
+                          : 'text-amber-400 font-mono'
+                      }
+                    >
+                      {isSupabaseConfigured
+                        ? 'Conectado ao Cloud'
+                        : 'Modo Studio Local (Offline Ready)'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -232,10 +731,10 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 transition-all cursor-pointer"
           >
-            Cancelar
+            Fechar
           </button>
           <button
-            onClick={handleSave}
+            onClick={handleSaveGeneral}
             className={`px-5 py-2 rounded-xl text-xs transition-all cursor-pointer flex items-center gap-1.5 ${
               savedSuccess
                 ? 'bg-emerald-600 border border-emerald-500 text-white font-bold'
@@ -245,7 +744,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
             {savedSuccess ? (
               <>
                 <Check className="w-4 h-4 text-white" />
-                <span>Preferências Salvas!</span>
+                <span>Salvo com Sucesso!</span>
               </>
             ) : (
               <span>Aplicar Preferências</span>

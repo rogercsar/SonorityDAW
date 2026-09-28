@@ -1,0 +1,551 @@
+/**
+ * native_audio.rs
+ * Motor de áudio nativo de baixa latência em Rust utilizando CPAL.
+ *
+ * Suporta:
+ * - Drivers dedicados de hardware: ASIO e WASAPI Exclusive (Windows), CoreAudio (macOS), ALSA/JACK (Linux).
+ * - Tamanhos de buffer ultra-baixos: 64, 128, 256 samples para latência inferior a 3-5ms.
+ * - Roteamento de entrada (gravação de microfones e instrumentos físicos da placa de som).
+ * - Monitoramento direto (Direct Monitoring) de latência zero para fones/monitores de estúdio.
+ * - Síntese polifônica nativa de 32-bit float e acoplamento direto com o VstSessionManager.
+ */
+
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use serde::{Deserialize, Serialize};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{Device, Host, Stream, StreamConfig, SampleRate, BufferSize, SupportedStreamConfig};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub host_api: String, // "ASIO", "WASAPI", "CoreAudio", "ALSA"
+    pub is_default_input: boolean_compat::BoolCompat,
+    pub is_default_output: boolean_compat::BoolCompat,
+    pub max_input_channels: u16,
+    pub max_output_channels: u16,
+    pub default_sample_rate: u32,
+    pub supported_sample_rates: Vec<u32>,
+    pub supported_buffer_sizes: Vec<u32>,
+}
+
+mod boolean_compat {
+    pub type BoolCompat = bool;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeAudioSettings {
+    pub output_device_name: Option<String>,
+    pub input_device_name: Option<String>,
+    pub host_api: Option<String>, // "ASIO" | "WASAPI" | "CoreAudio"
+    pub sample_rate: u32,         // 44100, 48000, 96000
+    pub buffer_size: u32,         // 64, 128, 256, 512
+    pub direct_monitoring: bool,  // Roteia entrada física direto na saída
+    pub input_gain: f32,          // 0.0 a 2.0
+    pub master_volume: f32,       // 0.0 a 1.5
+}
+
+impl Default for NativeAudioSettings {
+    fn default() -> Self {
+        Self {
+            output_device_name: None,
+            input_device_name: None,
+            host_api: None,
+            sample_rate: 48000,
+            buffer_size: 128, // Ultra-baixa latência (2.67ms a 48kHz)
+            direct_monitoring: false,
+            input_gain: 1.0,
+            master_volume: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeEngineStatus {
+    pub is_running: bool,
+    pub active_host: String,
+    pub active_output_device: String,
+    pub active_input_device: String,
+    pub sample_rate: u32,
+    pub buffer_size: u32,
+    pub latency_ms: f32,
+    pub output_peak_db: f32,
+    pub input_peak_db: f32,
+    pub direct_monitoring: bool,
+}
+
+// ─── Voz de Síntese Polifônica Nativa de 32 bits ─────────────────────────────────────
+
+#[derive(Clone)]
+struct NativeMidiVoice {
+    note: u8,
+    velocity: f32,
+    phase: f32,
+    phase_increment: f32,
+    envelope: f32,
+    decay_rate: f32,
+    is_active: bool,
+}
+
+impl NativeMidiVoice {
+    fn new(note: u8, velocity: u8, sample_rate: f32) -> Self {
+        let freq = 440.0 * 2.0f32.powf((note as f32 - 69.0) / 12.0);
+        let vel = (velocity as f32 / 127.0).clamp(0.05, 1.0);
+        Self {
+            note,
+            velocity: vel,
+            phase: 0.0,
+            phase_increment: freq * 2.0 * std::f32::consts::PI / sample_rate,
+            envelope: 1.0,
+            decay_rate: 0.9997, // decaimento acústico suave
+            is_active: true,
+        }
+    }
+
+    fn render_sample(&mut self) -> f32 {
+        if !self.is_active {
+            return 0.0;
+        }
+
+        // Síntese harmônica quente e rica (senoide pura + harmônico sutil)
+        let sample = (self.phase.sin() + 0.35 * (self.phase * 2.0).sin() + 0.15 * (self.phase * 3.0).sin())
+            * self.envelope
+            * self.velocity
+            * 0.28;
+
+        self.phase = (self.phase + self.phase_increment) % (2.0 * std::f32::consts::PI);
+        self.envelope *= self.decay_rate;
+
+        if self.envelope < 0.001 {
+            self.is_active = false;
+        }
+
+        sample
+    }
+}
+
+pub struct SendStream(pub Stream);
+unsafe impl Send for SendStream {}
+unsafe impl Sync for SendStream {}
+
+// ─── Motor de Áudio Nativo Principal ─────────────────────────────────────────────────
+
+pub struct NativeAudioEngine {
+    settings: NativeAudioSettings,
+    output_stream: Option<SendStream>,
+    input_stream: Option<SendStream>,
+    active_voices: Arc<Mutex<Vec<NativeMidiVoice>>>,
+    input_monitor_ring: Arc<Mutex<Vec<f32>>>,
+    recorded_input_buffer: Arc<Mutex<Vec<f32>>>,
+    direct_monitoring_flag: Arc<AtomicBool>,
+    is_recording_flag: Arc<AtomicBool>,
+    output_peak: Arc<Mutex<f32>>,
+    input_peak: Arc<Mutex<f32>>,
+    active_host_name: String,
+    active_out_name: String,
+    active_in_name: String,
+}
+
+impl NativeAudioEngine {
+    pub fn new() -> Self {
+        Self {
+            settings: NativeAudioSettings::default(),
+            output_stream: None,
+            input_stream: None,
+            active_voices: Arc::new(Mutex::new(Vec::with_capacity(32))),
+            input_monitor_ring: Arc::new(Mutex::new(Vec::with_capacity(2048))),
+            recorded_input_buffer: Arc::new(Mutex::new(Vec::with_capacity(48000 * 10))),
+            direct_monitoring_flag: Arc::new(AtomicBool::new(false)),
+            is_recording_flag: Arc::new(AtomicBool::new(false)),
+            output_peak: Arc::new(Mutex::new(-96.0)),
+            input_peak: Arc::new(Mutex::new(-96.0)),
+            active_host_name: "Inativo".to_string(),
+            active_out_name: "Nenhum".to_string(),
+            active_in_name: "Nenhum".to_string(),
+        }
+    }
+
+    /// Lista todos os dispositivos de áudio físicos disponíveis (ASIO, WASAPI, CoreAudio, ALSA)
+    pub fn get_available_devices() -> Vec<NativeDeviceInfo> {
+        let mut list = Vec::new();
+
+        // 1. Tentar host ASIO se compilado no Windows
+        #[cfg(all(target_os = "windows", feature = "asio"))]
+        {
+            if let Ok(asio_host) = cpal::host_from_id(cpal::HostId::Asio) {
+                Self::collect_host_devices(&asio_host, "ASIO", &mut list);
+            }
+        }
+
+        // 2. Host padrão do SO (WASAPI no Windows, CoreAudio no macOS, ALSA no Linux)
+        let default_host = cpal::default_host();
+        let host_name = default_host.id().name();
+        Self::collect_host_devices(&default_host, host_name, &mut list);
+
+        list
+    }
+
+    fn collect_host_devices(host: &Host, host_name: &str, list: &mut Vec<NativeDeviceInfo>) {
+        let default_in = host.default_input_device().and_then(|d| d.name().ok());
+        let default_out = host.default_output_device().and_then(|d| d.name().ok());
+
+        if let Ok(devices) = host.devices() {
+            for dev in devices {
+                if let Ok(name) = dev.name() {
+                    let mut max_in = 0;
+                    let mut max_out = 0;
+                    let mut rates = Vec::new();
+
+                    if let Ok(configs) = dev.supported_input_configs() {
+                        for c in configs {
+                            max_in = max_in.max(c.channels());
+                            rates.push(c.min_sample_rate().0);
+                            rates.push(c.max_sample_rate().0);
+                        }
+                    }
+
+                    if let Ok(configs) = dev.supported_output_configs() {
+                        for c in configs {
+                            max_out = max_out.max(c.channels());
+                            rates.push(c.min_sample_rate().0);
+                            rates.push(c.max_sample_rate().0);
+                        }
+                    }
+
+                    rates.sort_unstable();
+                    rates.dedup();
+                    let standard_rates: Vec<u32> = [44100, 48000, 88200, 96000, 192000]
+                        .iter()
+                        .filter(|&&r| rates.is_empty() || (r >= *rates.first().unwrap_or(&44100) && r <= *rates.last().unwrap_or(&192000)))
+                        .copied()
+                        .collect();
+
+                    let is_def_in = default_in.as_ref().map(|d| d == &name).unwrap_or(false);
+                    let is_def_out = default_out.as_ref().map(|d| d == &name).unwrap_or(false);
+
+                    list.push(NativeDeviceInfo {
+                        id: format!("{}:{}", host_name, name),
+                        name: name.clone(),
+                        host_api: host_name.to_string(),
+                        is_default_input: is_def_in,
+                        is_default_output: is_def_out,
+                        max_input_channels: max_in,
+                        max_output_channels: max_out,
+                        default_sample_rate: 48000,
+                        supported_sample_rates: if standard_rates.is_empty() { vec![44100, 48000] } else { standard_rates },
+                        supported_buffer_sizes: vec![64, 128, 256, 512, 1024],
+                    });
+                }
+            }
+        }
+    }
+
+    /// Inicializa os streams de áudio de ultra-baixa latência (ASIO / WASAPI / CoreAudio)
+    pub fn start(&mut self, settings: NativeAudioSettings) -> Result<NativeEngineStatus, String> {
+        self.stop();
+
+        // 1. Seleciona o Host de Áudio (ASIO preferencial no Windows, CoreAudio no Mac)
+        let host = if let Some(ref api_name) = settings.host_api {
+            if api_name.to_uppercase() == "ASIO" {
+                #[cfg(all(target_os = "windows", feature = "asio"))]
+                {
+                    cpal::host_from_id(cpal::HostId::Asio)
+                        .map_err(|e| format!("Driver ASIO não encontrado ou não disponível: {}", e))?
+                }
+                #[cfg(not(all(target_os = "windows", feature = "asio")))]
+                {
+                    cpal::default_host()
+                }
+            } else {
+                cpal::default_host()
+            }
+        } else {
+            // Prioriza ASIO no Windows se disponível
+            #[cfg(all(target_os = "windows", feature = "asio"))]
+            {
+                cpal::host_from_id(cpal::HostId::Asio).unwrap_or_else(|_| cpal::default_host())
+            }
+            #[cfg(not(all(target_os = "windows", feature = "asio")))]
+            {
+                cpal::default_host()
+            }
+        };
+
+        let host_name = host.id().name().to_string();
+
+        // 2. Dispositivo de Saída
+        let out_device = if let Some(ref dev_name) = settings.output_device_name {
+            host.output_devices()
+                .map_err(|e| e.to_string())?
+                .find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))
+                .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
+        } else {
+            host.default_output_device()
+                .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
+        };
+
+        let out_device_name = out_device.name().unwrap_or_else(|_| "Saída Principal".to_string());
+
+        // 3. Configura Tamanho de Bloco Ultra-Baixo (128 ou 256) e Sample Rate
+        let sample_rate = SampleRate(settings.sample_rate);
+        let buffer_size = BufferSize::Fixed(settings.buffer_size);
+
+        let out_config = StreamConfig {
+            channels: 2,
+            sample_rate,
+            buffer_size,
+        };
+
+        // 4. Criação do Stream de Saída em Alta Fidelidade (Float 32-bit)
+        let voices_clone = self.active_voices.clone();
+        let direct_mon_clone = self.direct_monitoring_flag.clone();
+        let mon_ring_clone = self.input_monitor_ring.clone();
+        let out_peak_clone = self.output_peak.clone();
+        let master_vol = settings.master_volume;
+
+        direct_mon_clone.store(settings.direct_monitoring, Ordering::SeqCst);
+
+        let out_stream = out_device.build_output_stream(
+            &out_config,
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                let num_frames = data.len() / 2;
+                let mut max_abs: f32 = 0.0;
+
+                // Renderiza vozes polifônicas ativas de instrumentos nativos / VST
+                let mut voices = match voices_clone.lock() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
+
+                let mut mon_samples = Vec::new();
+                if direct_mon_clone.load(Ordering::Relaxed) {
+                    if let Ok(mut ring) = mon_ring_clone.lock() {
+                        let take_count = num_frames.min(ring.len());
+                        mon_samples.extend(ring.drain(..take_count));
+                    }
+                }
+
+                for frame_idx in 0..num_frames {
+                    let mut synth_sample = 0.0f32;
+                    for voice in voices.iter_mut() {
+                        synth_sample += voice.render_sample();
+                    }
+
+                    // Se direct monitoring estiver ativo, soma o microfone/instrumento físico direto na saída
+                    let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
+
+                    let mut mixed = (synth_sample + in_monitor) * master_vol;
+
+                    // Proteção de normalização 32-bit float anti-clipping
+                    if mixed.is_nan() || mixed.is_infinite() {
+                        mixed = 0.0;
+                    } else if mixed > 1.0 || mixed < -1.0 {
+                        mixed = mixed.tanh();
+                    }
+
+                    let abs = mixed.abs();
+                    if abs > max_abs {
+                        max_abs = abs;
+                    }
+
+                    // Grava em canais estéreo L e R
+                    data[frame_idx * 2] = mixed;
+                    data[frame_idx * 2 + 1] = mixed;
+                }
+
+                // Remove vozes que já silenciaram completamente
+                voices.retain(|v| v.is_active);
+
+                // Atualiza pico de saída em dBFS
+                if let Ok(mut peak_lock) = out_peak_clone.lock() {
+                    *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
+                }
+            },
+            |err| {
+                eprintln!("[NativeAudioEngine] Erro no stream de saída: {}", err);
+            },
+            None,
+        ).map_err(|e| format!("Falha ao construir stream de saída ({:?}): {}", out_config, e))?;
+
+        out_stream.play().map_err(|e| format!("Falha ao iniciar playback de áudio: {}", e))?;
+
+        // 5. Stream de Entrada de Áudio (Microfone / Placa de som dedicada)
+        let in_device_res = if let Some(ref in_name) = settings.input_device_name {
+            host.input_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
+        } else {
+            host.default_input_device()
+        };
+
+        let mut active_in_str = "Nenhum".to_string();
+
+        if let Some(in_device) = in_device_res {
+            active_in_str = in_device.name().unwrap_or_else(|_| "Entrada Principal".to_string());
+
+            let in_config = StreamConfig {
+                channels: 1, // Canal físico de microfone/linha
+                sample_rate,
+                buffer_size,
+            };
+
+            let in_mon_ring = self.input_monitor_ring.clone();
+            let in_peak_clone = self.input_peak.clone();
+            let rec_buffer_clone = self.recorded_input_buffer.clone();
+            let is_rec_clone = self.is_recording_flag.clone();
+            let input_gain = settings.input_gain;
+
+            if let Ok(in_stream) = in_device.build_input_stream(
+                &in_config,
+                move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                    let mut max_in_abs: f32 = 0.0;
+                    let mut processed = Vec::with_capacity(data.len());
+
+                    for &sample in data {
+                        let mut s = sample * input_gain;
+                        if s.is_nan() || s.is_infinite() {
+                            s = 0.0;
+                        } else if s > 1.0 || s < -1.0 {
+                            s = s.tanh();
+                        }
+                        let abs = s.abs();
+                        if abs > max_in_abs {
+                            max_in_abs = abs;
+                        }
+                        processed.push(s);
+                    }
+
+                    // Se estiver gravando, alimenta o buffer de gravação
+                    if is_rec_clone.load(Ordering::Relaxed) {
+                        if let Ok(mut rec) = rec_buffer_clone.lock() {
+                            rec.extend(&processed);
+                        }
+                    }
+
+                    // Alimenta o buffer de monitoramento direto em tempo real
+                    if let Ok(mut mon) = in_mon_ring.lock() {
+                        if mon.len() > 4096 {
+                            mon.clear();
+                        }
+                        mon.extend(&processed);
+                    }
+
+                    if let Ok(mut in_p) = in_peak_clone.lock() {
+                        *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
+                    }
+                },
+                |err| {
+                    eprintln!("[NativeAudioEngine] Erro no stream de entrada: {}", err);
+                },
+                None,
+            ) {
+                let _ = in_stream.play();
+                self.input_stream = Some(SendStream(in_stream));
+            }
+        }
+
+        self.output_stream = Some(SendStream(out_stream));
+        self.settings = settings;
+        self.active_host_name = host_name;
+        self.active_out_name = out_device_name;
+        self.active_in_name = active_in_str;
+
+        Ok(self.get_status())
+    }
+
+    /// Desliga os streams de áudio do driver de hardware
+    pub fn stop(&mut self) {
+        if let Some(stream) = self.output_stream.take() {
+            let _ = stream.0.pause();
+        }
+        if let Some(stream) = self.input_stream.take() {
+            let _ = stream.0.pause();
+        }
+        if let Ok(mut voices) = self.active_voices.lock() {
+            voices.clear();
+        }
+        self.active_host_name = "Inativo".to_string();
+    }
+
+    /// Dispara uma nota MIDI para ser renderizada com zero latência no driver nativo
+    pub fn trigger_midi_note_on(&self, note: u8, velocity: u8) {
+        if let Ok(mut voices) = self.active_voices.lock() {
+            voices.retain(|v| v.note != note);
+            voices.push(NativeMidiVoice::new(note, velocity, self.settings.sample_rate as f32));
+        }
+    }
+
+    /// Libera uma nota MIDI
+    pub fn trigger_midi_note_off(&self, note: u8) {
+        if let Ok(mut voices) = self.active_voices.lock() {
+            for v in voices.iter_mut() {
+                if v.note == note {
+                    v.decay_rate = 0.992; // release rápido ao soltar
+                }
+            }
+        }
+    }
+
+    /// Silencia todas as vozes (Panic)
+    pub fn panic(&self) {
+        if let Ok(mut voices) = self.active_voices.lock() {
+            voices.clear();
+        }
+    }
+
+    /// Habilita ou desabilita direct monitoring (retorno de fone sem delay)
+    pub fn set_direct_monitoring(&self, enabled: bool) {
+        self.direct_monitoring_flag.store(enabled, Ordering::SeqCst);
+    }
+
+    /// Inicia gravação física de microfones da placa
+    pub fn start_recording(&self) {
+        if let Ok(mut rec) = self.recorded_input_buffer.lock() {
+            rec.clear();
+        }
+        self.is_recording_flag.store(true, Ordering::SeqCst);
+    }
+
+    /// Finaliza gravação e retorna os dados de áudio em 32-bit float
+    pub fn stop_recording(&self) -> Vec<f32> {
+        self.is_recording_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut rec) = self.recorded_input_buffer.lock() {
+            let data = rec.clone();
+            rec.clear();
+            data
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn get_status(&self) -> NativeEngineStatus {
+        let is_running = self.output_stream.is_some();
+        let latency_ms = if is_running && self.settings.sample_rate > 0 {
+            (self.settings.buffer_size as f32 / self.settings.sample_rate as f32) * 1000.0
+        } else {
+            0.0
+        };
+
+        let out_p = self.output_peak.lock().map(|p| *p).unwrap_or(-96.0);
+        let in_p = self.input_peak.lock().map(|p| *p).unwrap_or(-96.0);
+
+        NativeEngineStatus {
+            is_running,
+            active_host: self.active_host_name.clone(),
+            active_output_device: self.active_out_name.clone(),
+            active_input_device: self.active_in_name.clone(),
+            sample_rate: self.settings.sample_rate,
+            buffer_size: self.settings.buffer_size,
+            latency_ms,
+            output_peak_db: out_p,
+            input_peak_db: in_p,
+            direct_monitoring: self.direct_monitoring_flag.load(Ordering::Relaxed),
+        }
+    }
+}
+
+// Singleton global protegido por Mutex
+use std::sync::OnceLock;
+static NATIVE_AUDIO_ENGINE: OnceLock<Mutex<NativeAudioEngine>> = OnceLock::new();
+
+pub fn get_native_audio_engine() -> &'static Mutex<NativeAudioEngine> {
+    NATIVE_AUDIO_ENGINE.get_or_init(|| Mutex::new(NativeAudioEngine::new()))
+}

@@ -1073,6 +1073,10 @@ export class AudioEngine {
     return this.isMetronomeActive;
   }
 
+  public getAudioContext(): AudioContext {
+    return this.getContext();
+  }
+
   private startMetronome() {
     const ctx = this.getContext();
     this.nextNoteTime = ctx.currentTime;
@@ -1112,6 +1116,38 @@ export class AudioEngine {
 
     osc.start(time);
     osc.stop(time + 0.05);
+  }
+
+  /**
+   * Emite um bipe sintético curto e nítido para Contagem Regressiva (Count-in)
+   * @param time Timestamp Web Audio opcional (padrão: currentTime)
+   * @param isAccent Se true, tom agudo (1200Hz para beat 1); se false, tom grave (800Hz para beats 2, 3, 4)
+   */
+  public playCountInBeep(time?: number, isAccent: boolean = false) {
+    const ctx = this.getContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => null);
+    }
+    const t = time !== undefined ? time : ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isAccent ? 1200 : 800, t);
+    gain.gain.setValueAtTime(0.4, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+
+    osc.connect(gain);
+    if (this.metronomeGain) {
+      gain.connect(this.metronomeGain);
+    } else if (this.masterGain) {
+      gain.connect(this.masterGain);
+    } else {
+      gain.connect(ctx.destination);
+    }
+
+    osc.start(t);
+    osc.stop(t + 0.06);
   }
 
   private stopMetronome() {
@@ -2292,6 +2328,26 @@ export class AudioEngine {
       }
       this.activeMidiVoices.clear();
     }
+  }
+
+  public setPitchBend(targetTrackId: string, bendValue: number, rangeSemitones = 2) {
+    if (!this.ctx) return;
+    const trackVoices = this.activeMidiVoices.get(targetTrackId);
+    if (!trackVoices) return;
+    const clampedBend = Math.max(-1, Math.min(1, bendValue));
+    const cents = clampedBend * rangeSemitones * 100;
+    const now = this.ctx.currentTime;
+    trackVoices.forEach((voice) => {
+      for (const node of voice.stopNodes) {
+        const osc = node as unknown as OscillatorNode;
+        if (osc?.detune) {
+          try {
+            osc.detune.cancelScheduledValues(now);
+            osc.detune.setValueAtTime(cents, now);
+          } catch {}
+        }
+      }
+    });
   }
 }
 

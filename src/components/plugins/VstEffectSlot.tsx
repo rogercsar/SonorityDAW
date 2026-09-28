@@ -358,7 +358,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
                 className="bg-transparent text-[11px] font-semibold text-zinc-200 focus:outline-none cursor-pointer"
               >
                 <option value="all" className="bg-zinc-950 text-zinc-300">Todos os Dispositivos (Omni)</option>
-                {typeof navigator !== 'undefined' && (navigator as any).requestMIDIAccess && devices.map((dev) => (
+                {devices.map((dev) => (
                   <option key={dev.id} value={dev.id} className="bg-zinc-950 text-zinc-200">
                     {dev.name}
                   </option>

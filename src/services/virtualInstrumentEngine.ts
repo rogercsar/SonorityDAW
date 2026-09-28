@@ -528,6 +528,41 @@ class VirtualInstrumentEngine {
     this.allMidiNotesOff(trackId);
   }
 
+  /**
+   * Modulação de Pitch Bend em tempo real (-1.0 a +1.0)
+   * Aplica desafinação em cents nas vozes ativas do Sampler
+   */
+  setPitchBend(trackId: string, bendValue: number, rangeSemitones = 2): void {
+    const activeVI = this.activeInstruments.get(trackId);
+    if (!activeVI || !activeVI.synth) return;
+
+    const clampedBend = Math.max(-1, Math.min(1, bendValue));
+    const cents = clampedBend * rangeSemitones * 100;
+    const now = Tone.now();
+
+    try {
+      const sampler = activeVI.synth as any;
+      if (sampler._activeSources) {
+        sampler._activeSources.forEach((sources: any) => {
+          const list = Array.isArray(sources) ? sources : [sources];
+          list.forEach((src) => {
+            if (src?._internalChannels) {
+              src._internalChannels.forEach((node: AudioBufferSourceNode) => {
+                if (node?.detune) {
+                  node.detune.cancelScheduledValues?.(now);
+                  node.detune.setValueAtTime(cents, now);
+                }
+              });
+            } else if (src?.detune) {
+              src.detune.cancelScheduledValues?.(now);
+              src.detune.setValueAtTime(cents, now);
+            }
+          });
+        });
+      }
+    } catch {}
+  }
+
   getTrackPeak(trackId: string): number {
     return this.getMeterLevel(trackId);
   }

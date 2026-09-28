@@ -11,7 +11,11 @@ import {
   LogOut, 
   Save, 
   Check, 
-  ArrowLeft 
+  ArrowLeft,
+  Download,
+  ExternalLink,
+  Cpu,
+  Zap
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../services/supabase';
 import { useDialog } from '../../context/DialogContext';
@@ -47,6 +51,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState('');
   const [savedAlert, setSavedAlert] = useState(false);
+  const [companionUrl, setCompanionUrl] = useState<string>(() => {
+    return localStorage.getItem('sonority_companion_download_url') || '';
+  });
+  const [isEditingUrl, setIsEditingUrl] = useState(false);
+  const [tempUrl, setTempUrl] = useState(() => localStorage.getItem('sonority_companion_download_url') || '');
+
+  const handleSaveCompanionUrl = () => {
+    const trimmed = tempUrl.trim();
+    setCompanionUrl(trimmed);
+    localStorage.setItem('sonority_companion_download_url', trimmed);
+    setIsEditingUrl(false);
+  };
 
   const handleSaveProfile = async () => {
     setIsEditingProfile(false);
@@ -181,6 +197,88 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
+        {/* Companion App Download Card */}
+        <div className="bg-gradient-to-r from-indigo-950/40 via-zinc-900/70 to-purple-950/30 border border-indigo-500/25 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center shrink-0">
+              <Cpu className="w-6 h-6 text-indigo-400" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-bold text-white">
+                  RecDAW Companion Desktop (Windows)
+                </h3>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold">
+                  Driver ASIO & VST Host Nativo
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 max-w-xl leading-relaxed">
+                Baixe e instale o aplicativo local para desbloquear suporte a drivers de hardware ASIO de ultra-baixa latência (&lt;3ms), gravação direta de microfones da placa de som e suporte a plugins VST (.dll).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center gap-2 shrink-0 w-full md:w-auto">
+            {isEditingUrl ? (
+              <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                <input
+                  type="text"
+                  placeholder="Cole o link do Google Drive / Dropbox..."
+                  value={tempUrl}
+                  onChange={(e) => setTempUrl(e.target.value)}
+                  className="bg-black/60 border border-zinc-700 text-xs px-3 py-2 rounded-xl text-white outline-none w-full sm:w-72 focus:border-indigo-500"
+                />
+                <button
+                  onClick={handleSaveCompanionUrl}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer"
+                >
+                  Salvar
+                </button>
+                <button
+                  onClick={() => setIsEditingUrl(false)}
+                  className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold shrink-0 transition-all cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : companionUrl ? (
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <a
+                  href={companionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 transition-all cursor-pointer w-full sm:w-auto"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Baixar Instalador (.msi)</span>
+                  <ExternalLink className="w-3.5 h-3.5 opacity-70" />
+                </a>
+                <button
+                  onClick={() => {
+                    setTempUrl(companionUrl);
+                    setIsEditingUrl(true);
+                  }}
+                  className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                  title="Alterar Link do Google Drive"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setTempUrl('');
+                  setIsEditingUrl(true);
+                }}
+                className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-850 border border-indigo-500/40 text-indigo-300 text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer w-full sm:w-auto shadow-sm"
+              >
+                <Download className="w-4 h-4 text-indigo-400" />
+                <span>Configurar Link de Download</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Projects Section */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -205,9 +303,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* Project List Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {projects.map((project) => (
+            {projects.map((project, index) => (
               <div
-                key={project.id}
+                key={project.id || `proj_${project.name}_${index}`}
                 className="bg-neutral-900/80 border border-neutral-800 rounded-xl p-5 hover:border-neutral-700 transition-all flex flex-col justify-between group shadow-md"
               >
                 <div>

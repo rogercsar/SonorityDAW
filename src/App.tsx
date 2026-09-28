@@ -21,6 +21,7 @@ import { ExportModal } from './components/export/ExportModal';
 import { AudioSettingsModal } from './components/settings/AudioSettingsModal';
 import { MedusaRouterModal } from './components/daw/MedusaRouterModal';
 import { AuthModal } from './components/auth/AuthModal';
+import { CountInOverlay } from './components/daw/CountInOverlay';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
 import { useDialog } from './context/DialogContext';
@@ -28,22 +29,43 @@ import { virtualInstrumentEngine, VI_PRESETS, convertUserInstrumentToPreset } fr
 import { userInstrumentsService } from './services/userInstrumentsService';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
+import { companionService } from './services/companionService';
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
+
+export const isDesktopApp = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    (window as any).__TAURI_IPC__ ||
+    (window as any).__TAURI__ ||
+    window.location.origin.includes('tauri://') ||
+    window.location.origin.includes('tauri.localhost')
+  );
+};
 
 export function App() {
   const { showAlert } = useDialog();
   const [isCompanionScannerOpen, setIsCompanionScannerOpen] = useState(false);
   // ─── Navigation ─────────────────────────────────────────────────────────────
+  const isDesktop = isDesktopApp();
+
   const [currentView, setCurrentView] = useState<AppView>(() => {
     try {
+      const isDesktopEnv = isDesktopApp();
       const storedUser = localStorage.getItem('sonority_user');
       const storedView = localStorage.getItem('sonority_current_view') as AppView;
+
       if (storedUser) {
         if (storedView && storedView !== 'landing') return storedView;
         return 'dashboard';
       }
+
+      // No instalador desktop (Tauri), nunca exibe landing page; abre direto na tela de cadastro/login
+      if (isDesktopEnv) {
+        return 'dashboard';
+      }
+
       return 'landing';
     } catch {
       return 'landing';
@@ -73,6 +95,11 @@ export function App() {
     }
   }, [currentView]);
 
+  // Inicializa o link WebSocket com o Companion App e motor nativo de áudio
+  useEffect(() => {
+    companionService.initWebSocket();
+  }, []);
+
   // ─── Project State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState<ProjectData>(() => getDefaultDemoProject());
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
@@ -84,6 +111,12 @@ export function App() {
   const recordingStartTimeRef = useRef<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isMetronomeActive, setIsMetronomeActive] = useState(false);
+
+  // ─── Count-in (Contagem Regressiva Pré-Gravação) ──────────────────────────────
+  const [isCountInEnabled, setIsCountInEnabled] = useState(true);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const countInTimersRef = useRef<number[]>([]);
+  const isCountingInRef = useRef(false);
 
   // ─── Selection ───────────────────────────────────────────────────────────────
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
@@ -151,9 +184,14 @@ export function App() {
   const [isMedusaRouterOpen, setIsMedusaRouterOpen] = useState(false);
   const [isGridVisible, setIsGridVisible] = useState(true);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('standard');
-  const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>({
-    isOpen: false,
-    mode: 'login',
+  const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>(() => {
+    const isDesktopEnv = isDesktopApp();
+    const storedUser = typeof window !== 'undefined' ? localStorage.getItem('sonority_user') : null;
+    return {
+      // No app desktop instalado, abre a tela de cadastro/login imediatamente se não estiver autenticado
+      isOpen: Boolean(isDesktopEnv && !storedUser),
+      mode: 'login',
+    };
   });
 
   // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
@@ -188,14 +226,18 @@ export function App() {
         const anySoloed = project.tracks.some((t) => t.isSoloed);
         if (anySoloed && !track.isSoloed) return;
 
-        // Se a faixa for de áudio puro (sem instrumento configurado), não dispara sintetizadores
-        if (!track.instrument && !track.viPresetId) {
-          return;
-        }
-
         // Garante nós de áudio apenas se ainda não existirem (NUNCA reinicia setupTrack durante playback de notas!)
         if (!audioEngine.getTrackNodes(track.id)) {
           audioEngine.setupTrack(track, project.tracks);
+        }
+
+        // 1. Envia nota diretamente para o motor nativo de hardware (ASIO/CoreAudio)
+        companionService.sendNativeMidiNoteOn(note, velocity, track.id);
+
+        // Se o VirtualInstrumentEngine já possui um instrumento ativo carregado nesta faixa, aciona diretamente
+        if (virtualInstrumentEngine.hasInstrument(track.id)) {
+          virtualInstrumentEngine.triggerMidiNoteOn(track.id, note, velocity);
+          return;
         }
 
         // Mapeia instrumento para o preset adequado do VirtualInstrumentEngine
@@ -236,6 +278,7 @@ export function App() {
           return;
         }
 
+        // Fallback para instrumento polifônico nativo da faixa (ou piano se nenhum instrumento estiver configurado)
         const instrument = track.instrument ?? 'piano';
         audioEngine.playMidiNoteOn(note, velocity, track.id, instrument);
       });
@@ -263,9 +306,8 @@ export function App() {
 
         if (!isTrackActiveForInput) return;
 
-        if (!track.instrument && !track.viPresetId) {
-          return;
-        }
+        // Finaliza nota no motor nativo de hardware
+        companionService.sendNativeMidiNoteOff(note, track.id);
 
         const hasVI = Boolean(track.viPresetId || virtualInstrumentEngine.hasInstrument(track.id));
         if (hasVI) {
@@ -277,7 +319,36 @@ export function App() {
     },
     [project.tracks, selectedTrackId]
   );
-  const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff, selectedTrackId, project.tracks);
+
+  const handleMidiPitchBend = useCallback(
+    (bendValue: number, deviceId?: string) => {
+      const armedTracks = project.tracks.filter((t) => t.isArmed);
+      const anyTrackArmed = armedTracks.length > 0;
+
+      project.tracks.forEach((track) => {
+        const targetDevice = track.midiInputDeviceId || 'all';
+        const isDeviceMatch =
+          targetDevice === 'all'
+            ? true
+            : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
+
+        if (!isDeviceMatch) return;
+
+        const isTrackActiveForInput = anyTrackArmed
+          ? track.isArmed
+          : track.id === selectedTrackId;
+
+        if (!isTrackActiveForInput) return;
+
+        companionService.sendNativePitchBend(bendValue, track.id);
+        virtualInstrumentEngine.setPitchBend(track.id, bendValue);
+        audioEngine.setPitchBend(track.id, bendValue);
+      });
+    },
+    [project.tracks, selectedTrackId]
+  );
+
+  const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff, selectedTrackId, project.tracks, handleMidiPitchBend);
 
   // 2. Silenciamento Preventivo ao Mudar de Track:
   const prevSelectedTrackIdRef = useRef<string | null>(selectedTrackId);
@@ -437,6 +508,8 @@ export function App() {
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
+      // Finaliza a gravação física nativa da placa de som em paralelo
+      companionService.stopNativeRecording().catch(() => null);
       const { blob, buffer } = await audioEngine.stopRecording();
       setIsRecording(false);
       isRecordingRef.current = false;
@@ -502,31 +575,47 @@ export function App() {
     setIsPlaying(true);
   }, [project.tracks]);
 
+  // Cancela contagem regressiva em andamento
+  const cancelCountIn = useCallback(() => {
+    countInTimersRef.current.forEach((t) => clearTimeout(t));
+    countInTimersRef.current = [];
+    isCountingInRef.current = false;
+    setCountInBeat(null);
+  }, []);
+
   const handlePause = useCallback(async () => {
+    cancelCountIn();
     if (isRecordingRef.current) {
       await stopAndSaveRecording();
     }
     audioEngine.pause();
     setIsPlaying(false);
-  }, [stopAndSaveRecording]);
+  }, [cancelCountIn, stopAndSaveRecording]);
 
   const handleStop = useCallback(async () => {
+    cancelCountIn();
     if (isRecordingRef.current) {
       await stopAndSaveRecording();
     }
     audioEngine.stop();
     setIsPlaying(false);
     setCurrentTime(0);
-  }, [stopAndSaveRecording]);
+  }, [cancelCountIn, stopAndSaveRecording]);
 
   // Always stop audio when navigating away from studio
   const navigateTo = useCallback((view: AppView) => {
+    cancelCountIn();
     if (view !== 'studio') {
       audioEngine.pause();
       setIsPlaying(false);
     }
-    setCurrentView(view);
-  }, []);
+    // No app desktop instalado, nunca redireciona para a landing page
+    if (isDesktop && view === 'landing') {
+      setCurrentView('dashboard');
+    } else {
+      setCurrentView(view);
+    }
+  }, [cancelCountIn, isDesktop]);
 
   const handleSeek = useCallback(
     (time: number) => {
@@ -540,54 +629,121 @@ export function App() {
     setIsMetronomeActive(audioEngine.toggleMetronome());
   };
 
-  // ─── Recording ────────────────────────────────────────────────────────────────
+  // ─── Recording Core Logic ─────────────────────────────────────────────────────
+  const startActualRecording = useCallback(async () => {
+    try {
+      // Encontra a pista armada ou arma a pista selecionada/primeira pista
+      let armedTrack = project.tracks.find(t => t.isArmed);
+      if (!armedTrack && project.tracks.length > 0) {
+        const fallbackTrackId = selectedTrackId || project.tracks[0].id;
+        const updatedTracks = project.tracks.map(t =>
+          t.id === fallbackTrackId ? { ...t, isArmed: true } : t
+        );
+        setProject(prev => ({ ...prev, tracks: updatedTracks }));
+        armedTrack = updatedTracks.find(t => t.id === fallbackTrackId);
+      }
+
+      const recStart = currentTime;
+      recordingStartTimeRef.current = recStart;
+      setRecordingStartTime(recStart);
+
+      const isInstrumentTrack = Boolean(armedTrack?.instrument || armedTrack?.viPresetId);
+      const recResult = await audioEngine.startRecording(
+        armedTrack?.inputDeviceId,
+        armedTrack?.id,
+        isInstrumentTrack,
+        armedTrack?.inputChannel
+      );
+      // Inicia gravação física de microfones da placa no motor nativo
+      companionService.startNativeRecording().catch(() => null);
+
+      setIsRecording(true);
+      isRecordingRef.current = true;
+      if (!isPlaying) handlePlay();
+
+      if (recResult?.isVirtual && !isInstrumentTrack) {
+        showAlert(
+          'Entrada de Áudio de Teste',
+          'Nenhum microfone físico foi encontrado no seu computador (Requested device not found). Uma entrada virtual sintetizada foi iniciada automaticamente para você poder gravar, visualizar as ondas sonoras e testar todas as funções da DAW!',
+          'info'
+        );
+      }
+    } catch (err: any) {
+      console.error(`Erro ao iniciar gravação: ${err.message || err}`);
+      setRecordingStartTime(null);
+      recordingStartTimeRef.current = null;
+      showAlert(
+        'Erro ao Iniciar Gravação',
+        `Não foi possível iniciar a gravação: ${err.message || err}`,
+        'error'
+      );
+    }
+  }, [currentTime, handlePlay, isPlaying, project.tracks, selectedTrackId, showAlert]);
+
+  // Rotina de Contagem Regressiva sincronizada ao BPM (Web Audio + visual)
+  const startCountIn = useCallback(() => {
+    cancelCountIn();
+    isCountingInRef.current = true;
+
+    const bpm = project.bpm || 120;
+    const intervalSec = 60 / bpm;
+    const intervalMs = intervalSec * 1000;
+
+    const audioCtx = audioEngine.getAudioContext();
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => null);
+    }
+    const startAudioTime = audioCtx.currentTime + 0.04;
+
+    // Sequência de 4 batidas de 1 compasso inteiro: 4 -> 3 -> 2 -> 1
+    // Batida 1 (dígito 4): Tom agudo (1200Hz)
+    // Batidas 2, 3, 4 (dígitos 3, 2, 1): Tom mais grave (800Hz)
+    const beats = [4, 3, 2, 1];
+
+    beats.forEach((beatNumber, index) => {
+      const isAccent = index === 0;
+      const scheduledAudioTime = startAudioTime + (index * intervalSec);
+
+      // Emite o bipe do click no tempo ultra-preciso do Web Audio
+      audioEngine.playCountInBeep(scheduledAudioTime, isAccent);
+
+      // Atualiza o estado visual na UI em sincronia
+      const visualDelayMs = Math.max(0, (index * intervalMs) + 40);
+      const timer = window.setTimeout(() => {
+        if (!isCountingInRef.current) return;
+        setCountInBeat(beatNumber);
+      }, visualDelayMs);
+
+      countInTimersRef.current.push(timer);
+    });
+
+    // Ao término do último beat da contagem, dispara imediatamente a gravação real
+    const finishDelayMs = Math.max(0, (beats.length * intervalMs) + 40);
+    const finishTimer = window.setTimeout(() => {
+      if (!isCountingInRef.current) return;
+      isCountingInRef.current = false;
+      setCountInBeat(null);
+      startActualRecording();
+    }, finishDelayMs);
+
+    countInTimersRef.current.push(finishTimer);
+  }, [project.bpm, cancelCountIn, startActualRecording]);
+
   const handleToggleRecord = async () => {
+    // Se o usuário clicar em Record durante a contagem regressiva, cancela
+    if (isCountingInRef.current) {
+      cancelCountIn();
+      return;
+    }
+
     if (isRecording) {
       await stopAndSaveRecording();
     } else {
-      try {
-        // Encontra a pista armada ou arma a pista selecionada/primeira pista
-        let armedTrack = project.tracks.find(t => t.isArmed);
-        if (!armedTrack && project.tracks.length > 0) {
-          const fallbackTrackId = selectedTrackId || project.tracks[0].id;
-          const updatedTracks = project.tracks.map(t =>
-            t.id === fallbackTrackId ? { ...t, isArmed: true } : t
-          );
-          setProject(prev => ({ ...prev, tracks: updatedTracks }));
-          armedTrack = updatedTracks.find(t => t.id === fallbackTrackId);
-        }
-
-        const recStart = currentTime;
-        recordingStartTimeRef.current = recStart;
-        setRecordingStartTime(recStart);
-
-        const isInstrumentTrack = Boolean(armedTrack?.instrument || armedTrack?.viPresetId);
-        const recResult = await audioEngine.startRecording(
-          armedTrack?.inputDeviceId,
-          armedTrack?.id,
-          isInstrumentTrack,
-          armedTrack?.inputChannel
-        );
-        setIsRecording(true);
-        isRecordingRef.current = true;
-        if (!isPlaying) handlePlay();
-
-        if (recResult?.isVirtual && !isInstrumentTrack) {
-          showAlert(
-            'Entrada de Áudio de Teste',
-            'Nenhum microfone físico foi encontrado no seu computador (Requested device not found). Uma entrada virtual sintetizada foi iniciada automaticamente para você poder gravar, visualizar as ondas sonoras e testar todas as funções da DAW!',
-            'info'
-          );
-        }
-      } catch (err: any) {
-        console.error(`Erro ao iniciar gravação: ${err.message || err}`);
-        setRecordingStartTime(null);
-        recordingStartTimeRef.current = null;
-        showAlert(
-          'Erro ao Iniciar Gravação',
-          `Não foi possível iniciar a gravação: ${err.message || err}`,
-          'error'
-        );
+      // Se a contagem regressiva estiver ativa, dispara o Count-in de 1 compasso
+      if (isCountInEnabled) {
+        startCountIn();
+      } else {
+        await startActualRecording();
       }
     }
   };
@@ -849,7 +1005,12 @@ export function App() {
           if (track) handleUpdateTrack({ ...track, isSoloed: !track.isSoloed });
         }
       } else if (e.key === 'Escape') {
-        // Escape = Stop playback / recording
+        // Escape = Cancel count-in or stop playback / recording
+        if (isCountingInRef.current) {
+          e.preventDefault();
+          cancelCountIn();
+          return;
+        }
         if (isPlaying || isRecording) {
           e.preventDefault();
           handleStop();
@@ -1046,7 +1207,12 @@ export function App() {
     localStorage.removeItem('sonority_user');
     localStorage.removeItem('sonority_current_view');
     setUser(null);
-    setCurrentView('landing');
+    if (isDesktop) {
+      setCurrentView('dashboard');
+      setAuthModalConfig({ isOpen: true, mode: 'login' });
+    } else {
+      setCurrentView('landing');
+    }
   };
 
   const handleLoginSuccess = (u: any) => {
@@ -1058,8 +1224,27 @@ export function App() {
 
   // ─── Routing ──────────────────────────────────────────────────────────────────
 
-  // Landing Page
+  // Landing Page (Exibida apenas na versão Web do navegador; no Desktop vai direto para o Login/Dashboard)
   if (currentView === 'landing') {
+    if (isDesktop) {
+      return (
+        <>
+          <DashboardPage
+            user={user}
+            onSelectMode={(mode) => navigateTo(mode)}
+            onLogout={handleLogout}
+            onGoHome={() => navigateTo('dashboard')}
+          />
+          <AuthModal
+            isOpen={!user || authModalConfig.isOpen}
+            initialMode={authModalConfig.mode}
+            onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+            onSuccess={handleLoginSuccess}
+          />
+        </>
+      );
+    }
+
     return (
       <>
         <LandingPage
@@ -1086,12 +1271,20 @@ export function App() {
   // Dashboard - Mode selection
   if (currentView === 'dashboard') {
     return (
-      <DashboardPage
-        user={user}
-        onSelectMode={(mode) => navigateTo(mode)}
-        onLogout={handleLogout}
-        onGoHome={() => navigateTo('landing')}
-      />
+      <>
+        <DashboardPage
+          user={user}
+          onSelectMode={(mode) => navigateTo(mode)}
+          onLogout={handleLogout}
+          onGoHome={() => navigateTo(isDesktop ? 'dashboard' : 'landing')}
+        />
+        <AuthModal
+          isOpen={authModalConfig.isOpen || Boolean(isDesktop && !user)}
+          initialMode={authModalConfig.mode}
+          onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+          onSuccess={handleLoginSuccess}
+        />
+      </>
     );
   }
 
@@ -1253,6 +1446,9 @@ export function App() {
           onPause={handlePause}
           onStop={handleStop}
           onToggleRecord={handleToggleRecord}
+          isCountInActive={isCountInEnabled}
+          onToggleCountIn={() => setIsCountInEnabled((v) => !v)}
+          countInBeat={countInBeat}
           onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
           onToggleMetronome={handleToggleMetronome}
           isGridVisible={isGridVisible}
@@ -1395,6 +1591,15 @@ export function App() {
         onClose={() => setIsMedusaRouterOpen(false)}
         tracks={project.tracks}
       />
+
+      {countInBeat !== null && (
+        <CountInOverlay
+          currentBeat={countInBeat}
+          totalBeats={4}
+          bpm={project.bpm || 120}
+          onCancel={cancelCountIn}
+        />
+      )}
     </div>
   );
 }

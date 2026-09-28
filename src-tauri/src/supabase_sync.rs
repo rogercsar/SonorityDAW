@@ -113,9 +113,10 @@ pub async fn sync_to_supabase(payload: SupabaseSyncPayload) -> Result<SyncResult
         .await
         .map_err(|e| format!("Erro de rede ao sincronizar com Supabase: {}", e))?;
 
-    if !res.status().is_success() {
+    let status = res.status();
+    if !status.is_success() {
         let err_text = res.text().await.unwrap_or_default();
-        return Err(format!("Erro retornado pelo Supabase ({}): {}", res.status(), err_text));
+        return Err(format!("Erro retornado pelo Supabase ({}): {}", status, err_text));
     }
 
     Ok(SyncResult {

@@ -26,6 +26,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
 
+  React.useEffect(() => {
+    setScreen(initialMode);
+  }, [initialMode]);
+
   if (!isOpen) return null;
 
   const resetMessages = () => {
@@ -312,7 +316,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {loading ? 'Processando...' : screen === 'login' ? 'Entrar no Studio' : 'Criar Minha Conta Grátis'}
       </button>
 
-      <div className="text-center pt-2">
+      <div className="text-center pt-2 space-y-2">
         <button
           type="button"
           onClick={() => navigateTo(screen === 'login' ? 'register' : 'login')}
@@ -322,6 +326,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ? 'Ainda não tem conta? Crie gratuitamente'
             : 'Já possui cadastro? Clique para entrar'}
         </button>
+
+        <div className="pt-1 border-t border-neutral-800/80">
+          <button
+            type="button"
+            onClick={() => {
+              const guestUser = {
+                id: 'guest-' + Date.now(),
+                email: 'offline@sonority.local',
+                user_metadata: { full_name: 'Produtor Sonority (Offline)' },
+              };
+              try {
+                localStorage.setItem('sonority_user', JSON.stringify(guestUser));
+              } catch {}
+              onSuccess(guestUser);
+              onClose();
+            }}
+            className="text-[11px] text-neutral-400 hover:text-indigo-300 transition-colors"
+          >
+            Continuar sem login (Modo Convidado / Offline)
+          </button>
+        </div>
       </div>
     </form>
   );
@@ -353,6 +378,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Abas Alternadoras: Entrar / Criar Conta */}
+        {screen !== 'forgot' && (
+          <div className="grid grid-cols-2 p-1.5 bg-neutral-950/70 border-b border-neutral-800 gap-1.5">
+            <button
+              type="button"
+              onClick={() => navigateTo('login')}
+              className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                screen === 'login'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
+              }`}
+            >
+              Entrar (Login)
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('register')}
+              className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                screen === 'register'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
+              }`}
+            >
+              Criar Conta (Cadastro)
+            </button>
+          </div>
+        )}
 
         {/* Body */}
         {screen === 'forgot' ? renderForgot() : renderForm()}

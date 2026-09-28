@@ -103,6 +103,9 @@ interface TimelineProps {
   onToggleRecord?: () => void;
   onChangeBpm?: (bpm: number) => void;
   onToggleMetronome?: () => void;
+  isCountInActive?: boolean;
+  onToggleCountIn?: () => void;
+  countInBeat?: number | null;
   /** Grid visibility toggle — shows/hides bar & beat lines without disabling magnetic snapping */
   isGridVisible?: boolean;
   onToggleGrid?: () => void;
@@ -187,6 +190,9 @@ export const Timeline: React.FC<TimelineProps> = ({
   onToggleRecord,
   onChangeBpm,
   onToggleMetronome,
+  isCountInActive = false,
+  onToggleCountIn,
+  countInBeat = null,
   isGridVisible = true,
   onToggleGrid,
   leftPanel,
@@ -1856,6 +1862,9 @@ function sliceAudioBuffer(
         onChangeBpm={onChangeBpm}
         isMetronomeActive={isMetronomeActive}
         onToggleMetronome={onToggleMetronome}
+        isCountInActive={isCountInActive}
+        onToggleCountIn={onToggleCountIn}
+        countInBeat={countInBeat}
         onSeek={onSeek}
         onUndo={onUndo}
         onRedo={onRedo}
