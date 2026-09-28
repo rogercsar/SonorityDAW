@@ -1234,6 +1234,7 @@ export function App() {
             onSelectMode={(mode) => navigateTo(mode)}
             onLogout={handleLogout}
             onGoHome={() => navigateTo('dashboard')}
+            onOpenProfile={() => navigateTo('profile')}
           />
           <AuthModal
             isOpen={!user || authModalConfig.isOpen}
@@ -1277,6 +1278,7 @@ export function App() {
           onSelectMode={(mode) => navigateTo(mode)}
           onLogout={handleLogout}
           onGoHome={() => navigateTo(isDesktop ? 'dashboard' : 'landing')}
+          onOpenProfile={() => navigateTo('profile')}
         />
         <AuthModal
           isOpen={authModalConfig.isOpen || Boolean(isDesktop && !user)}

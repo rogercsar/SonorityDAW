@@ -1,20 +1,21 @@
 import React from 'react';
-import { Music, Mic2, Zap, Cloud, Sliders, Cpu } from 'lucide-react';
+import { Music, Mic2, Zap, Cloud, Sliders, Cpu, User, Download } from 'lucide-react';
 
 interface DashboardPageProps {
   user: any;
   onSelectMode: (mode: 'vs' | 'recording') => void;
   onLogout: () => void;
   onGoHome: () => void;
+  onOpenProfile?: () => void;
 }
 
-export function DashboardPage({ user, onSelectMode, onLogout, onGoHome }: DashboardPageProps) {
-  const displayName = user?.user_metadata?.name || user?.email?.split('@')[0] || 'Músico';
+export function DashboardPage({ user, onSelectMode, onLogout, onGoHome, onOpenProfile }: DashboardPageProps) {
+  const displayName = user?.user_metadata?.name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Músico';
 
   return (
     <div className="dashboard-bg min-h-screen w-full flex flex-col">
       {/* Top nav */}
-      <header className="flex items-center justify-between px-8 py-4 border-b border-white/10">
+      <header className="flex items-center justify-between px-6 md:px-8 py-4 border-b border-white/10">
         <button onClick={onGoHome} className="flex items-center gap-2 group">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center">
             <Music size={16} className="text-white" />
@@ -24,10 +25,32 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome }: Dashbo
           </span>
         </button>
 
-        <div className="flex items-center gap-4">
-          <span className="text-sm text-neutral-400">
+        <div className="flex items-center gap-2.5 sm:gap-4">
+          <a
+            href="/downloads/Sonority.DAW_0.1.0_x64-setup.exe"
+            download="Sonority.DAW_0.1.0_x64-setup.exe"
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 transition-colors shadow-sm"
+            title="Baixar instalador desktop para Windows (4.4 MB)"
+          >
+            <Download size={13} className="text-indigo-400" />
+            <span className="font-semibold">Baixar Desktop</span>
+          </a>
+
+          {onOpenProfile && (
+            <button
+              onClick={onOpenProfile}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-white/20 text-neutral-200 hover:bg-white/10 transition-colors"
+              title="Acessar Painel do Produtor e Downloads"
+            >
+              <User size={13} className="text-indigo-400" />
+              <span>Meu Perfil</span>
+            </button>
+          )}
+
+          <span className="text-sm text-neutral-400 hidden lg:inline">
             Olá, <span className="text-white font-medium">{displayName}</span>
           </span>
+
           <button
             onClick={onLogout}
             className="text-xs px-3 py-1.5 rounded-lg border border-white/20 text-neutral-300 hover:bg-white/10 transition-colors"

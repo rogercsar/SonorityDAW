@@ -197,83 +197,104 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
-        {/* Companion App Download Card */}
-        <div className="bg-gradient-to-r from-indigo-950/40 via-zinc-900/70 to-purple-950/30 border border-indigo-500/25 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center shrink-0">
-              <Cpu className="w-6 h-6 text-indigo-400" />
+        {/* Sonority.DAW Desktop Installer Download Card */}
+        <div className="bg-gradient-to-r from-indigo-950/50 via-zinc-900/90 to-purple-950/40 border border-indigo-500/30 rounded-2xl p-6 shadow-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 relative overflow-hidden">
+          <div className="absolute -right-16 -top-16 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+
+          <div className="flex items-start gap-4 relative z-10">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 p-0.5 shadow-lg shadow-indigo-600/30 shrink-0">
+              <div className="w-full h-full bg-zinc-950 rounded-[14px] flex items-center justify-center">
+                <Cpu className="w-7 h-7 text-indigo-400" />
+              </div>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-white">
-                  RecDAW Companion Desktop (Windows)
+                <h3 className="text-base font-bold text-white tracking-tight">
+                  Sonority.DAW Desktop (Windows 64-bit)
                 </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold">
-                  Driver ASIO & VST Host Nativo
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 font-semibold">
+                  v0.1.0 Estável
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 font-semibold">
+                  ASIO & VST Nativo
                 </span>
               </div>
-              <p className="text-xs text-neutral-400 max-w-xl leading-relaxed">
-                Baixe e instale o aplicativo local para desbloquear suporte a drivers de hardware ASIO de ultra-baixa latência (&lt;3ms), gravação direta de microfones da placa de som e suporte a plugins VST (.dll).
+              <p className="text-xs text-neutral-300 max-w-xl leading-relaxed">
+                Aplicativo nativo instalado no seu computador. Desbloqueia suporte a drivers de áudio ASIO de ultra-baixa latência (&lt;3ms), gravação direta de interfaces de áudio, plugins VST e login direto no estúdio sem landing page.
               </p>
+              <div className="flex items-center gap-3 text-[11px] text-neutral-400 pt-1">
+                <span>✓ Windows 10 & 11 (x64)</span>
+                <span>•</span>
+                <span>✓ Sem Landing Page</span>
+                <span>•</span>
+                <span>✓ Contagem Regressiva (Count-in)</span>
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-2 shrink-0 w-full md:w-auto">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0 w-full lg:w-auto relative z-10">
+            {/* Botão de Download Direto .EXE (Recomendado) */}
+            <a
+              href={companionUrl || '/downloads/Sonority.DAW_0.1.0_x64-setup.exe'}
+              download={companionUrl ? undefined : 'Sonority.DAW_0.1.0_x64-setup.exe'}
+              target={companionUrl ? '_blank' : undefined}
+              rel={companionUrl ? 'noopener noreferrer' : undefined}
+              className="px-5 py-3 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2.5 shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 hover:scale-[1.02] transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-white" />
+              <div className="text-left">
+                <div className="leading-tight font-extrabold">Baixar Instalador (.exe)</div>
+                <div className="text-[9px] text-indigo-200 font-normal">Recomendado • 4.4 MB</div>
+              </div>
+            </a>
+
+            {/* Botão de Download Alternativo .MSI */}
+            <a
+              href="/downloads/Sonority.DAW_0.1.0_x64_en-US.msi"
+              download="Sonority.DAW_0.1.0_x64_en-US.msi"
+              className="px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 hover:border-zinc-600 text-neutral-200 hover:text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+              title="Baixar pacote Windows Installer .msi (7.4 MB)"
+            >
+              <Download className="w-3.5 h-3.5 text-zinc-400" />
+              <div className="text-left">
+                <div className="leading-tight">Pacote .MSI</div>
+                <div className="text-[9px] text-neutral-400 font-normal">7.4 MB</div>
+              </div>
+            </a>
+
+            {/* Opção para customizar link externo se desejar */}
             {isEditingUrl ? (
               <div className="flex items-center gap-1.5 w-full sm:w-auto">
                 <input
                   type="text"
-                  placeholder="Cole o link do Google Drive / Dropbox..."
+                  placeholder="Link Google Drive..."
                   value={tempUrl}
                   onChange={(e) => setTempUrl(e.target.value)}
-                  className="bg-black/60 border border-zinc-700 text-xs px-3 py-2 rounded-xl text-white outline-none w-full sm:w-72 focus:border-indigo-500"
+                  className="bg-black/60 border border-zinc-700 text-xs px-2.5 py-2 rounded-xl text-white outline-none w-44 focus:border-indigo-500"
                 />
                 <button
                   onClick={handleSaveCompanionUrl}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer"
+                  className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer"
                 >
-                  Salvar
+                  OK
                 </button>
                 <button
                   onClick={() => setIsEditingUrl(false)}
-                  className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold shrink-0 transition-all cursor-pointer"
+                  className="px-2 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs shrink-0 transition-all cursor-pointer"
                 >
-                  Cancelar
-                </button>
-              </div>
-            ) : companionUrl ? (
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <a
-                  href={companionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 transition-all cursor-pointer w-full sm:w-auto"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Baixar Instalador (.msi)</span>
-                  <ExternalLink className="w-3.5 h-3.5 opacity-70" />
-                </a>
-                <button
-                  onClick={() => {
-                    setTempUrl(companionUrl);
-                    setIsEditingUrl(true);
-                  }}
-                  className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-                  title="Alterar Link do Google Drive"
-                >
-                  <Edit2 className="w-3.5 h-3.5" />
+                  ✕
                 </button>
               </div>
             ) : (
               <button
                 onClick={() => {
-                  setTempUrl('');
+                  setTempUrl(companionUrl);
                   setIsEditingUrl(true);
                 }}
-                className="px-4 py-2.5 bg-zinc-900 hover:bg-zinc-850 border border-indigo-500/40 text-indigo-300 text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer w-full sm:w-auto shadow-sm"
+                className="p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                title={companionUrl ? 'Alterar link externo customizado' : 'Configurar link externo (ex: Google Drive)'}
               >
-                <Download className="w-4 h-4 text-indigo-400" />
-                <span>Configurar Link de Download</span>
+                <Edit2 className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
