@@ -165,18 +165,23 @@ export function useMIDI(
     const unsubCC = midiService.onControlChange((ccNumber, ccValue, _deviceId) => {
       if (ccNumber === 64) {
         // ── CC64: Pedal de Sustain ──
+        const isSustainInverted = localStorage.getItem('sonority_sustain_inverted') === 'true';
+        const isDown = isSustainInverted ? ccValue < 64 : ccValue >= 64;
+
         const currentTracks = tracksRef.current || [];
         const currentSelectedId = selectedTrackIdRef.current;
 
+        // Pistas armadas ou selecionada
         const targetTracks = currentTracks.filter((t) => t.isArmed || t.id === currentSelectedId);
-        const isDown = ccValue >= 64;
 
         if (targetTracks.length > 0) {
           targetTracks.forEach((t) => {
             virtualInstrumentEngine.setSustain(t.id, isDown);
+            audioEngine.setSustain(t.id, isDown);
           });
         } else if (currentSelectedId) {
           virtualInstrumentEngine.setSustain(currentSelectedId, isDown);
+          audioEngine.setSustain(currentSelectedId, isDown);
         }
         return;
       }

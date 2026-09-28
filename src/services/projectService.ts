@@ -503,14 +503,28 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
 /** Delete project from localStorage and Supabase */
 export async function deleteProject(id: string): Promise<boolean> {
   try {
-    const localProjects = getStoredLocalProjects().filter((p) => p.id !== id);
+    const target = String(id || '').trim();
+    if (!target) return false;
+
+    const localProjects = getStoredLocalProjects().filter((p) => {
+      const pId = p.id ? String(p.id).trim() : '';
+      const pName = p.name ? String(p.name).trim() : '';
+      if (pId && pId === target) return false;
+      if (pName && pName === target) return false;
+      return true;
+    });
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
 
     if (isSupabaseConfigured) {
-      await supabase.from('projects').delete().eq('id', id);
+      try {
+        await supabase.from('projects').delete().eq('id', target);
+      } catch (e) {
+        console.warn('[Supabase] Erro ao deletar projeto remoto:', e);
+      }
     }
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[deleteProject] Erro ao deletar:', err);
     return false;
   }
 }

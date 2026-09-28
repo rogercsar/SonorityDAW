@@ -35,6 +35,7 @@ import {
   Plus,
   Keyboard,
   Timer,
+  Film,
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 
@@ -109,6 +110,11 @@ export interface ToolbarProps {
   onAddTrack?: () => void;
   showShortcuts?: boolean;
   onToggleShortcuts?: () => void;
+  // ── Video Sync Props ──
+  onOpenVideoSync?: () => void;
+  onOpenImportVideo?: () => void;
+  hasVideoTrack?: boolean;
+  isVideoMonitorVisible?: boolean;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -192,6 +198,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onAddTrack,
   showShortcuts = false,
   onToggleShortcuts,
+  onOpenVideoSync,
+  onOpenImportVideo,
+  hasVideoTrack = false,
+  isVideoMonitorVisible = false,
 }: ToolbarProps) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -438,7 +448,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
         >
           <Scissors className="w-3 h-3 text-cyan-400" />
-          <span>Cortar</span>
+          <span className="hidden md:inline">Cortar</span>
         </button>
 
         <button
@@ -452,7 +462,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Excluir Bloco Selecionado (Del)"
         >
           <Trash2 className="w-3 h-3" />
-          <span>Excluir</span>
+          <span className="hidden md:inline">Excluir</span>
         </button>
       </div>
 
@@ -469,7 +479,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
         >
           <Anchor className="w-3 h-3 text-cyan-400" />
-          <span>Colar</span>
+          <span className="hidden lg:inline">Colar</span>
         </button>
 
         <button
@@ -483,7 +493,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Alinhar início do bloco selecionado com o marcador"
         >
           <MoveRight className="w-3 h-3 text-rose-400" />
-          <span>Marcador</span>
+          <span className="hidden lg:inline">Marcador</span>
         </button>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
@@ -498,7 +508,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
         >
           <Magnet className={`w-3 h-3 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
-          <span>Snap</span>
+          <span className="hidden sm:inline">Snap</span>
           {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
         </button>
       </div>
@@ -602,7 +612,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
         >
           <FolderPlus className="w-3 h-3 text-violet-400" />
-          <span>Criar Grupo</span>
+          <span className="hidden xl:inline">Criar Grupo</span>
         </button>
       )}
 
@@ -614,7 +624,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           title="Adicionar Nova Faixa"
         >
           <Plus className="w-3 h-3 text-indigo-400" />
-          <span>Nova Faixa</span>
+          <span className="hidden sm:inline">Nova Faixa</span>
         </button>
       )}
 
@@ -628,7 +638,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         title="Salvar Projeto (Ctrl+S)"
       >
         <Save className="w-3 h-3 text-indigo-400" />
-        <span>Salvar</span>
+        <span className="hidden sm:inline">Salvar</span>
       </button>
 
       {/* Medusa Routing Matrix */}
@@ -638,7 +648,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         title="Abrir Matriz de Roteamento (Medusa)"
       >
         <Layers className="w-3 h-3 text-indigo-400" />
-        <span>Medusa</span>
+        <span className="hidden md:inline">Medusa</span>
       </button>
 
       {/* Keyboard Shortcuts Button */}

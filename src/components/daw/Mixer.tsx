@@ -170,9 +170,17 @@ export const Mixer: React.FC<MixerProps> = ({
 
         // Captura picos de volume de instrumentos virtuais (scanned instruments / Tone.js) e entradas em tempo real
         const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
-        if (viPeak > rawPeak) rawPeak = viPeak;
         const enginePeak = audioEngine.getTrackPeak(trackId);
-        if (enginePeak > rawPeak) rawPeak = enginePeak;
+        const activeInstPeak = Math.max(viPeak, enginePeak);
+        if (activeInstPeak > rawPeak) {
+          const trackObj = tracks.find((t) => t.id === trackId);
+          if (trackObj?.isMuted) {
+            rawPeak = 0;
+          } else {
+            const faderVol = typeof trackObj?.volume === 'number' ? trackObj.volume : 1;
+            rawPeak = Math.max(rawPeak, activeInstPeak * faderVol);
+          }
+        }
 
         // 2. Smooth Decay de 0.85 para caimento suave de pico por frame
         const prevLevel = trackDecayMap.get(trackId) || 0;
@@ -549,7 +557,7 @@ export const Mixer: React.FC<MixerProps> = ({
 
   return (
     <div
-      style={{ height: `${mixerHeight}px` }}
+      style={{ height: `${mixerHeight}px`, maxHeight: '48vh' }}
       className="bg-zinc-950 border-t border-zinc-900 flex flex-col z-20 shadow-2xl select-none flex-shrink-0"
     >
       {/* Resizer */}

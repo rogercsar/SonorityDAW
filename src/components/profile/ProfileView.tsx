@@ -91,6 +91,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setTimeout(() => setSavedAlert(false), 2000);
   };
 
+  const [localProjectsList, setLocalProjectsList] = useState<ProjectData[]>(projects);
+  const [deleteAlert, setDeleteAlert] = useState<string | null>(null);
+
+  // Mantém sincronizado com as props quando atualizadas
+  React.useEffect(() => {
+    setLocalProjectsList(projects);
+  }, [projects]);
+
   const handleStartRename = (project: ProjectData) => {
     setEditingProjectId(project.id);
     setNewProjectName(project.name);
@@ -101,6 +109,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       onRenameProject(projectId, newProjectName.trim());
     }
     setEditingProjectId(null);
+  };
+
+  const handleDeleteProject = (proj: ProjectData) => {
+    const idToDelete = proj.id || proj.name;
+    showConfirm(
+      'Excluir Projeto',
+      `Tem certeza de que deseja excluir o projeto "${proj.name}"? Esta ação não pode ser desfeita.`,
+      () => {
+        // Atualização otimista imediata na tela do perfil
+        setLocalProjectsList((prev) => prev.filter((p) => (p.id ? p.id !== idToDelete : p.name !== proj.name)));
+        setDeleteAlert(`Projeto "${proj.name}" excluído`);
+        setTimeout(() => setDeleteAlert(null), 3000);
+        onDeleteProject(idToDelete);
+      }
+    );
   };
 
   return (
@@ -244,7 +267,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <Download className="w-4 h-4 text-white" />
               <div className="text-left">
                 <div className="leading-tight font-extrabold">Baixar Instalador (.exe)</div>
-                <div className="text-[9px] text-indigo-200 font-normal">Recomendado • 4.4 MB</div>
+                <div className="text-[9px] text-indigo-200 font-normal">Recomendado • Versão Completa</div>
               </div>
             </a>
 
@@ -253,12 +276,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               href="/downloads/Sonority.DAW_0.1.0_x64_en-US.msi"
               download="Sonority.DAW_0.1.0_x64_en-US.msi"
               className="px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 hover:border-zinc-600 text-neutral-200 hover:text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
-              title="Baixar pacote Windows Installer .msi (7.4 MB)"
+              title="Baixar pacote Windows Installer .msi"
             >
               <Download className="w-3.5 h-3.5 text-zinc-400" />
               <div className="text-left">
                 <div className="leading-tight">Pacote .MSI</div>
-                <div className="text-[9px] text-neutral-400 font-normal">7.4 MB</div>
+                <div className="text-[9px] text-neutral-400 font-normal">Windows Installer</div>
               </div>
             </a>
 
@@ -322,91 +345,108 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
+          {/* Feedback de Exclusão */}
+          {deleteAlert && (
+            <div className="flex items-center gap-2 p-3 bg-rose-950/60 border border-rose-800/60 rounded-xl text-rose-300 text-xs animate-in fade-in">
+              <Trash2 className="w-4 h-4 text-rose-400" />
+              <span>{deleteAlert}</span>
+            </div>
+          )}
+
           {/* Project List Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {projects.map((project, index) => (
-              <div
-                key={project.id || `proj_${project.name}_${index}`}
-                className="bg-neutral-900/80 border border-neutral-800 rounded-xl p-5 hover:border-neutral-700 transition-all flex flex-col justify-between group shadow-md"
+          {localProjectsList.length === 0 ? (
+            <div className="bg-neutral-900/40 border border-neutral-800/80 rounded-2xl p-12 text-center flex flex-col items-center justify-center">
+              <Music className="w-10 h-10 text-neutral-600 mb-3" />
+              <p className="text-sm font-semibold text-neutral-300 mb-1">Nenhum projeto salvo no momento</p>
+              <p className="text-xs text-neutral-500 mb-4">Crie sua primeira produção ou salve uma sessão multitrack da DAW.</p>
+              <button
+                onClick={onCreateNewProject}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    {editingProjectId === project.id ? (
-                      <div className="flex items-center gap-1.5 flex-1">
-                        <input
-                          type="text"
-                          value={newProjectName}
-                          onChange={(e) => setNewProjectName(e.target.value)}
-                          onKeyDown={(e) =>
-                            e.key === 'Enter' && handleSaveRename(project.id)
-                          }
-                          autoFocus
-                          className="bg-neutral-950 border border-neutral-700 text-xs px-2 py-1 rounded text-white font-bold w-full outline-none"
-                        />
-                        <button
-                          onClick={() => handleSaveRename(project.id)}
-                          className="p-1 bg-indigo-600 rounded text-white"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <h4 className="font-bold text-sm text-white group-hover:text-indigo-400 transition-colors truncate">
-                        {project.name}
-                      </h4>
-                    )}
+                <FolderPlus className="w-4 h-4" />
+                Criar Novo Projeto
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {localProjectsList.map((project, index) => (
+                <div
+                  key={project.id || `proj_${project.name}_${index}`}
+                  className="bg-neutral-900/80 border border-neutral-800 rounded-xl p-5 hover:border-neutral-700 transition-all flex flex-col justify-between group shadow-md"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      {editingProjectId === project.id ? (
+                        <div className="flex items-center gap-1.5 flex-1">
+                          <input
+                            type="text"
+                            value={newProjectName}
+                            onChange={(e) => setNewProjectName(e.target.value)}
+                            onKeyDown={(e) =>
+                              e.key === 'Enter' && handleSaveRename(project.id)
+                            }
+                            autoFocus
+                            className="bg-neutral-950 border border-neutral-700 text-xs px-2 py-1 rounded text-white font-bold w-full outline-none"
+                          />
+                          <button
+                            onClick={() => handleSaveRename(project.id)}
+                            className="p-1 bg-indigo-600 rounded text-white cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <h4 className="font-bold text-sm text-white group-hover:text-indigo-400 transition-colors truncate">
+                          {project.name}
+                        </h4>
+                      )}
 
-                    <button
-                      onClick={() => handleStartRename(project)}
-                      className="text-neutral-500 hover:text-neutral-300 p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title="Renomear Projeto"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
+                      <button
+                        onClick={() => handleStartRename(project)}
+                        className="text-neutral-500 hover:text-neutral-300 p-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        title="Renomear Projeto"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[11px] font-mono text-neutral-400 mb-4">
+                      <span>{project.bpm} BPM</span>
+                      <span>•</span>
+                      <span>{project.tracks.length} Pistas</span>
+                      <span>•</span>
+                      <span>{project.timeSignature || '4/4'}</span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-3 text-[11px] font-mono text-neutral-400 mb-4">
-                    <span>{project.bpm} BPM</span>
-                    <span>•</span>
-                    <span>{project.tracks.length} Pistas</span>
-                    <span>•</span>
-                    <span>{project.timeSignature || '4/4'}</span>
+                  <div className="flex items-center justify-between pt-3 border-t border-neutral-800/80">
+                    <div className="flex items-center gap-1 text-[10px] text-neutral-500">
+                      <Clock className="w-3 h-3" />
+                      <span>Salvo recentemente</span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleDeleteProject(project)}
+                        className="p-2 text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 rounded-lg transition-colors cursor-pointer"
+                        title="Excluir Projeto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        onClick={() => onOpenProject(project)}
+                        className="px-3 py-1.5 bg-neutral-800 hover:bg-indigo-600 text-neutral-200 hover:text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        Abrir
+                      </button>
+                    </div>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between pt-3 border-t border-neutral-800/80">
-                  <div className="flex items-center gap-1 text-[10px] text-neutral-500">
-                    <Clock className="w-3 h-3" />
-                    <span>Salvo recentemente</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        showConfirm(
-                          'Excluir Projeto',
-                          `Tem certeza de que deseja excluir o projeto "${project.name}"? Esta ação não pode ser desfeita.`,
-                          () => onDeleteProject(project.id)
-                        );
-                      }}
-                      className="p-2 text-neutral-500 hover:text-rose-400 hover:bg-neutral-800 rounded-lg transition-colors"
-                      title="Excluir"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      onClick={() => onOpenProject(project)}
-                      className="px-3 py-1.5 bg-neutral-800 hover:bg-indigo-600 text-neutral-200 hover:text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors"
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                      Abrir
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </main>
     </div>

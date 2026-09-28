@@ -128,6 +128,24 @@ export interface TimelineMarker {
   color?: string;
 }
 
+export type VideoSourceType = 'local' | 'youtube' | 'url';
+
+export interface VideoTrackData {
+  id: string;
+  name: string;
+  sourceType: VideoSourceType;
+  url: string;
+  youtubeId?: string;
+  startTime: number; // Offset na timeline (em segundos)
+  duration: number;  // Duração do vídeo (em segundos)
+  volume: number;    // Volume do áudio do vídeo (0 a 1)
+  isMuted: boolean;  // Se o áudio do vídeo está silenciado
+  isVisible: boolean; // Se a janela do monitor de vídeo está aberta
+  isLooping?: boolean; // Se o vídeo deve tocar em repetição/loop contínuo
+  opacity?: number;  // Opacidade da janela de vídeo
+  thumbnailUrl?: string;
+}
+
 export interface ProjectData {
   id: string;
   userId?: string;
@@ -141,6 +159,7 @@ export interface ProjectData {
   createdAt: string;
   updatedAt: string;
   projectMode?: 'vs' | 'recording'; // NEW: mode tag
+  videoTrack?: VideoTrackData; // Trilha de sincronização de vídeo (Local / YouTube / Web)
 }
 
 export type VSSubTrackType = 'click' | 'guide' | 'drums' | 'bass' | 'keys' | 'guitar' | 'vocals' | 'other';
@@ -187,6 +206,7 @@ export interface VSProject {
   masterBpm?: number;
   createdAt: string;
   updatedAt: string;
+  videoTrack?: VideoTrackData;
 }
 
 export interface AudioDeviceSettings {

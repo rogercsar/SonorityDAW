@@ -45,6 +45,7 @@ export interface ActiveVI {
   params: Record<string, number | string | boolean>;
   channel: Tone.Channel;
   meter: Tone.Meter;
+  analyserNode?: AnalyserNode;
 }
 
 /** Converte um registro de instrumento do usuário/SoundFont em um VIPreset da engine */
@@ -424,6 +425,8 @@ class VirtualInstrumentEngine {
   private trackSustainMap: Map<string, boolean> = new Map();
   /** Notes waiting for release until sustain pedal is lifted, keyed by trackId */
   private pendingReleaseMap: Map<string, Set<number>> = new Map();
+  /** Notes currently physically pressed by keys/fingers on the keyboard */
+  private physicallyHeldKeys: Map<string, Set<number>> = new Map();
 
   onNoteEvent(listener: (trackId: string, note: number, isNoteOn: boolean) => void): () => void {
     this.noteListeners.add(listener);
@@ -483,38 +486,36 @@ class VirtualInstrumentEngine {
 
     // Canal isolado por trilha
     const channel = new Tone.Channel({ volume: 0, pan: 0 });
+
+    // Analisador Web Audio nativo para medição instantânea de 60fps idêntica aos canais de áudio
+    let analyserNode: AnalyserNode | undefined;
     try {
-      channel.disconnect();
-      if ((channel as any).output) {
-        try { (channel as any).output.disconnect(); } catch {}
+      const rawCtx = (Tone.getContext?.() as any)?.rawContext || (Tone.context as any)?.rawContext || Tone.context;
+      if (rawCtx && typeof rawCtx.createAnalyser === 'function') {
+        analyserNode = rawCtx.createAnalyser();
+        analyserNode.fftSize = 64;
+        try {
+          Tone.connect(channel, analyserNode);
+        } catch {
+          try { (channel as any).connect(analyserNode); } catch {}
+        }
       }
     } catch {}
 
-    const meter = new Tone.Meter();
+    const meter = new Tone.Meter({ normalRange: true, smoothing: 0.8 });
     try {
-      meter.disconnect();
-      if ((meter as any).output) {
-        try { (meter as any).output.disconnect(); } catch {}
-      }
-    } catch {}
-    channel.connect(meter);
-
-    // Conexão exclusiva com o pino da Medusa e nó de entrada da faixa
-    const medusaPin = audioEngine.getTrackMedusaPin(trackId);
-    if (medusaPin && channel) {
-      if (channel.output && typeof (channel.output as any).connect === 'function') {
-        try { (channel.output as any).connect(medusaPin); } catch {}
-      } else {
-        try { channel.connect(medusaPin); } catch {}
-      }
+      channel.connect(meter);
+    } catch {
+      try { Tone.connect(channel, meter); } catch {}
     }
 
+    // Conexão limpa única com o nó de entrada da faixa (inputNode alimenta a Medusa e a cadeia de efeitos)
     const inputNode = audioEngine.getTrackInputNode(trackId);
     if (inputNode && channel) {
-      if (channel.output && typeof (channel.output as any).connect === 'function') {
-        try { (channel.output as any).connect(inputNode); } catch {}
-      } else {
-        try { channel.connect(inputNode); } catch {}
+      try {
+        Tone.connect(channel, inputNode);
+      } catch {
+        try { (channel as any).connect(inputNode); } catch {}
       }
     }
 
@@ -577,6 +578,7 @@ class VirtualInstrumentEngine {
       params: mergedParams,
       channel,
       meter,
+      analyserNode,
     };
 
     this.activeInstruments.set(trackId, activeVI);
@@ -604,6 +606,17 @@ class VirtualInstrumentEngine {
       return;
     }
 
+    // Registra tecla mantida fisicamente
+    let held = this.physicallyHeldKeys.get(trackId);
+    if (!held) {
+      held = new Set<number>();
+      this.physicallyHeldKeys.set(trackId, held);
+    }
+    held.add(midiNote);
+
+    // Se a mesma nota estava pendente de release no pedal, remove pois foi atacada novamente
+    this.pendingReleaseMap.get(trackId)?.delete(midiNote);
+
     this.notifyNoteEvent(trackId, midiNote, true);
 
     const noteName = Tone.Frequency(midiNote, 'midi').toNote();
@@ -630,14 +643,17 @@ class VirtualInstrumentEngine {
     const activeVI = this.activeInstruments.get(trackId);
     if (!activeVI || activeVI.trackId !== trackId || !activeVI.synth) return;
 
+    // Remove do conjunto de teclas fisicamente pressionadas
+    this.physicallyHeldKeys.get(trackId)?.delete(midiNote);
+
     // ─── Sustain Pedal Gate ─────────────────────────────────────────────────────
-    // If the sustain pedal is held for this track, defer the note release.
+    // Se o pedal de sustain estiver acionado nesta trilha, adia o release da nota
     if (this.trackSustainMap.get(trackId) === true) {
       if (!this.pendingReleaseMap.has(trackId)) {
         this.pendingReleaseMap.set(trackId, new Set());
       }
       this.pendingReleaseMap.get(trackId)!.add(midiNote);
-      // Still notify listeners so the UI key highlight can reset
+      // Notifica ouvintes para liberar realce visual da tecla na UI
       this.notifyNoteEvent(trackId, midiNote, false);
       return;
     }
@@ -647,28 +663,62 @@ class VirtualInstrumentEngine {
     const noteName = Tone.Frequency(midiNote, 'midi').toNote();
     try {
       activeVI.synth.triggerRelease(noteName);
+      // Para sintetizadores polifônicos PolySynth, garante que todas as vozes da nota sejam liberadas
+      if ((activeVI.synth as any)._activeVoices) {
+        let guard = 0;
+        while (
+          guard < 10 &&
+          (activeVI.synth as any)._activeVoices.some((v: any) => v.midi === midiNote && !v.released)
+        ) {
+          activeVI.synth.triggerRelease(noteName);
+          guard++;
+        }
+      }
     } catch (e) {
       // ignore
     }
   }
 
   /**
-   * Activate or deactivate the sustain pedal for a given track (CC64).
-   * When sustain is lifted (active = false), all deferred note-offs are fired.
+   * Ativa ou desativa o pedal de sustain para a trilha especificada (CC64).
+   * Quando o pedal é solto (active = false), todas as notas não mais seguradas fisicamente são liberadas de imediato.
    */
   setSustain(trackId: string, active: boolean): void {
     this.trackSustainMap.set(trackId, active);
 
     if (!active) {
-      // Release all notes that were held back while sustain was engaged
+      const activeVI = this.activeInstruments.get(trackId);
+      const held = this.physicallyHeldKeys.get(trackId);
       const pending = this.pendingReleaseMap.get(trackId);
-      if (pending && pending.size > 0) {
-        const activeVI = this.activeInstruments.get(trackId);
+
+      // 1. Se nenhuma tecla estiver sendo pressionada fisicamente pelos dedos, silencia tudo com release natural
+      if (!held || held.size === 0) {
+        if (activeVI?.synth) {
+          try {
+            activeVI.synth.releaseAll();
+          } catch {}
+        }
+        if (pending) pending.clear();
+        return;
+      }
+
+      // 2. Se há teclas ainda seguradas nas mãos, silencia apenas as notas que já haviam sido soltas
+      if (pending && pending.size > 0 && activeVI?.synth) {
         pending.forEach((midiNote) => {
-          if (activeVI?.synth) {
+          if (!held.has(midiNote)) {
             const noteName = Tone.Frequency(midiNote, 'midi').toNote();
             try {
               activeVI.synth!.triggerRelease(noteName);
+              if ((activeVI.synth as any)._activeVoices) {
+                let guard = 0;
+                while (
+                  guard < 10 &&
+                  (activeVI.synth as any)._activeVoices.some((v: any) => v.midi === midiNote && !v.released)
+                ) {
+                  activeVI.synth!.triggerRelease(noteName);
+                  guard++;
+                }
+              }
             } catch {}
           }
         });
@@ -784,33 +834,68 @@ class VirtualInstrumentEngine {
 
   getMeterLevel(trackId: string): number {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.meter) return 0;
-    try {
-      const val = vi.meter.getValue();
-      const db = typeof val === 'number' ? val : -Infinity;
-      return Math.max(0, Math.min(1, (db + 60) / 60));
-    } catch {
-      return 0;
+    if (!vi) return 0;
+
+    let peak = 0;
+
+    // 1. AnalyserNode nativo de alta precisão (PCM de 60fps idêntico ao canal de áudio da DAW)
+    if (vi.analyserNode) {
+      try {
+        const binCount = vi.analyserNode.frequencyBinCount;
+        const data = new Uint8Array(binCount);
+        vi.analyserNode.getByteTimeDomainData(data);
+        for (let i = 0; i < binCount; i++) {
+          const val = Math.abs(data[i] - 128) / 128;
+          if (val > peak) peak = val;
+        }
+      } catch {}
     }
+
+    // 2. Leitura com suporte estéreo / array de Tone.Meter
+    if (vi.meter) {
+      try {
+        const val = vi.meter.getValue();
+        let meterVal = 0;
+        if (typeof val === 'number') {
+          meterVal = val;
+        } else if (Array.isArray(val) || (val && typeof (val as any).length === 'number')) {
+          const arr = val as ArrayLike<number>;
+          for (let i = 0; i < arr.length; i++) {
+            const item = arr[i];
+            if (typeof item === 'number' && item > meterVal) {
+              meterVal = item;
+            }
+          }
+        }
+
+        // Se o medidor estiver em decibéis negativos (-100dB a 0dB)
+        if (meterVal < 0 && meterVal >= -100) {
+          const linear = Math.pow(10, meterVal / 20);
+          if (linear > peak) peak = linear;
+        } else if (meterVal > peak) {
+          peak = meterVal;
+        }
+      } catch {}
+    }
+
+    return Math.max(0, Math.min(1, peak));
   }
 
   /**
    * Conecta a saída de áudio do instrumento virtual diretamente a um AudioNode (ex: bus de gravação isolado)
+   * Estabelece conexão ÚNICA com ganho unitário transparente, evitando sobreposição e distorção.
    */
   connectTrackAudioTo(trackId: string, destination: AudioNode): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi) return;
+    if (!vi || !vi.channel || !destination) return;
     try {
-      if (vi.channel) {
+      Tone.connect(vi.channel, destination);
+    } catch {
+      try {
         if (typeof (vi.channel as any).connect === 'function') {
           (vi.channel as any).connect(destination);
         }
-        if ((vi.channel as any).output && typeof (vi.channel as any).output.connect === 'function') {
-          (vi.channel as any).output.connect(destination);
-        }
-      }
-    } catch (e) {
-      console.warn(`[VirtualInstrumentEngine] Falha ao conectar áudio do instrumento da faixa ${trackId}:`, e);
+      } catch {}
     }
   }
 
@@ -819,15 +904,15 @@ class VirtualInstrumentEngine {
    */
   disconnectTrackAudioFrom(trackId: string, destination: AudioNode): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi) return;
+    if (!vi || !vi.channel) return;
     try {
-      if (vi.channel) {
-        if (typeof (vi.channel as any).disconnect === 'function') {
-          try { (vi.channel as any).disconnect(destination); } catch {}
-        }
-        if ((vi.channel as any).output && typeof (vi.channel as any).output.disconnect === 'function') {
-          try { (vi.channel as any).output.disconnect(destination); } catch {}
-        }
+      if (typeof (vi.channel as any).disconnect === 'function') {
+        try { (vi.channel as any).disconnect(destination); } catch {}
+      }
+    } catch {}
+    try {
+      if ((vi.channel as any).output && typeof (vi.channel as any).output.disconnect === 'function') {
+        try { (vi.channel as any).output.disconnect(destination); } catch {}
       }
     } catch {}
   }
@@ -836,9 +921,10 @@ class VirtualInstrumentEngine {
     const vi = this.activeInstruments.get(trackId);
     if (!vi) return;
 
-    // Clear sustain state for this track on unload
+    // Clear sustain state and held keys for this track on unload
     this.trackSustainMap.delete(trackId);
     this.pendingReleaseMap.delete(trackId);
+    this.physicallyHeldKeys.delete(trackId);
 
     try {
       if (vi.synth) {
@@ -857,6 +943,11 @@ class VirtualInstrumentEngine {
       if (vi.meter) {
         vi.meter.disconnect();
         vi.meter.dispose();
+      }
+      if (vi.analyserNode) {
+        try {
+          vi.analyserNode.disconnect();
+        } catch {}
       }
     } catch (err) {
       console.warn(`[VirtualInstrumentEngine] Erro ao descarregar instrumento da faixa ${trackId}:`, err);

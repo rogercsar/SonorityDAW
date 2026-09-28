@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Mic, Piano, Drum, Activity, X, Plus, FolderPlus, Folder, Layers } from 'lucide-react';
+import { Mic, Piano, Drum, Activity, X, Plus, FolderPlus, Folder, Layers, Film } from 'lucide-react';
 
 export interface AddTrackModalProps {
   isOpen: boolean;
@@ -9,6 +9,7 @@ export interface AddTrackModalProps {
   initialMode?: 'track' | 'group';
   selectedTrackIds?: string[];
   selectedTrackNames?: string[];
+  onOpenImportVideo?: () => void;
   onAddTrack: (trackConfig: {
     name: string;
     type: 'audio' | 'midi' | 'drums' | 'bass';
@@ -106,6 +107,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   initialMode,
   selectedTrackIds = [],
   selectedTrackNames = [],
+  onOpenImportVideo,
   onAddTrack,
   onCreateGroup,
 }) => {
@@ -351,6 +353,36 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Quick Action: Video Sync Track */}
+                {onOpenImportVideo && (
+                  <div className="pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenImportVideo();
+                      }}
+                      className="w-full bg-red-950/25 hover:bg-red-950/45 border border-red-500/30 hover:border-red-500/60 rounded-xl p-2.5 flex items-center justify-between text-left transition-all cursor-pointer group shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-7 h-7 rounded-lg bg-red-500/20 flex items-center justify-center shrink-0 text-red-400 group-hover:bg-red-500 group-hover:text-white transition-colors">
+                          <Film className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-zinc-100 group-hover:text-white flex items-center gap-1.5">
+                            Trilha de Vídeo Sincronizado (VS / YouTube / Local)
+                            <span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-red-900/80 text-red-300 border border-red-700/50">Novo</span>
+                          </div>
+                          <div className="text-[10px] text-zinc-400 group-hover:text-zinc-300">
+                            Vincule um arquivo .mp4 local ou link do YouTube com Master Clock
+                          </div>
+                        </div>
+                      </div>
+                      <Plus className="w-4 h-4 text-red-400 group-hover:scale-110 transition-transform mr-1" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Name Field */}

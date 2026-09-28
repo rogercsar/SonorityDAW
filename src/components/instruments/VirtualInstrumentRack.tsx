@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AudioTrack } from '../../types/daw';
 import {
   virtualInstrumentEngine,
@@ -89,6 +89,50 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [controllerMode, setControllerMode] = useState<'auto' | 'keys' | 'pads'>('auto');
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
+  const rackMeterCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Monitoramento de VU meter em tempo real a 60fps diretamente na barra superior do Rack
+  useEffect(() => {
+    let animId: number;
+    let decayLevel = 0;
+
+    const tick = () => {
+      const canvas = rackMeterCanvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const peak = virtualInstrumentEngine.getTrackPeak(track.id);
+          decayLevel = peak > 0 ? Math.max(peak, decayLevel * 0.85) : decayLevel * 0.85;
+          const smoothed = Math.min(1.0, Math.max(0, decayLevel));
+
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+          ctx.fillStyle = 'rgba(9, 9, 11, 0.8)';
+          ctx.fillRect(0, 0, w, h);
+
+          if (smoothed > 0.005) {
+            const barW = smoothed * w;
+            const grad = ctx.createLinearGradient(0, 0, w, 0);
+            grad.addColorStop(0, '#10b981');
+            grad.addColorStop(0.65, '#10b981');
+            grad.addColorStop(0.66, '#f59e0b');
+            grad.addColorStop(0.88, '#f59e0b');
+            grad.addColorStop(0.89, '#ef4444');
+            grad.addColorStop(1.0, '#ef4444');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, barW, h);
+          }
+        }
+      }
+      animId = requestAnimationFrame(tick);
+    };
+
+    animId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(animId);
+    };
+  }, [track.id]);
 
   // Sincroniza params quando muda activePreset
   useEffect(() => {
@@ -290,6 +334,17 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                   Virtual Instrument Rack
                 </span>
+                {/* VU Meter em tempo real do instrumento */}
+                <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/80 border border-zinc-800">
+                  <span className="text-[8px] font-mono font-bold text-zinc-500">VU</span>
+                  <canvas
+                    ref={rackMeterCanvasRef}
+                    width={48}
+                    height={7}
+                    className="rounded bg-zinc-900 border border-zinc-850"
+                    title="Volume de Saída em Tempo Real"
+                  />
+                </div>
               </div>
             </div>
           </div>

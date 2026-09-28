@@ -59,6 +59,10 @@ export class AudioEngine {
   private patchbayNodes: Map<string, GainNode> = new Map();
   // Mapa de vozes ativas isolado estritamente por trilha: trackId -> (midiNote -> voice)
   private activeMidiVoices: Map<string, Map<number, ActiveMidiVoice>> = new Map();
+  // Sustain Pedal (CC64) por trilha
+  private trackSustainMap: Map<string, boolean> = new Map();
+  private pendingMidiVoices: Map<string, Set<number>> = new Map();
+  private physicallyHeldMidiKeys: Map<string, Set<number>> = new Map();
   private noiseBuffer: AudioBuffer | null = null;
   private selectedTrackId: string | null = null;
 
@@ -68,6 +72,27 @@ export class AudioEngine {
 
   public getSelectedTrack(): string | null {
     return this.selectedTrackId;
+  }
+
+  public setSustain(trackId: string, active: boolean): void {
+    this.trackSustainMap.set(trackId, active);
+    if (!active) {
+      const pending = this.pendingMidiVoices.get(trackId);
+      const held = this.physicallyHeldMidiKeys.get(trackId);
+      if (!held || held.size === 0) {
+        this.allMidiNotesOff(trackId);
+        if (pending) pending.clear();
+        return;
+      }
+      if (pending && pending.size > 0) {
+        pending.forEach((note) => {
+          if (!held.has(note)) {
+            this.playMidiNoteOff(note, trackId);
+          }
+        });
+        pending.clear();
+      }
+    }
   }
   
   private isPlaying: boolean = false;
@@ -461,6 +486,12 @@ export class AudioEngine {
         analyserNode,
         activeSources: [],
       });
+
+      // Roteamento automático de Instrumento Virtual / VST se ativo nesta faixa
+      // Conecta unicamente ao inputNode da faixa (que por sua vez alimenta a Medusa e a cadeia de efeitos)
+      if (virtualInstrumentEngine.hasInstrument(track.id)) {
+        virtualInstrumentEngine.connectTrackAudioTo(track.id, inputNode);
+      }
     } catch (err) {
       console.warn(`[AudioEngine] Erro ao configurar canal ${track.id}:`, err);
     }
@@ -864,6 +895,10 @@ export class AudioEngine {
     return this.currentTime;
   }
 
+  public getIsPlaying(): boolean {
+    return this.isPlaying;
+  }
+
   public seek(time: number, tracks?: AudioTrack[]) {
     const wasPlaying = this.isPlaying;
     const tracksToPlay = tracks || this.lastPlayedTracks;
@@ -1210,9 +1245,20 @@ export class AudioEngine {
       bus.gain.value = 1.0;
       this.instrumentRecordingBus = bus;
 
+      // Limitador / compressor transparente de precisão de estúdio:
+      // Previne overflow e wrap-around digital no RecordRTC, garantindo áudio de alta definição e fidelidade idêntica ao som em tempo real
+      const recordingLimiter = ctx.createDynamicsCompressor();
+      recordingLimiter.threshold.setValueAtTime(-0.8, ctx.currentTime);
+      recordingLimiter.knee.setValueAtTime(3.0, ctx.currentTime);
+      recordingLimiter.ratio.setValueAtTime(20.0, ctx.currentTime);
+      recordingLimiter.attack.setValueAtTime(0.001, ctx.currentTime);
+      recordingLimiter.release.setValueAtTime(0.04, ctx.currentTime);
+
       const dest = ctx.createMediaStreamDestination();
       this.instrumentStreamDestination = dest;
-      bus.connect(dest);
+
+      bus.connect(recordingLimiter);
+      recordingLimiter.connect(dest);
 
       // Conecta o bus do instrumento diretamente ao Analyser da gravação ao vivo
       this.recordingAnalyser = ctx.createAnalyser();
@@ -1220,29 +1266,21 @@ export class AudioEngine {
       this.recordingAnalyser.smoothingTimeConstant = 0.2;
       bus.connect(this.recordingAnalyser);
 
-      // Conecta o instrumento virtual diretamente ao bus de gravação isolado
+      // Conecta o instrumento virtual de forma ÚNICA e isolada ao bus de gravação
       if (targetTrackId) {
-        // 1. Conecta o canal do VirtualInstrumentEngine diretamente
-        virtualInstrumentEngine.connectTrackAudioTo(targetTrackId, bus);
-
-        // 2. Conecta o pino da Medusa da pista (garante áudio de VSTs e samplers)
-        const medusaPin = this.getTrackMedusaPin(targetTrackId);
-        if (medusaPin) {
-          try {
-            medusaPin.connect(bus);
-          } catch (e) {
-            console.warn('[AudioEngine] Could not connect medusaPin to recording bus:', e);
-          }
-        }
-
-        // 3. Conecta o inputNode caso clips/stems estejam passando
-        const inputNode = this.getTrackInputNode(targetTrackId);
-        if (inputNode) {
-          try {
-            inputNode.connect(bus);
-            this.connectedTrackInputNode = inputNode;
-          } catch (e) {
-            console.warn('[AudioEngine] Could not connect track inputNode to recording bus:', e);
+        if (virtualInstrumentEngine.hasInstrument(targetTrackId)) {
+          // 1. Canal exclusivo do VirtualInstrumentEngine (samplers e synths dedicados)
+          virtualInstrumentEngine.connectTrackAudioTo(targetTrackId, bus);
+        } else {
+          // 2. Se não estiver no VirtualInstrumentEngine, conecta o inputNode da trilha
+          const inputNode = this.getTrackInputNode(targetTrackId);
+          if (inputNode) {
+            try {
+              inputNode.connect(bus);
+              this.connectedTrackInputNode = inputNode;
+            } catch (e) {
+              console.warn('[AudioEngine] Could not connect track inputNode to recording bus:', e);
+            }
           }
         }
       }
@@ -1792,6 +1830,15 @@ export class AudioEngine {
       this.activeMidiVoices.set(targetTrackId, trackVoices);
     }
 
+    // Registra tecla física pressionada e remove de pendências
+    let held = this.physicallyHeldMidiKeys.get(targetTrackId);
+    if (!held) {
+      held = new Set<number>();
+      this.physicallyHeldMidiKeys.set(targetTrackId, held);
+    }
+    held.add(note);
+    this.pendingMidiVoices.get(targetTrackId)?.delete(note);
+
     // Release existing voice for this note if still sounding on this specific track
     if (trackVoices.has(note)) {
       this.playMidiNoteOff(note, targetTrackId);
@@ -2277,11 +2324,14 @@ export class AudioEngine {
     voiceGain.connect(destination);
 
     // Se a DAW estiver gravando instrumento virtual nesta mesma trilha, conecta também ao canal gravador isolado
+    // (Apenas se o inputNode já não estiver conectado ao bus para evitar duplicações/somas redundantes)
     if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus && this.instrumentRecordingTrackId === targetTrackId) {
-      try {
-        voiceGain.connect(this.instrumentRecordingBus);
-      } catch (err) {
-        console.warn('Erro ao conectar voz de instrumento ao bus de gravação:', err);
+      if (this.connectedTrackInputNode !== destination) {
+        try {
+          voiceGain.connect(this.instrumentRecordingBus);
+        } catch (err) {
+          console.warn('Erro ao conectar voz de instrumento ao bus de gravação:', err);
+        }
       }
     }
 
@@ -2295,7 +2345,18 @@ export class AudioEngine {
   }
 
   public playMidiNoteOff(note: number, targetTrackId?: string) {
-    if (!this.ctx) return;
+    if (!this.ctx || !targetTrackId) return;
+
+    this.physicallyHeldMidiKeys.get(targetTrackId)?.delete(note);
+
+    // Se o pedal de sustain estiver ativo, adia a liberação da nota
+    if (this.trackSustainMap.get(targetTrackId) === true) {
+      if (!this.pendingMidiVoices.has(targetTrackId)) {
+        this.pendingMidiVoices.set(targetTrackId, new Set());
+      }
+      this.pendingMidiVoices.get(targetTrackId)!.add(note);
+      return;
+    }
 
     const stopVoice = (voice: ActiveMidiVoice) => {
       const ctx = this.ctx!;
@@ -2319,8 +2380,6 @@ export class AudioEngine {
         }
       }, (releaseTime + 0.08) * 1000);
     };
-
-    if (!targetTrackId) return;
 
     const trackVoices = this.activeMidiVoices.get(targetTrackId);
     if (trackVoices) {

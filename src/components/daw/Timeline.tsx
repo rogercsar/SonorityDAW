@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { AudioTrack, AudioClip, TrackGroup, TimelineMarker } from '../../types/daw';
+import { AudioTrack, AudioClip, TrackGroup, TimelineMarker, VideoTrackData } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
@@ -38,15 +38,20 @@ import {
   X,
   Layers,
   Bookmark,
-  Layout
+  Layout,
+  Film
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
+import { videoSyncEngine } from '../../services/videoSyncEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { Toolbar, LayoutMode } from './Toolbar';
+import { VideoSyncMonitor } from './VideoSyncMonitor';
+import { ImportVideoModal } from './ImportVideoModal';
+import { VideoTrackHeader, VideoTimelineLane } from './VideoTrackLane';
 
 export interface GroupInfo {
   id: string;
@@ -126,6 +131,9 @@ interface TimelineProps {
   onOpenCompanionScanner?: () => void;
   layoutMode?: LayoutMode;
   onChangeLayout?: (mode: LayoutMode) => void;
+  // ── Video Sync Props ──
+  videoTrack?: VideoTrackData;
+  onUpdateVideoTrack?: (updated: VideoTrackData | undefined) => void;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -211,8 +219,13 @@ export const Timeline: React.FC<TimelineProps> = ({
   onOpenCompanionScanner,
   layoutMode = 'standard',
   onChangeLayout,
+  videoTrack,
+  onUpdateVideoTrack,
 }) => {
   const { showAlert, showConfirm, showPrompt } = useDialog();
+
+  // ─── Video Sync Import Modal State ─────────────────────────────────────────
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
 
   // ─── Timeline Section Markers State ──────────────────────────────────────────
   const [internalMarkers, setInternalMarkers] = useState<TimelineMarker[]>(propMarkers);
@@ -681,6 +694,18 @@ export const Timeline: React.FC<TimelineProps> = ({
         }
       }
 
+      // Auto-follow: acompanha a posição do marcador na timeline durante a reprodução
+      if (audioEngine.getIsPlaying() && timelineContainerRef.current) {
+        const container = timelineContainerRef.current;
+        const scrollLeft = container.scrollLeft;
+        const clientWidth = container.clientWidth;
+        if (positionPx > scrollLeft + clientWidth - 60) {
+          container.scrollLeft = positionPx - 80;
+        } else if (positionPx < scrollLeft - 10) {
+          container.scrollLeft = Math.max(0, positionPx - 80);
+        }
+      }
+
       rafId = requestAnimationFrame(updateNeedles);
     };
 
@@ -705,7 +730,16 @@ export const Timeline: React.FC<TimelineProps> = ({
       timeDisplayRef.current.textContent =
         `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
     }
-  }, [currentTime]);
+
+    if (isPlaying && timelineContainerRef.current) {
+      const container = timelineContainerRef.current;
+      const scrollLeft = container.scrollLeft;
+      const clientWidth = container.clientWidth;
+      if (positionPx > scrollLeft + clientWidth - 60 || positionPx < scrollLeft) {
+        container.scrollLeft = Math.max(0, positionPx - 80);
+      }
+    }
+  }, [currentTime, isPlaying]);
 
 
   // Dragging Clips State
@@ -718,6 +752,20 @@ export const Timeline: React.FC<TimelineProps> = ({
   } | null>(null);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
+  const selectedClipIdsRef = useRef<Set<string>>(selectedClipIds);
+  selectedClipIdsRef.current = selectedClipIds;
+
+  // Marquee Selection com Botão Direito do Mouse
+  const [marqueeRect, setMarqueeRect] = useState<{
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+  } | null>(null);
+  const isRightDraggingRef = useRef(false);
+  const rightDragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const hasDraggedMarqueeRef = useRef(false);
 
   // Multi-track selection (Ctrl+A, Ctrl+Click, Shift+Click)
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
@@ -1170,6 +1218,71 @@ export const Timeline: React.FC<TimelineProps> = ({
     };
   }, [isScrubbing, onSeek]);
 
+  // Global mousemove/mouseup listeners for Right-Click Marquee Drag Selection
+  useEffect(() => {
+    const handleGlobalWindowMouseMove = (e: MouseEvent) => {
+      if (isRightDraggingRef.current && rightDragStartRef.current) {
+        const dx = e.clientX - rightDragStartRef.current.x;
+        const dy = e.clientY - rightDragStartRef.current.y;
+        if (!hasDraggedMarqueeRef.current && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+          hasDraggedMarqueeRef.current = true;
+        }
+        if (hasDraggedMarqueeRef.current) {
+          setMarqueeRect({
+            startX: rightDragStartRef.current.x,
+            startY: rightDragStartRef.current.y,
+            currentX: e.clientX,
+            currentY: e.clientY,
+          });
+        }
+      }
+    };
+
+    const handleGlobalWindowMouseUp = (e: MouseEvent) => {
+      if (isRightDraggingRef.current) {
+        isRightDraggingRef.current = false;
+        if (hasDraggedMarqueeRef.current && rightDragStartRef.current) {
+          const minX = Math.min(rightDragStartRef.current.x, e.clientX);
+          const maxX = Math.max(rightDragStartRef.current.x, e.clientX);
+          const minY = Math.min(rightDragStartRef.current.y, e.clientY);
+          const maxY = Math.max(rightDragStartRef.current.y, e.clientY);
+
+          const clipElements = document.querySelectorAll('.audio-clip-block[data-clip-id]');
+          const foundIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedClipIdsRef.current : []);
+
+          clipElements.forEach((el) => {
+            const rect = el.getBoundingClientRect();
+            const intersects = !(
+              rect.right < minX ||
+              rect.left > maxX ||
+              rect.bottom < minY ||
+              rect.top > maxY
+            );
+            if (intersects) {
+              const id = el.getAttribute('data-clip-id');
+              if (id) foundIds.add(id);
+            }
+          });
+
+          setSelectedClipIds(foundIds);
+          const firstId = Array.from(foundIds)[0] || null;
+          setSelectedClipId(firstId);
+        }
+        setMarqueeRect(null);
+        setTimeout(() => {
+          hasDraggedMarqueeRef.current = false;
+        }, 120);
+      }
+    };
+
+    window.addEventListener('mousemove', handleGlobalWindowMouseMove);
+    window.addEventListener('mouseup', handleGlobalWindowMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleGlobalWindowMouseMove);
+      window.removeEventListener('mouseup', handleGlobalWindowMouseUp);
+    };
+  }, []);
+
   // --- Measure Bars and Beats ---
   const secondsPerBeat = 60 / bpm;
   const beatsPerBar = 4;
@@ -1182,11 +1295,41 @@ export const Timeline: React.FC<TimelineProps> = ({
     clip: AudioClip,
     trackId: string
   ) => {
-    // Se clicou com botão direito, não arrastar para permitir abertura fluida do context menu
+    // Se clicou com botão direito, não arrastar para permitir marquee ou context menu
     if (e.button === 2) return;
     e.stopPropagation();
-    setSelectedClipId(clip.id);
-    onSelectTrack(trackId);
+
+    const isModifier = e.ctrlKey || e.metaKey;
+    if (isModifier) {
+      // Ctrl + clique esquerdo alterna seleção individual de clips
+      setSelectedClipIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(clip.id)) {
+          next.delete(clip.id);
+        } else {
+          next.add(clip.id);
+        }
+        if (clip.id === selectedClipId) {
+          const remaining = Array.from(next);
+          setSelectedClipId(remaining.length > 0 ? remaining[remaining.length - 1] : null);
+        } else {
+          setSelectedClipId(clip.id);
+        }
+        return next;
+      });
+      onSelectTrack(trackId);
+      return;
+    } else {
+      // Clique normal (sem Ctrl): se o clipe já não estava na seleção, define só ele
+      setSelectedClipIds((prev) => {
+        if (!prev.has(clip.id)) {
+          return new Set([clip.id]);
+        }
+        return prev;
+      });
+      setSelectedClipId(clip.id);
+      onSelectTrack(trackId);
+    }
 
     // Posiciona o marcador imediatamente onde o usuário clicou no bloco
     const clickTime = calculateTimeFromX(e.clientX);
@@ -1215,6 +1358,23 @@ export const Timeline: React.FC<TimelineProps> = ({
   );
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    // 1. Arrastar botão direito do mouse para seleção de itens em retângulo (Marquee)
+    if (isRightDraggingRef.current && rightDragStartRef.current) {
+      const dx = e.clientX - rightDragStartRef.current.x;
+      const dy = e.clientY - rightDragStartRef.current.y;
+      if (!hasDraggedMarqueeRef.current && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+        hasDraggedMarqueeRef.current = true;
+      }
+      if (hasDraggedMarqueeRef.current) {
+        setMarqueeRect({
+          startX: rightDragStartRef.current.x,
+          startY: rightDragStartRef.current.y,
+          currentX: e.clientX,
+          currentY: e.clientY,
+        });
+      }
+    }
+
     if (!draggingClip) return;
     const deltaX = e.clientX - draggingClip.startX;
     if (Math.abs(deltaX) > 2) {
@@ -1313,7 +1473,43 @@ export const Timeline: React.FC<TimelineProps> = ({
     onUpdateTrack({ ...track, clips: updatedClips });
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent) => {
+    // Finalização do arrasto de botão direito (Marquee Selection)
+    if (isRightDraggingRef.current) {
+      isRightDraggingRef.current = false;
+      if (hasDraggedMarqueeRef.current && rightDragStartRef.current) {
+        const minX = Math.min(rightDragStartRef.current.x, e.clientX);
+        const maxX = Math.max(rightDragStartRef.current.x, e.clientX);
+        const minY = Math.min(rightDragStartRef.current.y, e.clientY);
+        const maxY = Math.max(rightDragStartRef.current.y, e.clientY);
+
+        const clipElements = document.querySelectorAll('.audio-clip-block[data-clip-id]');
+        const foundIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedClipIdsRef.current : []);
+
+        clipElements.forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          const intersects = !(
+            rect.right < minX ||
+            rect.left > maxX ||
+            rect.bottom < minY ||
+            rect.top > maxY
+          );
+          if (intersects) {
+            const id = el.getAttribute('data-clip-id');
+            if (id) foundIds.add(id);
+          }
+        });
+
+        setSelectedClipIds(foundIds);
+        const firstId = Array.from(foundIds)[0] || null;
+        setSelectedClipId(firstId);
+      }
+      setMarqueeRect(null);
+      setTimeout(() => {
+        hasDraggedMarqueeRef.current = false;
+      }, 120);
+    }
+
     if (draggingClip?.hasMoved) {
       onCommitHistory?.();
     }
@@ -1534,8 +1730,30 @@ function sliceAudioBuffer(
     }
   };
 
-  // --- Tool: Delete selected clip ---
+  // --- Tool: Delete selected clip(s) ---
   const handleDeleteClip = useCallback(() => {
+    if (selectedClipIds.size > 1) {
+      showConfirm(
+        'Excluir Blocos de Áudio',
+        `Remover os ${selectedClipIds.size} clipes selecionados?`,
+        () => {
+          onCommitHistory?.();
+          const updatedTracks = tracks.map((track) => ({
+            ...track,
+            clips: track.clips.filter((c) => !selectedClipIds.has(c.id)),
+          }));
+          if (onUpdateTracks) {
+            onUpdateTracks(updatedTracks);
+          } else {
+            updatedTracks.forEach((t) => onUpdateTrack(t));
+          }
+          setSelectedClipIds(new Set());
+          setSelectedClipId(null);
+        }
+      );
+      return;
+    }
+
     if (!selectedClipId) return;
     for (const track of tracks) {
       const clip = track.clips.find((c) => c.id === selectedClipId);
@@ -1549,13 +1767,14 @@ function sliceAudioBuffer(
               ...track,
               clips: track.clips.filter((c) => c.id !== selectedClipId),
             });
+            setSelectedClipIds(new Set());
             setSelectedClipId(null);
           }
         );
         break;
       }
     }
-  }, [selectedClipId, tracks, onCommitHistory, onUpdateTrack, showConfirm]);
+  }, [selectedClipId, selectedClipIds, tracks, onCommitHistory, onUpdateTrack, onUpdateTracks, showConfirm]);
 
   // --- Tool: Copy selected clip to clipboard ---
   const handleCopyClip = useCallback(() => {
@@ -1578,6 +1797,7 @@ function sliceAudioBuffer(
         onCommitHistory?.();
         setClipboardClip({ clip, trackId: track.id });
         onUpdateTrack({ ...track, clips: track.clips.filter((c) => c.id !== selectedClipId) });
+        setSelectedClipIds(new Set());
         setSelectedClipId(null);
         break;
       }
@@ -1600,6 +1820,7 @@ function sliceAudioBuffer(
       trackId: targetTrack.id,
     };
     onUpdateTrack({ ...targetTrack, clips: [...targetTrack.clips, newClip] });
+    setSelectedClipIds(new Set([newClip.id]));
     setSelectedClipId(newClip.id);
   }, [clipboardClip, tracks, selectedTrackId, currentTime, onCommitHistory, onUpdateTrack]);
 
@@ -1617,6 +1838,7 @@ function sliceAudioBuffer(
           startTime: clip.startTime + clip.duration,
         };
         onUpdateTrack({ ...track, clips: [...track.clips, newClip] });
+        setSelectedClipIds(new Set([newClip.id]));
         setSelectedClipId(newClip.id);
         break;
       }
@@ -1663,7 +1885,7 @@ function sliceAudioBuffer(
           lastSelectedTrackIdRef.current = tracks[0].id;
         }
       } else if (!ctrl && (e.key === 'Delete' || e.key === 'Backspace')) {
-        if (selectedClipId) {
+        if (selectedClipId || selectedClipIds.size > 0) {
           e.preventDefault();
           handleDeleteClip();
         } else {
@@ -1721,6 +1943,7 @@ function sliceAudioBuffer(
         }
       } else if (e.key === 'Escape') {
         setSelectedClipId(null);
+        setSelectedClipIds(new Set());
         setSelectedTrackIds(new Set()); // limpar multi-seleção
       } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
@@ -1730,7 +1953,7 @@ function sliceAudioBuffer(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm, activeMarkers, onSeek]);
+  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedClipIds, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm, activeMarkers, onSeek]);
 
   // --- Audio Upload to Track ---
   const triggerAudioUpload = (trackId: string) => {
@@ -1790,6 +2013,11 @@ function sliceAudioBuffer(
   };
 
   const handleTimelineContextMenu = (e: React.MouseEvent) => {
+    if (hasDraggedMarqueeRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
 
@@ -1805,6 +2033,12 @@ function sliceAudioBuffer(
       let accumulatedHeight = isMetronomeActive ? 68 : 0;
       if (isMetronomeActive && relativeY >= 0 && relativeY < 68) {
         return; // Faixa dedicada do metrônomo (não é uma faixa comum de áudio)
+      }
+      if (videoTrack) {
+        if (relativeY >= accumulatedHeight && relativeY < accumulatedHeight + 54) {
+          return; // Faixa dedicada de vídeo
+        }
+        accumulatedHeight += 54;
       }
       for (const track of tracks) {
         const h = getTrackHeight(track.id);
@@ -1904,6 +2138,17 @@ function sliceAudioBuffer(
         }}
         showShortcuts={showShortcuts}
         onToggleShortcuts={() => setShowShortcuts((v) => !v)}
+        // Video Sync
+        onOpenVideoSync={() => {
+          if (videoTrack) {
+            onUpdateVideoTrack?.({ ...videoTrack, isVisible: !videoTrack.isVisible });
+          } else {
+            setIsVideoModalOpen(true);
+          }
+        }}
+        onOpenImportVideo={() => setIsVideoModalOpen(true)}
+        hasVideoTrack={Boolean(videoTrack)}
+        isVideoMonitorVisible={Boolean(videoTrack?.isVisible)}
       />
 
       {/* Main Timeline Viewport */}
@@ -2056,6 +2301,21 @@ function sliceAudioBuffer(
                   </div>
                 </div>
               </div>
+            )}
+
+            {/* Video Track Header (apenas se houver vídeo vinculado ao projeto) */}
+            {videoTrack && (
+              <VideoTrackHeader
+                videoTrack={videoTrack}
+                onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
+                onRemoveVideoTrack={() => {
+                  videoSyncEngine.setVideoTrack(null);
+                  onUpdateVideoTrack?.(undefined);
+                }}
+                onOpenImportModal={() => setIsVideoModalOpen(true)}
+                onToggleMonitorVisibility={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: !videoTrack.isVisible })}
+                height={54}
+              />
             )}
 
             {visualItems.map((item) => {
@@ -2288,6 +2548,19 @@ function sliceAudioBuffer(
           ref={timelineContainerRef}
           onScroll={handleTimelineScroll}
           onContextMenu={handleTimelineContextMenu}
+          onMouseDown={(e) => {
+            if (e.button === 2) {
+              isRightDraggingRef.current = true;
+              rightDragStartRef.current = { x: e.clientX, y: e.clientY };
+              hasDraggedMarqueeRef.current = false;
+            } else if (e.button === 0 && !e.ctrlKey && !e.metaKey) {
+              const target = e.target as HTMLElement;
+              if (!target.closest('.audio-clip-block') && !target.closest('button') && !target.closest('input')) {
+                setSelectedClipIds(new Set());
+                setSelectedClipId(null);
+              }
+            }
+          }}
           className="flex-1 flex flex-col overflow-auto relative bg-zinc-950"
         >
           {/* Time Ruler with Drag Scrubbing */}
@@ -2517,6 +2790,18 @@ function sliceAudioBuffer(
               </div>
             )}
 
+            {/* Video Sync Track Lane */}
+            {videoTrack && (
+              <VideoTimelineLane
+                videoTrack={videoTrack}
+                onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
+                onOpenMonitor={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: true })}
+                pixelsPerSecond={pixelsPerSecond}
+                timelineWidth={timelineWidth}
+                height={54}
+              />
+            )}
+
             {/* Track Rows & Group Lanes */}
             {visualItems.map((item) => {
               if (item.type === 'group-header') {
@@ -2614,20 +2899,26 @@ function sliceAudioBuffer(
                   {track.clips.map((clip) => {
                     const clipLeft = clip.startTime * pixelsPerSecond;
                     const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
-                    const isClipSelected = clip.id === selectedClipId;
+                    const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
 
                     return (
                       <div
                         key={clip.id}
+                        data-clip-id={clip.id}
                         onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
                         onContextMenu={(e) => {
+                          if (hasDraggedMarqueeRef.current) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            return;
+                          }
                           e.preventDefault();
                           e.stopPropagation();
                           handleOpenContextMenu(e, track);
                         }}
                         className={`audio-clip-block group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing border border-zinc-800/80 bg-zinc-900/50 backdrop-blur-sm shadow-md transition-all duration-150 select-none flex flex-col justify-between ${
                           isClipSelected
-                            ? 'ring-1 ring-zinc-400 border-zinc-500 shadow-lg brightness-105 z-20'
+                            ? 'ring-2 ring-indigo-400 border-indigo-400 shadow-xl brightness-110 z-20'
                             : 'hover:border-zinc-700/80 hover:shadow-lg'
                         }`}
                         style={{
@@ -2727,17 +3018,28 @@ function sliceAudioBuffer(
                     {takeClips.map((clip) => {
                       const clipLeft = clip.startTime * pixelsPerSecond;
                       const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
-                      const isClipSelected = clip.id === selectedClipId;
+                      const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
                       return (
                         <div
                           key={clip.id}
+                          data-clip-id={clip.id}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (e.ctrlKey || e.metaKey) {
+                              setSelectedClipIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(clip.id)) next.delete(clip.id);
+                                else next.add(clip.id);
+                                return next;
+                              });
+                            } else {
+                              setSelectedClipIds(new Set([clip.id]));
+                            }
                             setSelectedClipId(clip.id);
                             onSelectTrack(track.id);
                           }}
                           className={`audio-clip-block group absolute top-1 bottom-1 rounded border border-zinc-850 bg-zinc-900/70 px-2 flex items-center justify-between cursor-pointer transition-all shadow-xs ${
-                            isClipSelected ? 'border-zinc-400 ring-1 ring-zinc-500 bg-zinc-800 text-white z-20' : 'hover:border-zinc-700 text-zinc-300'
+                            isClipSelected ? 'border-indigo-400 ring-2 ring-indigo-400 bg-zinc-800 text-white z-20 brightness-110' : 'hover:border-zinc-700 text-zinc-300'
                           }`}
                           style={{
                             left: `${clipLeft}px`,
@@ -2917,6 +3219,7 @@ function sliceAudioBuffer(
         initialMode={addTrackModalMode}
         selectedTrackIds={Array.from(selectedTrackIds)}
         selectedTrackNames={tracks.filter((t) => selectedTrackIds.has(t.id)).map((t) => t.name)}
+        onOpenImportVideo={() => setIsVideoModalOpen(true)}
         onAddTrack={(config) => {
           onAddTrackWithPreset(config);
           if (config.groupId && config.groupName && onUpdateTrackGroups) {
@@ -3191,6 +3494,40 @@ function sliceAudioBuffer(
           </div>
         </div>
       )}
+
+      {/* Retângulo de Seleção em Bloco (Marquee Box com Botão Direito do Mouse) */}
+      {marqueeRect && (
+        <div
+          className="fixed pointer-events-none z-50 border-2 border-indigo-400 bg-indigo-500/20 rounded shadow-md backdrop-blur-[0.5px]"
+          style={{
+            left: `${Math.min(marqueeRect.startX, marqueeRect.currentX)}px`,
+            top: `${Math.min(marqueeRect.startY, marqueeRect.currentY)}px`,
+            width: `${Math.abs(marqueeRect.currentX - marqueeRect.startX)}px`,
+            height: `${Math.abs(marqueeRect.currentY - marqueeRect.startY)}px`,
+          }}
+        />
+      )}
+
+      {/* Video Sync Floating Monitor */}
+      {videoTrack && videoTrack.isVisible && (
+        <VideoSyncMonitor
+          videoTrack={videoTrack}
+          onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
+          onClose={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: false })}
+          currentTime={currentTime}
+        />
+      )}
+
+      {/* Video Import Modal */}
+      <ImportVideoModal
+        isOpen={isVideoModalOpen}
+        onClose={() => setIsVideoModalOpen(false)}
+        onImport={(vt) => {
+          onUpdateVideoTrack?.(vt);
+          videoSyncEngine.setVideoTrack(vt);
+        }}
+        currentVideoTrack={videoTrack}
+      />
     </div>
   );
 };

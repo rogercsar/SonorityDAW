@@ -146,6 +146,30 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Sustain Pedal Polarity Control */}
+      <div className="flex items-center justify-between p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-850 text-xs">
+        <div>
+          <span className="font-semibold text-zinc-300 block">Polaridade do Pedal de Sustain (CC64)</span>
+          <span className="text-[10px] text-zinc-500">Alterne se o som continuar embolando ao soltar o pedal físico</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const current = localStorage.getItem('sonority_sustain_inverted') === 'true';
+            localStorage.setItem('sonority_sustain_inverted', String(!current));
+            // Força re-render
+            setSelectedDevice((d) => d);
+          }}
+          className={`px-3 py-1 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+            localStorage.getItem('sonority_sustain_inverted') === 'true'
+              ? 'bg-amber-950/80 border-amber-700 text-amber-300'
+              : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:text-white'
+          }`}
+        >
+          {localStorage.getItem('sonority_sustain_inverted') === 'true' ? 'Invertido (Fechado)' : 'Padrão (Aberto)'}
+        </button>
+      </div>
     </div>
   );
 };

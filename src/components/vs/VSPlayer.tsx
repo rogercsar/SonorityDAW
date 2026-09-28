@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { VSProject, VSSubTrack } from '../../types/daw';
+import { VSProject, VSSubTrack, VideoTrackData } from '../../types/daw';
 import {
   Play, Pause, SkipForward, SkipBack, Square, Volume2,
   Music, ChevronLeft, Shuffle, Repeat, Settings, Layers,
-  Layout, ChevronDown, ChevronUp, Zap, VolumeX
+  Layout, ChevronDown, ChevronUp, Zap, VolumeX, Film, Plus, Eye, EyeOff
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
-import { getVSBufferCache, STEM_TYPE_CONFIG } from '../../services/vsProjectService';
+import { getVSBufferCache, setVSBufferCache, saveVSProject, STEM_TYPE_CONFIG } from '../../services/vsProjectService';
+import { videoSyncEngine } from '../../services/videoSyncEngine';
+import { VideoSyncMonitor } from '../daw/VideoSyncMonitor';
+import { ImportVideoModal } from '../daw/ImportVideoModal';
 
 interface VSPlayerProps {
   project: VSProject;
@@ -33,12 +36,76 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
   // Dynamic overrides for stems
   const [stemStates, setStemStates] = useState<Record<string, StemControlState>>({});
 
+  // Video Sync State
+  const [videoTrack, setVideoTrack] = useState<VideoTrackData | undefined>(project.videoTrack);
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+
   const animRef = useRef<number>(0);
   const startTimeRef = useRef<number>(0);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const gainRef = useRef<GainNode | null>(null);
   const stemGainsRef = useRef<Record<string, GainNode>>({});
+  const stemAnalysersRef = useRef<Record<string, AnalyserNode>>({});
   const ctx = audioEngine.getContext();
+
+  // Sincroniza configuração de vídeo com o motor de vídeo
+  useEffect(() => {
+    videoSyncEngine.setVideoTrack(videoTrack || null);
+  }, [videoTrack]);
+
+  // ── High-Performance 60fps VU Meter Loop para o Console de Stems ──
+  useEffect(() => {
+    let animId: number;
+    const decayMap = new Map<string, number>();
+    const dataArray = new Uint8Array(128);
+
+    const updateVUMeters = () => {
+      const canvases = document.querySelectorAll<HTMLCanvasElement>('canvas[data-vs-stem-meter]');
+      canvases.forEach((canvas) => {
+        const stemId = canvas.getAttribute('data-vs-stem-meter');
+        if (!stemId) return;
+        const ctx2d = canvas.getContext('2d');
+        if (!ctx2d) return;
+
+        let rawPeak = 0;
+        const analyser = stemAnalysersRef.current[stemId];
+        if (analyser && isPlaying) {
+          analyser.getByteTimeDomainData(dataArray);
+          for (let i = 0; i < dataArray.length; i++) {
+            const v = Math.abs(dataArray[i] - 128) / 128;
+            if (v > rawPeak) rawPeak = v;
+          }
+        }
+
+        const prev = decayMap.get(stemId) || 0;
+        const current = rawPeak > 0 ? Math.max(rawPeak, prev * 0.85) : prev * 0.85;
+        decayMap.set(stemId, current);
+
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx2d.clearRect(0, 0, w, h);
+        ctx2d.fillStyle = 'rgba(15, 15, 18, 0.85)';
+        ctx2d.fillRect(0, 0, w, h);
+
+        if (current > 0.005) {
+          const barH = current * h;
+          const yTop = h - barH;
+          const grad = ctx2d.createLinearGradient(0, 0, 0, h);
+          grad.addColorStop(0, '#ef4444');    // Vermelho (> -3dB)
+          grad.addColorStop(0.15, '#f59e0b'); // Laranja (-12dB a -3dB)
+          grad.addColorStop(0.40, '#10b981'); // Verde (< -12dB)
+          grad.addColorStop(1.0, '#10b981');
+          ctx2d.fillStyle = grad;
+          ctx2d.fillRect(0, yTop, w, barH);
+        }
+      });
+
+      animId = requestAnimationFrame(updateVUMeters);
+    };
+
+    animId = requestAnimationFrame(updateVUMeters);
+    return () => cancelAnimationFrame(animId);
+  }, [isPlaying]);
 
   const currentTrack = project.tracks[currentTrackIdx];
 
@@ -61,6 +128,39 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     }
   }, [currentTrack]);
 
+  // Carrega e decodifica AudioBuffers caso estejam referenciados por URL e não em memória
+  useEffect(() => {
+    if (!currentTrack) return;
+    const recoverBuffers = async () => {
+      if (currentTrack.isMultitrack && currentTrack.stems) {
+        for (const stem of currentTrack.stems) {
+          if (!stem.audioBuffer && !getVSBufferCache(stem.id) && stem.audioUrl) {
+            try {
+              const res = await fetch(stem.audioUrl);
+              const arrayBuf = await res.arrayBuffer();
+              const decoded = await ctx.decodeAudioData(arrayBuf);
+              setVSBufferCache(stem.id, decoded);
+              stem.audioBuffer = decoded;
+            } catch (err) {
+              console.warn(`[VSPlayer] Falha ao recuperar áudio de "${stem.name}":`, err);
+            }
+          }
+        }
+      } else if (!currentTrack.audioBuffer && !getVSBufferCache(currentTrack.id) && currentTrack.audioUrl) {
+        try {
+          const res = await fetch(currentTrack.audioUrl);
+          const arrayBuf = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arrayBuf);
+          setVSBufferCache(currentTrack.id, decoded);
+          currentTrack.audioBuffer = decoded;
+        } catch (err) {
+          console.warn(`[VSPlayer] Falha ao recuperar áudio de "${currentTrack.name}":`, err);
+        }
+      }
+    };
+    recoverBuffers();
+  }, [currentTrack, ctx]);
+
   // Build cumulative start times for sequential timeline
   const cumulativeStarts = project.tracks.reduce<number[]>((acc, t, i) => {
     acc.push(i === 0 ? 0 : acc[i - 1] + (project.tracks[i - 1].duration || 0));
@@ -75,9 +175,11 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     });
     sourcesRef.current = [];
     stemGainsRef.current = {};
+    stemAnalysersRef.current = {};
     cancelAnimationFrame(animRef.current);
     setIsPlaying(false);
     setCurrentTime(0);
+    videoSyncEngine.onDAWStop();
   }, []);
 
   const playTrack = useCallback((idx: number, startAt = 0) => {
@@ -91,6 +193,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     });
     sourcesRef.current = [];
     stemGainsRef.current = {};
+    stemAnalysersRef.current = {};
     cancelAnimationFrame(animRef.current);
 
     const track = project.tracks[idx];
@@ -120,13 +223,19 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
         stemGain.gain.value = currentStemState.isMuted ? 0 : currentStemState.volume;
         stemGainsRef.current[stem.id] = stemGain;
 
+        // Analisador dedicado para cada canal de stem
+        const stemAnalyser = ctx.createAnalyser();
+        stemAnalyser.fftSize = 128;
+        stemAnalysersRef.current[stem.id] = stemAnalyser;
+
         const stemPan = ctx.createStereoPanner();
         stemPan.pan.value = currentStemState.pan;
 
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(stemGain);
-        stemGain.connect(stemPan);
+        stemGain.connect(stemAnalyser);
+        stemAnalyser.connect(stemPan);
         stemPan.connect(masterGain);
         source.start(0, startAt);
         sources.push(source);
@@ -135,9 +244,19 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
       const buffer = track.audioBuffer || getVSBufferCache(track.id);
       if (buffer) {
         longestDuration = buffer.duration;
+        const trackGain = ctx.createGain();
+        trackGain.gain.value = masterVolume;
+        stemGainsRef.current[track.id] = trackGain;
+
+        const trackAnalyser = ctx.createAnalyser();
+        trackAnalyser.fftSize = 128;
+        stemAnalysersRef.current[track.id] = trackAnalyser;
+
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.connect(masterGain);
+        source.connect(trackGain);
+        trackGain.connect(trackAnalyser);
+        trackAnalyser.connect(masterGain);
         source.start(0, startAt);
         sources.push(source);
       }
@@ -149,16 +268,19 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     startTimeRef.current = ctx.currentTime - startAt;
     setCurrentTrackIdx(idx);
     setIsPlaying(true);
+    videoSyncEngine.onDAWPlay(startAt);
 
     const tick = () => {
       const elapsed = ctx.currentTime - startTimeRef.current;
       const clamped = Math.min(elapsed, longestDuration || elapsed);
       setCurrentTime(clamped);
+      videoSyncEngine.onDAWTick(clamped);
 
       if (elapsed >= longestDuration && longestDuration > 0) {
         cancelAnimationFrame(animRef.current);
         if (isRepeat) {
           playTrack(idx, 0);
+          videoSyncEngine.onDAWSeek(0, true);
         } else {
           const next = isShuffle
             ? Math.floor(Math.random() * project.tracks.length)
@@ -166,9 +288,11 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
           if (next >= 0) {
             setCurrentTrackIdx(next);
             playTrack(next, 0);
+            videoSyncEngine.onDAWSeek(0, true);
           } else {
             setIsPlaying(false);
             setCurrentTime(0);
+            videoSyncEngine.onDAWStop();
           }
         }
         return;
@@ -182,6 +306,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     const next = isShuffle
       ? Math.floor(Math.random() * project.tracks.length)
       : (currentTrackIdx + 1) % project.tracks.length;
+    videoSyncEngine.onDAWSeek(0, isPlaying);
     if (isPlaying) {
       playTrack(next, 0);
     } else {
@@ -191,6 +316,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
   }, [currentTrackIdx, isShuffle, isPlaying, project.tracks.length, playTrack]);
 
   const goPrev = useCallback(() => {
+    videoSyncEngine.onDAWSeek(0, isPlaying);
     if (currentTime > 3) {
       if (isPlaying) playTrack(currentTrackIdx, 0);
       else setCurrentTime(0);
@@ -208,8 +334,10 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
   const handlePlayPause = useCallback(() => {
     if (isPlaying) {
       stopPlayback();
+      videoSyncEngine.onDAWPause();
     } else {
       playTrack(currentTrackIdx, currentTime);
+      videoSyncEngine.onDAWPlay(currentTime);
     }
   }, [isPlaying, stopPlayback, playTrack, currentTrackIdx, currentTime]);
 
@@ -228,6 +356,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
       }
     }
 
+    videoSyncEngine.onDAWSeek(localTime, isPlaying);
     if (isPlaying) {
       playTrack(targetIdx, localTime);
     } else {
@@ -292,7 +421,37 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
           <h1 className="text-zinc-200 font-semibold text-xs truncate max-w-xs">{project.name}</h1>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {/* Botão Dedicado: Importar / Alterar Vídeo (sempre abre a janela de importação) */}
+          <button
+            type="button"
+            onClick={() => setIsVideoModalOpen(true)}
+            className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-all cursor-pointer bg-red-950/30 hover:bg-red-950/60 text-red-400 hover:text-red-300 border-red-500/40 hover:border-red-500/80 shadow-xs"
+            title="Importar novo vídeo (.mp4 local ou link do YouTube) para sincronizar com o projeto"
+          >
+            <Film size={14} className="text-red-500" />
+            <span>{videoTrack ? 'Alterar Vídeo' : 'Importar Vídeo'}</span>
+            <Plus size={11} className="text-red-400 ml-0.5" />
+          </button>
+
+          {/* Toggle do Monitor Flutuante de Vídeo */}
+          {videoTrack && (
+            <button
+              type="button"
+              onClick={() => setVideoTrack({ ...videoTrack, isVisible: !videoTrack.isVisible })}
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-all cursor-pointer ${
+                videoTrack.isVisible
+                  ? 'bg-zinc-900 text-zinc-100 border-zinc-700 shadow-xs'
+                  : 'bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+              }`}
+              title={videoTrack.isVisible ? 'Ocultar janela flutuante do vídeo' : 'Exibir janela flutuante do vídeo'}
+            >
+              {videoTrack.isVisible ? <Eye size={13} className="text-indigo-400" /> : <EyeOff size={13} />}
+              <span>{videoTrack.isVisible ? 'Monitor Aberto' : 'Ver Vídeo'}</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${videoTrack.isVisible ? 'bg-red-400 animate-pulse' : 'bg-zinc-500'}`} />
+            </button>
+          )}
+
           {onOpenInDAW && (
             <button
               type="button"
@@ -353,14 +512,24 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                     }`}
                   >
                     {isActive && isPlaying ? (
-                      <div className="flex items-end gap-0.5 w-3.5 h-3.5 shrink-0">
-                        {[0, 1, 2].map((b) => (
-                          <div
-                            key={b}
-                            className="w-1 bg-indigo-400 rounded-full animate-bounce"
-                            style={{ height: '100%', animationDelay: `${b * 120}ms`, animationDuration: '600ms' }}
-                          />
-                        ))}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <canvas
+                          data-vs-stem-meter={t.id}
+                          width={4}
+                          height={18}
+                          className="bg-zinc-950 rounded-xs flex-shrink-0 border border-zinc-800"
+                          style={{ width: '4px', height: '18px' }}
+                          title={`Sinal de Áudio: ${t.name}`}
+                        />
+                        <div className="flex items-end gap-0.5 w-2.5 h-3.5 shrink-0">
+                          {[0, 1].map((b) => (
+                            <div
+                              key={b}
+                              className="w-1 bg-indigo-400 rounded-full animate-bounce"
+                              style={{ height: '100%', animationDelay: `${b * 160}ms`, animationDuration: '600ms' }}
+                            />
+                          ))}
+                        </div>
                       </div>
                     ) : (
                       <span className="text-xs font-mono text-zinc-500 w-3.5 text-center shrink-0">{i + 1}</span>
@@ -409,6 +578,15 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                           <div key={stem.id} className="flex items-center gap-2 text-[10px] text-zinc-500 font-mono">
                             <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: cfg.color }} />
                             <span className="truncate flex-1 text-zinc-400">{stem.name}</span>
+                            {isActive && isPlaying && (
+                              <canvas
+                                data-vs-stem-meter={stem.id}
+                                width={3}
+                                height={12}
+                                className="bg-zinc-950 rounded-xs border border-zinc-800"
+                                style={{ width: '3px', height: '12px' }}
+                              />
+                            )}
                             <span>{formatTime(stem.duration || 0)}</span>
                           </div>
                         );
@@ -450,6 +628,26 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                   )}
                   {currentTrack.key && <span>• Tom: {currentTrack.key}</span>}
                 </div>
+
+                {/* Banner de Ação Rápida para Importar Vídeo */}
+                {!videoTrack && (
+                  <div className="mt-3 w-full bg-gradient-to-r from-red-950/20 via-zinc-900/40 to-red-950/20 border border-red-500/25 rounded-xl px-3.5 py-2 flex items-center justify-between shadow-xs">
+                    <div className="flex items-center gap-2">
+                      <Film size={14} className="text-red-400 shrink-0" />
+                      <span className="text-[11px] text-zinc-300">
+                        Sincronize uma guia de vídeo (.mp4 ou YouTube) com este playback
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsVideoModalOpen(true)}
+                      className="px-2.5 py-1 text-[11px] font-medium bg-red-600 hover:bg-red-500 text-white rounded-lg transition-colors flex items-center gap-1 shadow-sm cursor-pointer shrink-0"
+                    >
+                      <Plus size={11} />
+                      <span>Importar Vídeo</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* ─── Sequential Timeline ─── */}
@@ -620,8 +818,18 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                             </span>
                           </div>
 
-                          {/* Volume Slider Vertical / Fader */}
-                          <div className="flex flex-col items-center gap-1 h-24 justify-center">
+                          {/* Volume Slider Vertical / Fader + VU Meter em Tempo Real */}
+                          <div className="flex items-center justify-center gap-1.5 h-24 my-1">
+                            {/* Canvas VU Meter 60fps de Sinal Real da Stem */}
+                            <canvas
+                              data-vs-stem-meter={stem.id}
+                              width={6}
+                              height={80}
+                              className="bg-zinc-950 rounded-xs flex-shrink-0 border border-zinc-800/80 shadow-inner"
+                              style={{ width: '6px', height: '80px' }}
+                              title={`Nível de Áudio: ${stem.name}`}
+                            />
+
                             <input
                               type="range"
                               min={0}
@@ -631,6 +839,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                               disabled={state.isMuted}
                               onChange={(e) => handleStemVolumeChange(stem.id, Number(e.target.value))}
                               className="w-20 h-1 accent-indigo-500 cursor-pointer -rotate-90 origin-center my-8"
+                              title={`Volume ${stem.name}: ${Math.round(state.volume * 100)}%`}
                             />
                           </div>
 
@@ -663,12 +872,94 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                   </div>
                 </div>
               )}
+
+              {/* ─── Rack Inferior para Faixa Estéreo (Mixer Channel) ─── */}
+              {!currentTrack.isMultitrack && (
+                <div className="w-full pt-4 border-t border-zinc-900 flex flex-col items-center">
+                  <div className="flex items-center justify-between mb-2 px-1 w-full max-w-sm">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 font-semibold">
+                      Canal de Áudio Estéreo
+                    </span>
+                    <span className="text-[9px] font-mono text-zinc-500">
+                      Medidor de Nível em Tempo Real
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-center bg-zinc-900/40 border border-zinc-900 rounded-xl p-3 w-56 gap-3 select-none">
+                    <div className="flex items-center justify-center gap-2 h-24 my-1">
+                      {/* Canvas VU Meter 60fps da Trilha Estéreo */}
+                      <canvas
+                        data-vs-stem-meter={currentTrack.id}
+                        width={8}
+                        height={80}
+                        className="bg-zinc-950 rounded-xs flex-shrink-0 border border-zinc-800/80 shadow-inner"
+                        style={{ width: '8px', height: '80px' }}
+                        title={`Nível de Áudio: ${currentTrack.name}`}
+                      />
+                      <input
+                        type="range"
+                        min={0}
+                        max={1.5}
+                        step={0.05}
+                        value={masterVolume}
+                        onChange={(e) => setMasterVolume(Number(e.target.value))}
+                        className="w-20 h-1 accent-indigo-500 cursor-pointer -rotate-90 origin-center my-8"
+                        title={`Volume: ${Math.round(masterVolume * 100)}%`}
+                      />
+                    </div>
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <span className="text-[11px] font-bold text-zinc-200 truncate max-w-[100px] text-center" title={currentTrack.name}>
+                        {currentTrack.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-indigo-400">
+                        {Math.round(masterVolume * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMasterVolume(masterVolume > 0 ? 0 : 1)}
+                        className={`px-2.5 py-1 rounded-lg text-[9px] font-mono uppercase font-bold transition-all cursor-pointer ${
+                          masterVolume === 0
+                            ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30 shadow-xs'
+                            : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {masterVolume === 0 ? 'MUTED' : 'MUTE'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="text-zinc-500 text-xs font-mono my-auto">Nenhuma música no projeto</div>
           )}
         </div>
       </div>
+
+      {/* Video Sync Floating Monitor no Modo VS */}
+      {videoTrack && videoTrack.isVisible && (
+        <VideoSyncMonitor
+          videoTrack={videoTrack}
+          onUpdateVideoTrack={(vt) => {
+            setVideoTrack(vt);
+            saveVSProject({ ...project, videoTrack: vt });
+          }}
+          onClose={() => setVideoTrack({ ...videoTrack, isVisible: false })}
+          currentTime={currentTime}
+        />
+      )}
+
+      {/* Modal de Importação de Vídeo no Modo VS */}
+      <ImportVideoModal
+        isOpen={isVideoModalOpen}
+        onClose={() => setIsVideoModalOpen(false)}
+        onImport={(vt) => {
+          setVideoTrack(vt);
+          saveVSProject({ ...project, videoTrack: vt });
+          videoSyncEngine.setVideoTrack(vt);
+        }}
+        currentVideoTrack={videoTrack}
+      />
     </div>
   );
 }

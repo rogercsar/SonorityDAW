@@ -70,11 +70,11 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
     if (trackId) {
       const inputNode = audioEngine.getTrackInputNode(trackId);
       if (inputNode) {
-        try {
-          filter.connect(inputNode);
-        } catch {
-          Tone.connect(filter, inputNode);
-        }
+        try { Tone.connect(filter, inputNode); } catch { try { filter.connect(inputNode); } catch {} }
+      }
+      const medusaPin = audioEngine.getTrackMedusaPin(trackId);
+      if (medusaPin) {
+        try { Tone.connect(filter, medusaPin); } catch { try { filter.connect(medusaPin); } catch {} }
       }
     }
 
@@ -95,7 +95,7 @@ export const DynamicInstrumentModal: React.FC<DynamicInstrumentModalProps> = ({
       poly.dispose();
       filter.dispose();
     };
-  }, []);
+  }, [trackId]);
 
   // Altera o valor de um controle dinâmico (Knob, Slider, Toggle)
   const handleControlChange = useCallback(

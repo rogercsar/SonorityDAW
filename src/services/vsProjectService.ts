@@ -260,6 +260,7 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
     duration: Math.max(64, Math.ceil(maxTimelineDuration)),
     projectMode: 'vs',
     trackGroups,
+    videoTrack: vsProject.videoTrack,
     tracks: dawTracks.length > 0 ? dawTracks : [
       {
         id: `track-${Date.now()}-1`,

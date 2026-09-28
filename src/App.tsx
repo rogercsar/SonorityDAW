@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
 import { audioEngine } from './services/audioEngine';
+import { videoSyncEngine } from './services/videoSyncEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
 import { convertVSProjectToDAW } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
@@ -30,9 +31,10 @@ import { userInstrumentsService } from './services/userInstrumentsService';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
 import { companionService } from './services/companionService';
+import { TelaoView } from './components/daw/TelaoView';
 
 // Navigation view type
-type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile';
+type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile' | 'telao';
 
 export const isDesktopApp = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -52,6 +54,13 @@ export function App() {
 
   const [currentView, setCurrentView] = useState<AppView>(() => {
     try {
+      if (typeof window !== 'undefined') {
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('view') === 'telao' || window.location.hash.includes('telao')) {
+          return 'telao';
+        }
+      }
+
       const isDesktopEnv = isDesktopApp();
       const storedUser = localStorage.getItem('sonority_user');
       const storedView = localStorage.getItem('sonority_current_view') as AppView;
@@ -71,6 +80,24 @@ export function App() {
       return 'landing';
     }
   });
+
+  // Listener para troca de rota via URL direta (ex: telão)
+  useEffect(() => {
+    const handleUrlChange = () => {
+      if (typeof window === 'undefined') return;
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('view') === 'telao' || window.location.hash.includes('telao')) {
+        setCurrentView('telao');
+      }
+    };
+
+    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('hashchange', handleUrlChange);
+    return () => {
+      window.removeEventListener('popstate', handleUrlChange);
+      window.removeEventListener('hashchange', handleUrlChange);
+    };
+  }, []);
 
   // ─── Auth ────────────────────────────────────────────────────────────────────
   const [user, setUser] = useState<any>(() => {
@@ -200,6 +227,11 @@ export function App() {
       const armedTracks = project.tracks.filter((t) => t.isArmed);
       const anyTrackArmed = armedTracks.length > 0;
 
+      // Se nenhuma trilha estiver armada para gravação e o Rack de Instrumentos não estiver aberto: silêncio total
+      if (!anyTrackArmed && !activeVITrack) {
+        return;
+      }
+
       project.tracks.forEach(async (track) => {
         // 1. Verificação estrita de correspondência de dispositivo MIDI
         const targetDevice = track.midiInputDeviceId || 'all';
@@ -211,13 +243,17 @@ export function App() {
         if (!isDeviceMatch) return;
 
         // 2. Foco / Armamento de gravação:
-        // Se houver qualquer trilha armada na DAW, APENAS as trilhas armadas recebem entrada MIDI.
-        // Se NENHUMA trilha estiver armada, a trilha selecionada em foco recebe entrada.
+        // Apenas trilhas explicitamente armadas para gravação (isArmed), ou a trilha com o Rack VI aberto no momento,
+        // podem receber notas MIDI.
         const isTrackActiveForInput = anyTrackArmed
           ? track.isArmed
-          : track.id === selectedTrackId;
+          : activeVITrack?.id === track.id;
 
         if (!isTrackActiveForInput) return;
+
+        // Se a faixa não tiver instrumento virtual ou preset configurado (ex: faixa pura de áudio), não toca sons
+        const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
+        if (!hasInstrument) return;
 
         // Se a faixa estiver mutada, silêncio absoluto
         if (track.isMuted) return;
@@ -253,7 +289,7 @@ export function App() {
             guitar: 'guitar-pluck',
             drums: 'snare-808',
           };
-          presetId = mapping[track.instrument] || 'moog-lead';
+          presetId = mapping[track.instrument];
         }
 
         if (presetId) {
@@ -278,18 +314,23 @@ export function App() {
           return;
         }
 
-        // Fallback para instrumento polifônico nativo da faixa (ou piano se nenhum instrumento estiver configurado)
-        const instrument = track.instrument ?? 'piano';
-        audioEngine.playMidiNoteOn(note, velocity, track.id, instrument);
+        // Apenas toca se a faixa tiver um instrumento explicitamente configurado (sem fallback automático para piano em pistas puras de áudio)
+        if (track.instrument) {
+          audioEngine.playMidiNoteOn(note, velocity, track.id, track.instrument);
+        }
       });
     },
-    [project.tracks, selectedTrackId]
+    [project.tracks, activeVITrack]
   );
 
   const handleMidiNoteOff = useCallback(
     (note: number, deviceId?: string) => {
       const armedTracks = project.tracks.filter((t) => t.isArmed);
       const anyTrackArmed = armedTracks.length > 0;
+
+      if (!anyTrackArmed && !activeVITrack) {
+        return;
+      }
 
       project.tracks.forEach((track) => {
         const targetDevice = track.midiInputDeviceId || 'all';
@@ -302,9 +343,12 @@ export function App() {
 
         const isTrackActiveForInput = anyTrackArmed
           ? track.isArmed
-          : track.id === selectedTrackId;
+          : activeVITrack?.id === track.id;
 
         if (!isTrackActiveForInput) return;
+
+        const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
+        if (!hasInstrument) return;
 
         // Finaliza nota no motor nativo de hardware
         companionService.sendNativeMidiNoteOff(note, track.id);
@@ -314,10 +358,12 @@ export function App() {
           virtualInstrumentEngine.triggerMidiNoteOff(track.id, note);
           return;
         }
-        audioEngine.playMidiNoteOff(note, track.id);
+        if (track.instrument) {
+          audioEngine.playMidiNoteOff(note, track.id);
+        }
       });
     },
-    [project.tracks, selectedTrackId]
+    [project.tracks, activeVITrack]
   );
 
   const handleMidiPitchBend = useCallback(
@@ -506,6 +552,11 @@ export function App() {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
 
+  // Sincroniza configuração de vídeo com o motor Master Clock
+  useEffect(() => {
+    videoSyncEngine.setVideoTrack(project.videoTrack || null);
+  }, [project.videoTrack]);
+
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
@@ -577,6 +628,7 @@ export function App() {
 
   const handlePlay = useCallback(() => {
     audioEngine.play(project.tracks);
+    videoSyncEngine.onDAWPlay(audioEngine.getCurrentTime());
     setIsPlaying(true);
   }, [project.tracks]);
 
@@ -593,6 +645,7 @@ export function App() {
     if (isRecordingRef.current) {
       await stopAndSaveRecording();
     }
+    videoSyncEngine.onDAWPause();
     audioEngine.pause();
     setIsPlaying(false);
   }, [cancelCountIn, stopAndSaveRecording]);
@@ -602,6 +655,7 @@ export function App() {
     if (isRecordingRef.current) {
       await stopAndSaveRecording();
     }
+    videoSyncEngine.onDAWStop();
     audioEngine.stop();
     setIsPlaying(false);
     setCurrentTime(0);
@@ -625,9 +679,10 @@ export function App() {
   const handleSeek = useCallback(
     (time: number) => {
       audioEngine.seek(time, project.tracks);
+      videoSyncEngine.onDAWSeek(time, isPlaying);
       setCurrentTime(time);
     },
-    [project.tracks]
+    [project.tracks, isPlaying]
   );
 
   const handleToggleMetronome = () => {
@@ -1091,9 +1146,22 @@ export function App() {
   };
 
   const handleDeleteProjectFromList = async (projectId: string) => {
+    // 1. Atualização otimista imediata na UI
+    setSavedProjectsList((prev) => prev.filter((p) => p.id !== projectId && p.name !== projectId));
+
+    // 2. Se o projeto apagado for o atualmente carregado no estúdio, restaura o projeto demo
+    if (project.id === projectId || project.name === projectId) {
+      setProject(getDefaultDemoProject());
+    }
+
+    // 3. Persiste a exclusão no storage e Supabase
     await deleteProject(projectId);
-    const updated = await loadUserProjects();
-    setSavedProjectsList(updated);
+
+    // 4. Sincroniza lista final
+    try {
+      const updated = await loadUserProjects();
+      setSavedProjectsList(updated);
+    } catch {}
   };
 
   const handleRenameProjectFromList = async (projectId: string, newName: string) => {
@@ -1323,6 +1391,22 @@ export function App() {
     );
   }
 
+  // Telão / Segunda Tela / Projetor
+  if (currentView === 'telao') {
+    return (
+      <TelaoView
+        onBackToStudio={() => {
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('view');
+            window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
+          } catch {}
+          setCurrentView('studio');
+        }}
+      />
+    );
+  }
+
   // User Profile
   if (currentView === 'profile') {
     return (
@@ -1401,7 +1485,7 @@ export function App() {
 
   return (
     <div
-      className={`h-dvh w-screen flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${audioSettings.theme === 'light'
+      className={`h-full w-full max-h-screen max-w-full flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${audioSettings.theme === 'light'
           ? 'theme-light'
           : audioSettings.theme === 'cyberpunk'
             ? 'theme-cyberpunk'
@@ -1466,6 +1550,8 @@ export function App() {
           onToggleMetronome={handleToggleMetronome}
           isGridVisible={isGridVisible}
           onToggleGrid={() => setIsGridVisible((v) => !v)}
+          videoTrack={project.videoTrack}
+          onUpdateVideoTrack={(vt) => setProject((prev) => ({ ...prev, videoTrack: vt }))}
           leftPanel={
             layoutMode === 'split-wings' && isMixerOpen ? (
               <div className="w-56 flex-shrink-0 border-r border-zinc-900 overflow-hidden flex flex-col bg-zinc-950">
