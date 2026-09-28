@@ -327,7 +327,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             : 'Já possui cadastro? Clique para entrar'}
         </button>
 
-        <div className="pt-1 border-t border-neutral-800/80">
+        {/*<div className="pt-1 border-t border-neutral-800/80">
           <button
             type="button"
             onClick={() => {
@@ -346,7 +346,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           >
             Continuar sem login (Modo Convidado / Offline)
           </button>
-        </div>
+        </div>*/}
       </div>
     </form>
   );
@@ -385,22 +385,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <button
               type="button"
               onClick={() => navigateTo('login')}
-              className={`py-2 text-xs font-semibold rounded-lg transition-all ${
-                screen === 'login'
+              className={`py-2 text-xs font-semibold rounded-lg transition-all ${screen === 'login'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                   : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-              }`}
+                }`}
             >
               Entrar (Login)
             </button>
             <button
               type="button"
               onClick={() => navigateTo('register')}
-              className={`py-2 text-xs font-semibold rounded-lg transition-all ${
-                screen === 'register'
+              className={`py-2 text-xs font-semibold rounded-lg transition-all ${screen === 'register'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                   : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-              }`}
+                }`}
             >
               Criar Conta (Cadastro)
             </button>

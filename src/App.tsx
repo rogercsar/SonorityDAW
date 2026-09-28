@@ -501,6 +501,7 @@ export function App() {
 
   // ─── Transport & Recording Control ───────────────────────────────────────────
   const isRecordingRef = useRef(isRecording);
+  const recordingTrackIdRef = useRef<string | null>(null);
   useEffect(() => {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
@@ -515,14 +516,18 @@ export function App() {
       isRecordingRef.current = false;
       setRecordingStartTime(null);
       recordingStartTimeRef.current = null;
-      const targetTrack = project.tracks.find((t) => t.isArmed) || project.tracks[0];
+      const targetTrack =
+        (recordingTrackIdRef.current ? project.tracks.find((t) => t.id === recordingTrackIdRef.current) : null) ||
+        project.tracks.find((t) => t.isArmed) ||
+        project.tracks[0];
+      recordingTrackIdRef.current = null;
       if (targetTrack) {
         const peaks = audioEngine.extractPeaks(buffer);
         const takeIndex = ((targetTrack.takes?.length || 0) + 1).toString().padStart(2, '0');
         const now = new Date();
         const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
-        const clipTitle = targetTrack.instrument
-          ? `rec_${targetTrack.instrument}_take_${takeIndex}.wav`
+        const clipTitle = targetTrack.instrument || targetTrack.viPresetId
+          ? `rec_${targetTrack.viPresetId || targetTrack.instrument}_take_${takeIndex}.wav`
           : `audio_take_${takeIndex}_${timeTag}.wav`;
 
         const newClip: AudioClip = {
@@ -647,7 +652,13 @@ export function App() {
       recordingStartTimeRef.current = recStart;
       setRecordingStartTime(recStart);
 
-      const isInstrumentTrack = Boolean(armedTrack?.instrument || armedTrack?.viPresetId);
+      const isInstrumentTrack = Boolean(
+        armedTrack?.instrument ||
+        armedTrack?.viPresetId ||
+        (armedTrack && virtualInstrumentEngine.hasInstrument(armedTrack.id))
+      );
+      recordingTrackIdRef.current = armedTrack?.id || null;
+
       const recResult = await audioEngine.startRecording(
         armedTrack?.inputDeviceId,
         armedTrack?.id,

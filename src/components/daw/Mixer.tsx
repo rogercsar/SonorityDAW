@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
+import { virtualInstrumentEngine } from '../../services/virtualInstrumentEngine';
 import {
   Sliders,
   Volume2,
@@ -151,8 +152,7 @@ export const Mixer: React.FC<MixerProps> = ({
         const w = canvas.width;
         const h = canvas.height;
 
-        // 1. Coleta EXCLUSIVA do nó de saída isolado da trilha (post-fader / post-gain)
-        // Elimina qualquer leitura de inputAnalyser global/estático que pudesse vazar sinal
+        // 1. Coleta do nó de saída isolado da trilha (post-fader / post-gain) + Instrumentos Virtuais
         let rawPeak = 0;
         const analyser = audioEngine.getTrackNodes(trackId)?.analyserNode || audioEngine.getTrackAnalyser(trackId);
         if (analyser) {
@@ -167,6 +167,12 @@ export const Mixer: React.FC<MixerProps> = ({
             if (v > rawPeak) rawPeak = v;
           }
         }
+
+        // Captura picos de volume de instrumentos virtuais (scanned instruments / Tone.js) e entradas em tempo real
+        const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
+        if (viPeak > rawPeak) rawPeak = viPeak;
+        const enginePeak = audioEngine.getTrackPeak(trackId);
+        if (enginePeak > rawPeak) rawPeak = enginePeak;
 
         // 2. Smooth Decay de 0.85 para caimento suave de pico por frame
         const prevLevel = trackDecayMap.get(trackId) || 0;

@@ -40,7 +40,7 @@ export interface ActiveVI {
   id: string;
   trackId: string;
   preset: VIPreset;
-  synth: Tone.Sampler | null;
+  synth: any;
   filter?: Tone.Filter | null;
   params: Record<string, number | string | boolean>;
   channel: Tone.Channel;
@@ -50,13 +50,40 @@ export interface ActiveVI {
 /** Converte um registro de instrumento do usuário/SoundFont em um VIPreset da engine */
 export function convertUserInstrumentToPreset(inst: UserInstrumentRecord): VIPreset {
   const isSoundfont = inst.format === 'soundfont';
-  const type: VIType = isSoundfont ? 'wavetable' : 'sampler';
+  const nameLower = (inst.name || '').toLowerCase();
+  const catLower = (inst.category || '').toLowerCase();
+
+  let category: string = 'Instrumentos Reais';
+  let icon = '🎹';
+  let type: VIType = isSoundfont ? 'wavetable' : 'sampler';
+
+  if (catLower.includes('drum') || catLower.includes('percuss') || nameLower.includes('808') || nameLower.includes('drum') || nameLower.includes('kit')) {
+    category = 'Percussão';
+    icon = '🥁';
+    type = 'sampler';
+  } else if (catLower.includes('bass') || catLower.includes('grave') || nameLower.includes('bass') || nameLower.includes('sub')) {
+    category = 'Grave';
+    icon = '🔉';
+    type = 'sampler';
+  } else if (catLower.includes('synth') || catLower.includes('lead') || nameLower.includes('synth') || nameLower.includes('vital') || nameLower.includes('moog') || nameLower.includes('lead')) {
+    category = 'Wavetable';
+    icon = '⚡';
+    type = 'wavetable';
+  } else if (catLower.includes('pad') || catLower.includes('atmosfera') || nameLower.includes('pad') || nameLower.includes('lush')) {
+    category = 'Atmosfera';
+    icon = '🌊';
+    type = 'sampler';
+  } else if (isSoundfont || nameLower.includes('soundfont')) {
+    category = 'SoundFonts';
+    icon = '🎻';
+    type = 'wavetable';
+  }
 
   const params: Record<string, number | string | boolean> = {
-    cutoff: 14000,
-    resonance: 1.0,
-    attack: 0.01,
-    release: 0.6,
+    cutoff: category === 'Grave' ? 800 : category === 'Wavetable' ? 8500 : 14000,
+    resonance: category === 'Grave' ? 2.0 : category === 'Wavetable' ? 2.2 : 1.0,
+    attack: category === 'Atmosfera' ? 0.3 : 0.01,
+    release: category === 'Atmosfera' ? 1.2 : category === 'Grave' ? 0.45 : 0.6,
   };
 
   if (Array.isArray(inst.parameters)) {
@@ -69,11 +96,11 @@ export function convertUserInstrumentToPreset(inst: UserInstrumentRecord): VIPre
   return {
     id: inst.id,
     name: inst.name,
-    icon: isSoundfont ? '🎹' : inst.category === 'drums' ? '🥁' : '🎻',
-    category: isSoundfont ? 'SoundFonts' : inst.category === 'drums' ? 'Bateria' : 'Instrumentos Reais',
+    icon,
+    category,
     description: `${inst.vendor || 'VST Local'} • ${inst.format.toUpperCase()} (${inst.parameters?.length || 0} controles)`,
     type,
-    color: '#8b5cf6',
+    color: category === 'Grave' ? '#10b981' : category === 'Percussão' ? '#ef4444' : category === 'Wavetable' ? '#f59e0b' : '#8b5cf6',
     params,
     sampleMap: inst.storage_url ? { C4: inst.storage_url } : undefined,
   };
@@ -264,6 +291,127 @@ export const VI_PARAMETER_DEFS: Record<VIType, VIParameter[]> = {
   ],
 };
 
+// ─── Motores de Síntese Especializados para Instrumentos Virtuais ─────────────
+
+class DrumKitSynthWrapper {
+  private kick: Tone.MembraneSynth;
+  private snare: Tone.PolySynth<any>;
+  private hat: Tone.MetalSynth;
+  private tom: Tone.MembraneSynth;
+  public output: Tone.Gain;
+
+  constructor(_params?: Record<string, any>) {
+    this.output = new Tone.Gain(1.8);
+    this.kick = new Tone.MembraneSynth({
+      pitchDecay: 0.04,
+      octaves: 5,
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.001, decay: 0.35, sustain: 0.01, release: 0.35 },
+    }).connect(this.output);
+
+    this.snare = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.001, decay: 0.16, sustain: 0, release: 0.16 },
+    }).connect(this.output);
+
+    this.hat = new Tone.MetalSynth({
+      envelope: { attack: 0.001, decay: 0.06, release: 0.06 },
+      harmonicity: 4.8,
+      modulationIndex: 28,
+      resonance: 3500,
+      octaves: 1.5,
+    }).connect(this.output);
+    try {
+      this.hat.frequency.value = 240;
+    } catch {}
+
+    this.tom = new Tone.MembraneSynth({
+      pitchDecay: 0.04,
+      octaves: 3.5,
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.001, decay: 0.28, sustain: 0, release: 0.28 },
+    }).connect(this.output);
+  }
+
+  triggerAttack(noteName: string, time?: any, velocity?: number) {
+    const midi = Tone.Frequency(noteName).toMidi();
+    const vel = velocity ?? 1;
+    const t = time ?? Tone.now();
+    const mod = midi % 12;
+    if (mod === 0 || mod === 1) {
+      this.kick.triggerAttackRelease('C1', '8n', t, vel);
+    } else if (mod === 2 || mod === 3) {
+      this.snare.triggerAttackRelease('G3', '16n', t, vel);
+    } else if (mod === 6 || mod === 8 || mod === 10) {
+      this.hat.triggerAttackRelease('16n', t, vel * 0.85);
+    } else {
+      this.tom.triggerAttackRelease(noteName, '8n', t, vel);
+    }
+  }
+
+  triggerRelease(_noteName: string) {}
+  releaseAll() {}
+  connect(dest: any) { this.output.connect(dest); return this; }
+  disconnect(dest?: any) {
+    try { this.output.disconnect(dest); } catch {}
+    return this;
+  }
+  dispose() {
+    try { this.kick.dispose(); } catch {}
+    try { this.snare.dispose(); } catch {}
+    try { this.hat.dispose(); } catch {}
+    try { this.tom.dispose(); } catch {}
+    try { this.output.dispose(); } catch {}
+  }
+}
+
+function createSubBassSynth(params: Record<string, any>) {
+  return new Tone.PolySynth(Tone.MonoSynth, {
+    oscillator: { type: 'triangle' },
+    envelope: {
+      attack: Math.max(0.002, Number(params.attack) || 0.006),
+      decay: 0.35,
+      sustain: 0.75,
+      release: Math.max(0.05, Number(params.release) || 0.45),
+    },
+    filterEnvelope: {
+      attack: 0.005,
+      decay: 0.25,
+      sustain: 0.4,
+      release: 0.45,
+      baseFrequency: 45,
+      octaves: 3.5,
+    },
+    volume: 2,
+  });
+}
+
+function createWavetableSynth(params: Record<string, any>) {
+  return new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: 'sawtooth8' },
+    envelope: {
+      attack: Math.max(0.002, Number(params.attack) || 0.01),
+      decay: 0.25,
+      sustain: 0.65,
+      release: Math.max(0.05, Number(params.release) || 0.35),
+    },
+    volume: 1,
+  });
+}
+
+function createPadSynth(params: Record<string, any>) {
+  return new Tone.PolySynth(Tone.Synth, {
+    oscillator: { type: 'fatsawtooth', count: 3, spread: 25 },
+    envelope: {
+      attack: Math.max(0.08, Number(params.attack) || 0.3),
+      decay: 0.6,
+      sustain: 0.8,
+      release: Math.max(0.2, Number(params.release) || 1.2),
+    },
+    volume: 2,
+  });
+}
+
 // ─── Engine ──────────────────────────────────────────────────────────────────
 
 class VirtualInstrumentEngine {
@@ -310,9 +458,6 @@ class VirtualInstrumentEngine {
           if ((Tone.getDestination() as any).output) {
             try { (Tone.getDestination() as any).output.disconnect(); } catch {}
           }
-          try {
-            (Tone.getContext() as any).destination = null; 
-          } catch {}
         } catch (e) {
           // destination muted
         }
@@ -322,7 +467,7 @@ class VirtualInstrumentEngine {
   }
 
   /**
-   * Inicializa estritamente Samplers reais ou SoundFonts por ID de trilha
+   * Inicializa Samplers reais ou Sintetizadores dedicados por ID de trilha
    */
   async loadInstrument(
     trackId: string,
@@ -352,23 +497,28 @@ class VirtualInstrumentEngine {
         try { (meter as any).output.disconnect(); } catch {}
       }
     } catch {}
+    channel.connect(meter);
 
-    // Conexão exclusiva com o pino da Medusa da faixa
+    // Conexão exclusiva com o pino da Medusa e nó de entrada da faixa
     const medusaPin = audioEngine.getTrackMedusaPin(trackId);
     if (medusaPin && channel) {
-      channel.disconnect();
-      if (channel.output) {
-        try { (channel.output as any).disconnect(); } catch {}
-      }
-      channel.connect(meter);
       if (channel.output && typeof (channel.output as any).connect === 'function') {
-        (channel.output as any).connect(medusaPin);
+        try { (channel.output as any).connect(medusaPin); } catch {}
       } else {
-        channel.connect(medusaPin);
+        try { channel.connect(medusaPin); } catch {}
       }
     }
 
-    // Filtro analógico pós-amostragem
+    const inputNode = audioEngine.getTrackInputNode(trackId);
+    if (inputNode && channel) {
+      if (channel.output && typeof (channel.output as any).connect === 'function') {
+        try { (channel.output as any).connect(inputNode); } catch {}
+      } else {
+        try { channel.connect(inputNode); } catch {}
+      }
+    }
+
+    // Filtro analógico pós-amostragem / síntese
     const externalFilter = new Tone.Filter({
       frequency: Number(mergedParams.cutoff || mergedParams.filter_frequency) || 14000,
       type: 'lowpass',
@@ -382,20 +532,40 @@ class VirtualInstrumentEngine {
     } catch {}
     externalFilter.connect(channel);
 
-    // Instanciação direta do Sampler real (SoundFont / Buffers PCM)
-    const sampleUrls = preset.sampleMap || SALAMANDER_PIANO_SAMPLES;
-    const synth = new Tone.Sampler({
-      urls: sampleUrls,
-      attack: Math.max(0.001, Number(mergedParams.attack || mergedParams.envelope_attack) || 0.01),
-      release: Math.max(0.01, Number(mergedParams.release || mergedParams.envelope_release) || 0.6),
-      // Gain normalization: 0dB = full 24-bit headroom (removed -8dB fixed attenuation)
-      volume: 0,
-    });
+    // Instanciação sonora avançada (Sintetizadores Analógicos, Drum Machines ou Samplers)
+    let synth: any = null;
 
-    synth.disconnect();
-    if ((synth as any).output) {
-      try { (synth as any).output.disconnect(); } catch {}
+    const cat = (preset.category || '').toLowerCase();
+    const name = (preset.name || '').toLowerCase();
+    const isDrum = cat.includes('percuss') || cat.includes('bateria') || cat.includes('drum') || name.includes('808') || name.includes('drum') || name.includes('kit');
+    const isBass = cat.includes('grave') || cat.includes('bass') || name.includes('bass') || name.includes('sub');
+    const isSynth = preset.type === 'wavetable' || cat.includes('wavetable') || cat.includes('synth') || name.includes('synth') || name.includes('lead') || name.includes('vital') || name.includes('moog');
+    const isPad = cat.includes('atmosfera') || name.includes('pad') || name.includes('lush');
+
+    if (isDrum) {
+      synth = new DrumKitSynthWrapper(mergedParams);
+    } else if (isBass) {
+      synth = createSubBassSynth(mergedParams);
+    } else if (isSynth) {
+      synth = createWavetableSynth(mergedParams);
+    } else if (isPad) {
+      synth = createPadSynth(mergedParams);
+    } else {
+      const sampleUrls = preset.sampleMap || SALAMANDER_PIANO_SAMPLES;
+      synth = new Tone.Sampler({
+        urls: sampleUrls,
+        attack: Math.max(0.001, Number(mergedParams.attack || mergedParams.envelope_attack) || 0.01),
+        release: Math.max(0.01, Number(mergedParams.release || mergedParams.envelope_release) || 0.6),
+        volume: 0,
+      });
     }
+
+    try {
+      synth.disconnect();
+      if ((synth as any).output) {
+        try { (synth as any).output.disconnect(); } catch {}
+      }
+    } catch {}
     synth.connect(externalFilter);
 
     const activeVI: ActiveVI = {
@@ -622,6 +792,44 @@ class VirtualInstrumentEngine {
     } catch {
       return 0;
     }
+  }
+
+  /**
+   * Conecta a saída de áudio do instrumento virtual diretamente a um AudioNode (ex: bus de gravação isolado)
+   */
+  connectTrackAudioTo(trackId: string, destination: AudioNode): void {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi) return;
+    try {
+      if (vi.channel) {
+        if (typeof (vi.channel as any).connect === 'function') {
+          (vi.channel as any).connect(destination);
+        }
+        if ((vi.channel as any).output && typeof (vi.channel as any).output.connect === 'function') {
+          (vi.channel as any).output.connect(destination);
+        }
+      }
+    } catch (e) {
+      console.warn(`[VirtualInstrumentEngine] Falha ao conectar áudio do instrumento da faixa ${trackId}:`, e);
+    }
+  }
+
+  /**
+   * Desconecta a saída do instrumento do AudioNode de gravação
+   */
+  disconnectTrackAudioFrom(trackId: string, destination: AudioNode): void {
+    const vi = this.activeInstruments.get(trackId);
+    if (!vi) return;
+    try {
+      if (vi.channel) {
+        if (typeof (vi.channel as any).disconnect === 'function') {
+          try { (vi.channel as any).disconnect(destination); } catch {}
+        }
+        if ((vi.channel as any).output && typeof (vi.channel as any).output.disconnect === 'function') {
+          try { (vi.channel as any).output.disconnect(destination); } catch {}
+        }
+      }
+    } catch {}
   }
 
   unloadInstrument(trackId: string): void {

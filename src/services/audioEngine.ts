@@ -1220,8 +1220,22 @@ export class AudioEngine {
       this.recordingAnalyser.smoothingTimeConstant = 0.2;
       bus.connect(this.recordingAnalyser);
 
-      // Conecta o inputNode da pista diretamente ao bus de gravação isolado
+      // Conecta o instrumento virtual diretamente ao bus de gravação isolado
       if (targetTrackId) {
+        // 1. Conecta o canal do VirtualInstrumentEngine diretamente
+        virtualInstrumentEngine.connectTrackAudioTo(targetTrackId, bus);
+
+        // 2. Conecta o pino da Medusa da pista (garante áudio de VSTs e samplers)
+        const medusaPin = this.getTrackMedusaPin(targetTrackId);
+        if (medusaPin) {
+          try {
+            medusaPin.connect(bus);
+          } catch (e) {
+            console.warn('[AudioEngine] Could not connect medusaPin to recording bus:', e);
+          }
+        }
+
+        // 3. Conecta o inputNode caso clips/stems estejam passando
         const inputNode = this.getTrackInputNode(targetTrackId);
         if (inputNode) {
           try {
@@ -1495,6 +1509,14 @@ export class AudioEngine {
       try {
         (rec.getInternalRecorder() as any)?.stream?.getTracks().forEach((track: MediaStreamTrack) => track.stop());
       } catch {}
+
+      if (this.instrumentRecordingTrackId && this.instrumentRecordingBus) {
+        virtualInstrumentEngine.disconnectTrackAudioFrom(this.instrumentRecordingTrackId, this.instrumentRecordingBus);
+        const medusaPin = this.getTrackMedusaPin(this.instrumentRecordingTrackId);
+        if (medusaPin) {
+          try { medusaPin.disconnect(this.instrumentRecordingBus); } catch {}
+        }
+      }
 
       if (this.connectedTrackInputNode && this.instrumentRecordingBus) {
         try { this.connectedTrackInputNode.disconnect(this.instrumentRecordingBus); } catch {}

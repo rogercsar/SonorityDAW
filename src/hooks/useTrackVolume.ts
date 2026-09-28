@@ -84,7 +84,11 @@ export function useTrackVolume(
           }
         }
 
-        // ── Source 3: Virtual Instrument Engine (Tone.js synths) ─────────────
+        // ── Source 3: Virtual Instrument Engine (Tone.js synths / Live MIDI) ─────────────
+        const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
+        if (viPeak > rawPeak) rawPeak = viPeak;
+      } else {
+        // Monitoramento ao vivo quando o transporte está parado (teclado MIDI / instrumentos virtuais)
         const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
         if (viPeak > rawPeak) rawPeak = viPeak;
       }
