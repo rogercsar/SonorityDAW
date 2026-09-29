@@ -46,7 +46,8 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
   const gainRef = useRef<GainNode | null>(null);
   const stemGainsRef = useRef<Record<string, GainNode>>({});
   const stemAnalysersRef = useRef<Record<string, AnalyserNode>>({});
-  const ctx = audioEngine.getContext();
+  // Lazy AudioContext accessor — only resolved inside user gestures/effects, not at render time
+  const ctx = { get current() { return audioEngine.getContext(); } };
 
   // Sincroniza configuração de vídeo com o motor de vídeo
   useEffect(() => {
@@ -138,7 +139,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
             try {
               const res = await fetch(stem.audioUrl);
               const arrayBuf = await res.arrayBuffer();
-              const decoded = await ctx.decodeAudioData(arrayBuf);
+              const decoded = await ctx.current.decodeAudioData(arrayBuf);
               setVSBufferCache(stem.id, decoded);
               stem.audioBuffer = decoded;
             } catch (err) {
@@ -150,7 +151,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
         try {
           const res = await fetch(currentTrack.audioUrl);
           const arrayBuf = await res.arrayBuffer();
-          const decoded = await ctx.decodeAudioData(arrayBuf);
+          const decoded = await ctx.current.decodeAudioData(arrayBuf);
           setVSBufferCache(currentTrack.id, decoded);
           currentTrack.audioBuffer = decoded;
         } catch (err) {
@@ -159,7 +160,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
       }
     };
     recoverBuffers();
-  }, [currentTrack, ctx]);
+  }, [currentTrack]);
 
   // Build cumulative start times for sequential timeline
   const cumulativeStarts = project.tracks.reduce<number[]>((acc, t, i) => {
@@ -183,8 +184,8 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
   }, []);
 
   const playTrack = useCallback((idx: number, startAt = 0) => {
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    if (ctx.current.state === 'suspended') {
+      ctx.current.resume().catch(() => {});
     }
 
     // Stop existing sources
@@ -199,9 +200,9 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     const track = project.tracks[idx];
     if (!track) return;
 
-    const masterGain = ctx.createGain();
+    const masterGain = ctx.current.createGain();
     masterGain.gain.value = masterVolume;
-    masterGain.connect(ctx.destination);
+    masterGain.connect(ctx.current.destination);
     gainRef.current = masterGain;
 
     const sources: AudioBufferSourceNode[] = [];
@@ -219,19 +220,19 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
           pan: stem.pan ?? (stem.type === 'click' ? -1 : 0),
         };
 
-        const stemGain = ctx.createGain();
+        const stemGain = ctx.current.createGain();
         stemGain.gain.value = currentStemState.isMuted ? 0 : currentStemState.volume;
         stemGainsRef.current[stem.id] = stemGain;
 
         // Analisador dedicado para cada canal de stem
-        const stemAnalyser = ctx.createAnalyser();
+        const stemAnalyser = ctx.current.createAnalyser();
         stemAnalyser.fftSize = 128;
         stemAnalysersRef.current[stem.id] = stemAnalyser;
 
-        const stemPan = ctx.createStereoPanner();
+        const stemPan = ctx.current.createStereoPanner();
         stemPan.pan.value = currentStemState.pan;
 
-        const source = ctx.createBufferSource();
+        const source = ctx.current.createBufferSource();
         source.buffer = buffer;
         source.connect(stemGain);
         stemGain.connect(stemAnalyser);
@@ -244,15 +245,15 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
       const buffer = track.audioBuffer || getVSBufferCache(track.id);
       if (buffer) {
         longestDuration = buffer.duration;
-        const trackGain = ctx.createGain();
+        const trackGain = ctx.current.createGain();
         trackGain.gain.value = masterVolume;
         stemGainsRef.current[track.id] = trackGain;
 
-        const trackAnalyser = ctx.createAnalyser();
+        const trackAnalyser = ctx.current.createAnalyser();
         trackAnalyser.fftSize = 128;
         stemAnalysersRef.current[track.id] = trackAnalyser;
 
-        const source = ctx.createBufferSource();
+        const source = ctx.current.createBufferSource();
         source.buffer = buffer;
         source.connect(trackGain);
         trackGain.connect(trackAnalyser);
@@ -265,13 +266,13 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     if (sources.length === 0) return;
 
     sourcesRef.current = sources;
-    startTimeRef.current = ctx.currentTime - startAt;
+    startTimeRef.current = ctx.current.currentTime - startAt;
     setCurrentTrackIdx(idx);
     setIsPlaying(true);
     videoSyncEngine.onDAWPlay(startAt);
 
     const tick = () => {
-      const elapsed = ctx.currentTime - startTimeRef.current;
+      const elapsed = ctx.current.currentTime - startTimeRef.current;
       const clamped = Math.min(elapsed, longestDuration || elapsed);
       setCurrentTime(clamped);
       videoSyncEngine.onDAWTick(clamped);
@@ -300,7 +301,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
       animRef.current = requestAnimationFrame(tick);
     };
     animRef.current = requestAnimationFrame(tick);
-  }, [project.tracks, masterVolume, isRepeat, isShuffle, ctx, stemStates]);
+  }, [project.tracks, masterVolume, isRepeat, isShuffle, stemStates]);
 
   const goNext = useCallback(() => {
     const next = isShuffle

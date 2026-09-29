@@ -136,6 +136,25 @@ export function App() {
     companionService.initWebSocket();
   }, []);
 
+  // ─── AudioContext unlock on first user gesture ────────────────────────────────
+  // Browsers block AudioContext from starting until a user gesture. We register a
+  // one-time listener here so the context is created + resumed on the very first
+  // interaction, silencing the "was not allowed to start" console warnings.
+  useEffect(() => {
+    const unlock = () => {
+      audioEngine.init();
+      audioEngine.resumeContext().catch(() => {});
+    };
+    window.addEventListener('click', unlock, { once: true, capture: true });
+    window.addEventListener('keydown', unlock, { once: true, capture: true });
+    window.addEventListener('touchstart', unlock, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('click', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+      window.removeEventListener('touchstart', unlock, { capture: true });
+    };
+  }, []);
+
   // ─── Project State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState<ProjectData>(() => getDefaultDemoProject());
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);

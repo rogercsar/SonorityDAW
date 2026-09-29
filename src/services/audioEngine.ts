@@ -65,6 +65,7 @@ export class AudioEngine {
   private physicallyHeldMidiKeys: Map<string, Set<number>> = new Map();
   private noiseBuffer: AudioBuffer | null = null;
   private selectedTrackId: string | null = null;
+  private _gestureListenerAttached: boolean = false;
 
   public setSelectedTrack(trackId: string | null): void {
     this.selectedTrackId = trackId;
@@ -184,11 +185,16 @@ export class AudioEngine {
       this.metronomePanner.connect(this.masterGain);
     }
 
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this._gestureListenerAttached) {
+      this._gestureListenerAttached = true;
       const unlockAudio = () => {
         if (this.ctx && this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
+          this.ctx.resume().then(() => {
+            // Also unlock Tone.js context after the user gesture
+            import('tone').then((T) => T.start().catch(() => {})).catch(() => {});
+          }).catch(() => {});
         }
+        this._gestureListenerAttached = false;
       };
       window.addEventListener('click', unlockAudio, { once: true, capture: true });
       window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
@@ -197,13 +203,21 @@ export class AudioEngine {
   }
 
   public async resumeContext(): Promise<void> {
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
       try {
         await this.ctx.resume();
       } catch (err) {
         console.warn('AudioContext resume deferred until user interaction', err);
       }
     }
+    // Ensure Tone.js is also unlocked (no-op if already running)
+    try {
+      const Tone = await import('tone');
+      if (Tone.context.state !== 'running') {
+        await Tone.start();
+      }
+    } catch { /* not critical */ }
   }
 
   public getContext(): AudioContext {

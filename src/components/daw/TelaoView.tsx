@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tv, Maximize, ArrowLeft } from 'lucide-react';
+import { Tv, Maximize } from 'lucide-react';
 import { telaoSyncService, TelaoSyncState } from '../../services/telaoSyncService';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
 
-export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = ({ onBackToStudio }) => {
+export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
   const [syncState, setSyncState] = useState<TelaoSyncState | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const isMuted = true; // Por padrão o telão transmite sem som (áudio sai pelo master da DAW)
@@ -13,18 +13,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = ({ onBackToS
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
 
-  // Se pressionar ESC e não estiver em fullscreen, volta à DAW
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.fullscreenElement) {
-        onBackToStudio?.();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onBackToStudio]);
 
-  // Monitora Fullscreen
   useEffect(() => {
     const handleFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -204,21 +193,6 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = ({ onBackToS
         isFullscreen ? 'cursor-none' : 'cursor-pointer'
       }`}
     >
-      {/* Botão Voltar para a DAW (quando aberto na mesma aba/janela e não em tela cheia) */}
-      {onBackToStudio && !isFullscreen && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onBackToStudio();
-          }}
-          className="absolute top-4 left-4 px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-white text-xs font-semibold shadow-2xl flex items-center gap-2 cursor-pointer z-50 transition-all backdrop-blur-md hover:border-indigo-500"
-          title="Voltar à DAW (ESC)"
-        >
-          <ArrowLeft size={14} className="text-zinc-300" />
-          <span>Voltar à DAW</span>
-        </button>
-      )}
 
       {/* Banner de Ajuda para Ocultar Barra do Navegador (F11 / Fullscreen) */}
       {!isFullscreen && (
@@ -271,7 +245,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = ({ onBackToS
             Nenhum vídeo no momento
           </h2>
           <p className="text-xs text-zinc-500 leading-relaxed">
-            O vídeo será exibido automaticamente em tela cheia assim que a DAW iniciar a reprodução.
+            O vídeo será exibido automaticamente em tela cheia assim que a reprodução iniciar.
           </p>
         </div>
       )}
