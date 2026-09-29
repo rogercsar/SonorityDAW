@@ -62,13 +62,25 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
 
   const defaultProductionOrigin = 'https://sonoritydaw.netlify.app';
 
+  // Detecta se está executando no aplicativo desktop (Tauri)
+  const isDesktop = typeof window !== 'undefined' && Boolean(
+    (window as any).__TAURI_IPC__ ||
+    (window as any).__TAURI__ ||
+    window.location.origin.includes('tauri://') ||
+    window.location.origin.includes('tauri.localhost') ||
+    window.location.protocol === 'tauri:'
+  );
+
   // Link PÚBLICO oficial: qualquer pessoa abre no navegador de qualquer dispositivo sem login
   const telaoPublicUrl = `${defaultProductionOrigin}/?view=telao&room=${roomId}`;
 
-  // Link local para segundo monitor conectado via HDMI nesta mesma máquina
-  const telaoLocalUrl = typeof window !== 'undefined' 
-    ? `${window.location.origin}/?view=telao&room=${roomId}` 
-    : telaoPublicUrl;
+  // Link local: No app desktop Tauri, o origin 'tauri.localhost' é um esquema interno exclusivo do app e não resolve em navegadores externos.
+  // Por isso, no desktop usamos o domínio oficial. Já em desenvolvimento web (ex: localhost:5173), mantemos window.location.origin.
+  const effectiveLocalOrigin = (typeof window !== 'undefined' && !isDesktop && !window.location.origin.includes('tauri.localhost'))
+    ? window.location.origin
+    : defaultProductionOrigin;
+
+  const telaoLocalUrl = `${effectiveLocalOrigin}/?view=telao&room=${roomId}`;
 
   const handleCopyLink = async () => {
     try {
@@ -87,7 +99,48 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
     }
   };
 
-  const handleOpenPopout = () => {
+  const handleOpenPopout = async () => {
+    if (isDesktop) {
+      try {
+        const { WebviewWindow } = await import('@tauri-apps/api/window');
+        const existing = WebviewWindow.getByLabel('telao-window');
+        if (existing) {
+          await existing.show();
+          await existing.setFocus();
+          onClose();
+          return;
+        }
+
+        const webview = new WebviewWindow('telao-window', {
+          url: `/?view=telao&room=${roomId}`,
+          title: 'Sonority.DAW - Telão de Vídeo',
+          width: 1280,
+          height: 720,
+          resizable: true,
+          fullscreen: false,
+          center: true,
+        });
+
+        webview.once('tauri://created', () => {
+          webview.show();
+          webview.setFocus();
+        });
+
+        webview.once('tauri://error', (err) => {
+          console.warn('[TelaoModal] Falha ao criar janela nativa Tauri, abrindo navegador:', err);
+          window.open(telaoPublicUrl, '_blank');
+        });
+
+        onClose();
+        return;
+      } catch (err) {
+        console.warn('[TelaoModal] Erro ao carregar módulo de janela Tauri:', err);
+        window.open(telaoPublicUrl, '_blank');
+        onClose();
+        return;
+      }
+    }
+
     const popout = window.open(
       telaoLocalUrl,
       'SonorityTelaoWindow',
