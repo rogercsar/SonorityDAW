@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tv, Maximize } from 'lucide-react';
+import { Tv, Maximize, ArrowLeft } from 'lucide-react';
 import { telaoSyncService, TelaoSyncState } from '../../services/telaoSyncService';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
 
-export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
+export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = ({ onBackToStudio }) => {
   const [syncState, setSyncState] = useState<TelaoSyncState | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const isMuted = true; // Por padrão o telão transmite sem som (áudio sai pelo master da DAW)
@@ -12,6 +12,17 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
+
+  // Se pressionar ESC e não estiver em fullscreen, volta à DAW
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        onBackToStudio?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onBackToStudio]);
 
   // Monitora Fullscreen
   useEffect(() => {
@@ -193,6 +204,22 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
         isFullscreen ? 'cursor-none' : 'cursor-pointer'
       }`}
     >
+      {/* Botão Voltar para a DAW (quando aberto na mesma aba/janela e não em tela cheia) */}
+      {onBackToStudio && !isFullscreen && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onBackToStudio();
+          }}
+          className="absolute top-4 left-4 px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-white text-xs font-semibold shadow-2xl flex items-center gap-2 cursor-pointer z-50 transition-all backdrop-blur-md hover:border-indigo-500"
+          title="Voltar à DAW (ESC)"
+        >
+          <ArrowLeft size={14} className="text-zinc-300" />
+          <span>Voltar à DAW</span>
+        </button>
+      )}
+
       {/* Banner de Ajuda para Ocultar Barra do Navegador (F11 / Fullscreen) */}
       {!isFullscreen && (
         <div 
