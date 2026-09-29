@@ -156,18 +156,30 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
       const ytTime = player.getCurrentTime() || 0;
       const targetTime = syncState.currentTime;
       const diff = Math.abs(ytTime - targetTime);
+      const playerState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
+
+      // Estados YT: -1=unstarted, 0=ended, 1=playing, 2=paused, 3=buffering, 5=cued
+      // Nunca interromper enquanto está carregando (buffering) para não causar loop de seeks
+      if (playerState === 3) return;
 
       if (syncState.isPlaying) {
-        const state = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
-        if (state !== 1 && state !== 3) {
+        if (playerState !== 1) {
+          // Vídeo não está tocando: sync inicial — usa allowSeekAhead=true apenas aqui
           player.seekTo(targetTime, true);
           player.playVideo();
-        } else if (diff > 0.15) {
+        } else if (diff > 2.0) {
+          // Drift grande (>2s): corrige com seek de rede
           player.seekTo(targetTime, true);
+        } else if (diff > 0.5) {
+          // Drift médio (0.5–2s): corrige no buffer local sem nova requisição de rede
+          player.seekTo(targetTime, false);
         }
+        // Drift pequeno (<0.5s): não faz nada, o player se auto-corrige
       } else {
-        player.pauseVideo();
-        if (diff > 0.1) {
+        if (playerState === 1) {
+          player.pauseVideo();
+        }
+        if (diff > 1.0) {
           player.seekTo(targetTime, true);
         }
       }
