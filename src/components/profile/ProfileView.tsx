@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
 import { ProjectData } from '../../types/daw';
-import { 
-  User, 
-  FolderPlus, 
-  Play, 
-  Trash2, 
-  Edit2, 
-  Clock, 
-  Music, 
-  LogOut, 
-  Save, 
-  Check, 
+import {
+  User,
+  FolderPlus,
+  Play,
+  Trash2,
+  Edit2,
+  Clock,
+  Music,
+  LogOut,
+  Save,
+  Check,
   ArrowLeft,
   Download,
   ExternalLink,
@@ -84,7 +84,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         parsed.user_metadata = { full_name: userName, name: userName };
       }
       localStorage.setItem('sonority_user', JSON.stringify(parsed));
-    } catch {}
+    } catch { }
     // Notify parent so React state also updates
     onUpdateUserName?.(userName);
     setSavedAlert(true);
@@ -248,9 +248,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="flex items-center gap-3 text-[11px] text-neutral-400 pt-1">
                 <span>✓ Windows 10 & 11 (x64)</span>
                 <span>•</span>
-                <span>✓ Sem Landing Page</span>
+                <span>✓ Escaner de Arquivos VSTs e MIDIS </span>
                 <span>•</span>
-                <span>✓ Contagem Regressiva (Count-in)</span>
+                <span>✓ Gravação Direta de Interfaces de Áudio</span>
               </div>
             </div>
           </div>

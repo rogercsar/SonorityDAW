@@ -421,27 +421,44 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
         if (hasProjectDataColumn !== false) {
           const { data, error } = await supabase
             .from('projects')
-            .select('project_data, id, name, updated_at')
+            .select('project_data, id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
             .eq('user_id', user.id)
             .order('updated_at', { ascending: false });
 
           if (!error && data && data.length > 0) {
             hasProjectDataColumn = true;
-            const remoteProjects = data
-              .map((row: any) => {
-                const p = row.project_data as ProjectData;
-                if (!p) return null;
-                return {
-                  ...p,
-                  tracks: Array.isArray(p.tracks) ? p.tracks : [],
-                };
-              })
-              .filter(Boolean) as ProjectData[];
+            const remoteProjects: ProjectData[] = [];
 
-            if (remoteProjects.length > 0) {
-              localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
-              return remoteProjects;
+            for (const row of data) {
+              const p = (row.project_data && typeof row.project_data === 'object') ? row.project_data : {};
+              const id = row.id || p.id;
+              const name = (row.name || p.name || '').trim();
+              const tracks = Array.isArray(p.tracks) ? p.tracks : [];
+
+              // Se a linha for um registro fantasma/vazio (sem nome e sem faixas), faz a faxina no banco
+              if (!name && tracks.length === 0) {
+                if (row.id) {
+                  void supabase.from('projects').delete().eq('id', row.id);
+                }
+                continue;
+              }
+
+              remoteProjects.push({
+                ...p,
+                id: id || `proj-${Date.now()}`,
+                name: name || 'Projeto Sem Título',
+                bpm: Number(p.bpm || row.bpm) || 120,
+                timeSignature: p.timeSignature || row.time_signature || '4/4',
+                duration: Number(p.duration || row.duration_seconds) || 180,
+                projectMode: p.projectMode || row.project_mode || 'recording',
+                tracks,
+                createdAt: p.createdAt || row.created_at || new Date().toISOString(),
+                updatedAt: p.updatedAt || row.updated_at || new Date().toISOString(),
+              });
             }
+
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
+            return remoteProjects;
           } else if (isMissingProjectDataColumnError(error)) {
             hasProjectDataColumn = false;
           }
@@ -451,7 +468,7 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
         if (hasProjectDataColumn === false) {
           const { data, error } = await supabase
             .from('projects')
-            .select('id, name, bpm, time_signature, duration_seconds, project_mode, updated_at')
+            .select('id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
             .eq('user_id', user.id)
             .order('updated_at', { ascending: false });
 
@@ -460,34 +477,42 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
             const localProjects = getStoredLocalProjects();
             const localMap = new Map(localProjects.map((p) => [p.id, p]));
 
-            const merged = data.map((row: any): ProjectData => {
+            const merged: ProjectData[] = [];
+            for (const row of data) {
+              const name = (row.name || '').trim();
+              if (!name && !localMap.has(row.id)) {
+                if (row.id) {
+                  void supabase.from('projects').delete().eq('id', row.id);
+                }
+                continue;
+              }
+
               const local = localMap.get(row.id);
               if (local) {
-                return {
+                merged.push({
                   ...local,
-                  name: row.name || local.name,
+                  name: name || local.name,
                   bpm: row.bpm || local.bpm,
                   timeSignature: row.time_signature || local.timeSignature,
                   duration: Number(row.duration_seconds) || local.duration,
                   projectMode: row.project_mode || local.projectMode,
-                };
+                });
+              } else {
+                merged.push({
+                  id: row.id,
+                  name: name || 'Projeto Sem Título',
+                  bpm: row.bpm || 120,
+                  timeSignature: row.time_signature || '4/4',
+                  duration: Number(row.duration_seconds) || 180,
+                  projectMode: row.project_mode || 'recording',
+                  tracks: [],
+                  createdAt: row.created_at || new Date().toISOString(),
+                  updatedAt: row.updated_at || new Date().toISOString(),
+                });
               }
-              return {
-                id: row.id,
-                name: row.name || 'Projeto Sem Título',
-                bpm: row.bpm || 120,
-                timeSignature: row.time_signature || '4/4',
-                duration: Number(row.duration_seconds) || 180,
-                projectMode: row.project_mode || 'recording',
-                tracks: [],
-                createdAt: row.created_at || new Date().toISOString(),
-                updatedAt: row.updated_at || new Date().toISOString(),
-              };
-            });
-
-            if (merged.length > 0) {
-              return merged;
             }
+
+            return merged;
           }
         }
       }
@@ -501,23 +526,34 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
 }
 
 /** Delete project from localStorage and Supabase */
-export async function deleteProject(id: string): Promise<boolean> {
+export async function deleteProject(id?: string): Promise<boolean> {
   try {
     const target = String(id || '').trim();
-    if (!target) return false;
 
+    // Remove do localStorage por ID, por nome ou qualquer item fantasma corrompido
     const localProjects = getStoredLocalProjects().filter((p) => {
       const pId = p.id ? String(p.id).trim() : '';
       const pName = p.name ? String(p.name).trim() : '';
-      if (pId && pId === target) return false;
-      if (pName && pName === target) return false;
+      if (!pId && !pName) return false; // limpa registros vazios
+      if (target) {
+        if (pId && pId === target) return false;
+        if (pName && pName === target) return false;
+      }
       return true;
     });
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
 
     if (isSupabaseConfigured) {
       try {
-        await supabase.from('projects').delete().eq('id', target);
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          if (target && target !== 'corrupted' && target !== 'empty') {
+            await supabase.from('projects').delete().eq('id', target);
+            await supabase.from('projects').delete().eq('user_id', user.id).eq('name', target);
+          }
+          // Remove do banco quaisquer linhas sem nome ou com dados vazios
+          await supabase.from('projects').delete().eq('user_id', user.id).or('name.is.null,name.eq.');
+        }
       } catch (e) {
         console.warn('[Supabase] Erro ao deletar projeto remoto:', e);
       }

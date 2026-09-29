@@ -66,7 +66,7 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
     const popout = window.open(
       telaoUrl,
       'SonorityTelaoWindow',
-      'width=1280,height=720,menubar=no,toolbar=no,location=no,status=no'
+      'popup=yes,fullscreen=yes,menubar=no,toolbar=no,location=no,status=no,directories=no,width=1280,height=720'
     );
     if (popout) {
       popout.focus();

@@ -1147,7 +1147,13 @@ export function App() {
 
   const handleDeleteProjectFromList = async (projectId: string) => {
     // 1. Atualização otimista imediata na UI
-    setSavedProjectsList((prev) => prev.filter((p) => p.id !== projectId && p.name !== projectId));
+    setSavedProjectsList((prev) =>
+      prev.filter((p) => {
+        if (!p.id && !p.name?.trim()) return false;
+        if (projectId && (p.id === projectId || p.name === projectId)) return false;
+        return true;
+      })
+    );
 
     // 2. Se o projeto apagado for o atualmente carregado no estúdio, restaura o projeto demo
     if (project.id === projectId || project.name === projectId) {
@@ -1157,10 +1163,11 @@ export function App() {
     // 3. Persiste a exclusão no storage e Supabase
     await deleteProject(projectId);
 
-    // 4. Sincroniza lista final
+    // 4. Sincroniza lista final filtrando registros corrompidos
     try {
       const updated = await loadUserProjects();
-      setSavedProjectsList(updated);
+      const valid = updated.filter((p) => p && (p.name?.trim() || (p.tracks && p.tracks.length > 0) || (p.id && p.id !== 'undefined')));
+      setSavedProjectsList(valid);
     } catch {}
   };
 
