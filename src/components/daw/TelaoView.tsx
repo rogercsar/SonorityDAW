@@ -36,8 +36,14 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     }
   };
 
-  // Notifica entrada do telão na rede
+  // Obtém o roomId da URL (ex: ?view=telao&room=studio-4892)
+  const currentRoomId = typeof window !== 'undefined' 
+    ? (new URLSearchParams(window.location.search).get('room') || 'main')
+    : 'main';
+
+  // Conecta à sala e notifica entrada do telão na rede
   useEffect(() => {
+    telaoSyncService.connectToRoom(currentRoomId);
     telaoSyncService.notifyTelaoJoined();
 
     const unsubscribe = telaoSyncService.subscribe((state) => {
@@ -47,7 +53,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     return () => {
       unsubscribe();
     };
-  }, []);
+  }, [currentRoomId]);
 
 
 
@@ -172,6 +178,12 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
 
   const videoTrack = syncState?.videoTrack;
 
+  const isVideoActiveAndPlaying = Boolean(
+    syncState?.videoTrack && 
+    syncState?.isPlaying &&
+    (syncState.videoTrack.sourceType === 'youtube' ? syncState.videoTrack.youtubeId : syncState.videoTrack.url)
+  );
+
   return (
     <div
       ref={containerRef}
@@ -192,13 +204,17 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
           title="Oculta barra de endereços, abas e moldura do navegador"
         >
           <Maximize size={14} className="text-indigo-300 animate-pulse" />
-          <span>Clique aqui ou pressione <kbd className="px-1.5 py-0.5 rounded bg-black/60 font-mono text-[10px] border border-indigo-500/50">F11</kbd> para ocultar a barra do navegador</span>
+          <span>Clique aqui ou pressione <kbd className="px-1.5 py-0.5 rounded bg-black/60 font-mono text-[10px] border border-indigo-500/50">F11</kbd> para tela cheia</span>
         </div>
       )}
 
-      {/* Viewport Principal do Vídeo - SOMENTE O VÍDEO PURO */}
-      {videoTrack ? (
-        <div className="w-full h-full relative flex items-center justify-center bg-black">
+      {/* Viewport Principal do Vídeo - Visível apenas quando estiver ATIVO e REPRODUZINDO */}
+      {videoTrack && (
+        <div 
+          className={`w-full h-full absolute inset-0 flex items-center justify-center bg-black transition-opacity duration-300 ${
+            isVideoActiveAndPlaying ? 'opacity-100 z-10 pointer-events-none' : 'opacity-0 -z-10 pointer-events-none'
+          }`}
+        >
           {videoTrack.sourceType === 'youtube' ? (
             <div className="w-full h-full pointer-events-none">
               <div ref={ytContainerRef} className="w-full h-full" />
@@ -215,26 +231,21 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
             />
           )}
         </div>
-      ) : (
-        /* Standby de Espera do Telão */
-        <div className="flex flex-col items-center justify-center text-center p-8 max-w-lg animate-in fade-in duration-500">
-          <div className="w-20 h-20 rounded-3xl bg-zinc-900/90 border border-zinc-800 flex items-center justify-center mb-6 shadow-2xl relative">
-            <Tv size={38} className="text-indigo-400" />
-            <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 animate-ping" />
-            <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-black" />
+      )}
+
+      {/* Standby - Exibido quando NÃO há vídeo ativo reproduzindo */}
+      {!isVideoActiveAndPlaying && (
+        <div className="relative z-20 flex flex-col items-center justify-center text-center p-8 max-w-sm animate-in fade-in duration-300">
+          <div className="w-16 h-16 rounded-2xl bg-zinc-950/90 border border-zinc-800/80 flex items-center justify-center mb-5 shadow-2xl">
+            <Tv size={32} className="text-zinc-500" />
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-black text-zinc-100 mb-2 tracking-tight">
-            Telão Sonority DAW
+          <h2 className="text-xl sm:text-2xl font-bold text-zinc-300 mb-2 tracking-tight">
+            Nenhum vídeo no momento
           </h2>
-          <p className="text-sm text-zinc-400 mb-6 leading-relaxed">
-            Monitor de Projeção & Palco em tempo real conectado. Quando a DAW carregar um vídeo guia ou VS, a imagem aparecerá automaticamente aqui em tela cheia sincronizada.
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            O vídeo será exibido automaticamente em tela cheia assim que a DAW iniciar a reprodução.
           </p>
-
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-950/70 border border-emerald-800/60 text-emerald-400 text-xs font-mono font-bold tracking-wider">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>TRANSMISSÃO EM ESPERA • PRONTO</span>
-          </div>
         </div>
       )}
     </div>

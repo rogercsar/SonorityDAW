@@ -26,17 +26,70 @@ class TelaoSyncService {
   private static instance: TelaoSyncService;
   private broadcastChannel: BroadcastChannel | null = null;
   private realtimeChannel: any = null;
+  private fallbackChannel: any = null;
   private listeners: Set<SyncListener> = new Set();
   private connectionListeners: Set<ConnectionListener> = new Set();
   private lastState: TelaoSyncState | null = null;
   private activeClients = 0;
   private lastBroadcastTime = 0;
+  private currentRoomId = 'main';
 
   private constructor() {
-    // 1. Canal local BroadcastChannel
+    let initialRoom = 'main';
+    if (typeof window !== 'undefined') {
+      try {
+        const urlRoom = new URLSearchParams(window.location.search).get('room');
+        if (urlRoom) {
+          initialRoom = urlRoom.trim().toLowerCase();
+        } else {
+          let saved = localStorage.getItem('sonority_telao_room');
+          if (!saved) {
+            saved = `studio-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+            localStorage.setItem('sonority_telao_room', saved);
+          }
+          initialRoom = saved;
+        }
+      } catch {}
+    }
+    this.connectToRoom(initialRoom);
+  }
+
+  public static getInstance(): TelaoSyncService {
+    if (!TelaoSyncService.instance) {
+      TelaoSyncService.instance = new TelaoSyncService();
+    }
+    return TelaoSyncService.instance;
+  }
+
+  /**
+   * Conecta a uma sala específica de transmissão (sala exclusiva do estúdio/projeto)
+   */
+  public connectToRoom(roomId: string): void {
+    const cleanRoom = (roomId || '').trim().toLowerCase() || 'main';
+    if (this.currentRoomId === cleanRoom && (this.realtimeChannel || this.broadcastChannel)) {
+      return;
+    }
+    this.currentRoomId = cleanRoom;
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('sonority_telao_room', cleanRoom);
+      } catch {}
+    }
+
+    // 1. Desconecta canais anteriores
+    if (this.broadcastChannel) {
+      try { this.broadcastChannel.close(); } catch {}
+      this.broadcastChannel = null;
+    }
+    if (this.realtimeChannel) {
+      try { this.realtimeChannel.unsubscribe(); } catch {}
+      this.realtimeChannel = null;
+    }
+
+    // 2. Conecta canal local BroadcastChannel específico da sala
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       try {
-        this.broadcastChannel = new BroadcastChannel('sonority_telao_sync');
+        this.broadcastChannel = new BroadcastChannel(`sonority_telao_sync_${cleanRoom}`);
         this.broadcastChannel.onmessage = (event) => {
           if (event.data?.type === 'SYNC_STATE') {
             this.handleIncomingState(event.data.payload);
@@ -56,10 +109,10 @@ class TelaoSyncService {
       }
     }
 
-    // 2. Supabase Realtime Channel
+    // 3. Conecta canal Supabase Realtime específico da sala e canal main de fallback
     if (isSupabaseConfigured) {
       try {
-        this.realtimeChannel = supabase.channel('sonority_telao_stream', {
+        this.realtimeChannel = supabase.channel(`telao_stream_${cleanRoom}`, {
           config: { broadcast: { self: false } },
         });
 
@@ -81,17 +134,42 @@ class TelaoSyncService {
             }
           })
           .subscribe();
+
+        // Se a sala for diferente de main, também conecta no canal main como fallback
+        if (cleanRoom !== 'main') {
+          if (this.fallbackChannel) {
+            try { this.fallbackChannel.unsubscribe(); } catch {}
+          }
+          this.fallbackChannel = supabase.channel('telao_stream_main', {
+            config: { broadcast: { self: false } },
+          });
+          this.fallbackChannel
+            .on('broadcast', { event: 'sync' }, (event: any) => {
+              if (event.payload) {
+                this.handleIncomingState(event.payload);
+              }
+            })
+            .on('broadcast', { event: 'join' }, () => {
+              this.activeClients++;
+              this.notifyConnectionListeners();
+              if (this.lastState) {
+                this.fallbackChannel?.send({
+                  type: 'broadcast',
+                  event: 'sync',
+                  payload: this.lastState,
+                });
+              }
+            })
+            .subscribe();
+        }
       } catch (err) {
         console.warn('[TelaoSyncService] Erro ao conectar canal Supabase Realtime:', err);
       }
     }
   }
 
-  public static getInstance(): TelaoSyncService {
-    if (!TelaoSyncService.instance) {
-      TelaoSyncService.instance = new TelaoSyncService();
-    }
-    return TelaoSyncService.instance;
+  public getRoomId(): string {
+    return this.currentRoomId;
   }
 
   /**
@@ -119,10 +197,21 @@ class TelaoSyncService {
       });
     } catch {}
 
-    // 2. Envia no canal de rede Supabase
+    // 2. Envia no canal de rede Supabase (sala específica)
     try {
       if (this.realtimeChannel) {
         this.realtimeChannel.send({
+          type: 'broadcast',
+          event: 'sync',
+          payload: fullState,
+        });
+      }
+    } catch {}
+
+    // 3. Envia também no canal fallback (main) se houver
+    try {
+      if (this.fallbackChannel) {
+        this.fallbackChannel.send({
           type: 'broadcast',
           event: 'sync',
           payload: fullState,

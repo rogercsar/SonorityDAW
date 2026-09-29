@@ -30,6 +30,19 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [connectedClients, setConnectedClients] = useState(0);
 
+  // Sala de transmissão exclusiva deste estúdio
+  const [roomId] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem('sonority_telao_room');
+      if (stored) return stored;
+      const generated = `studio-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+      localStorage.setItem('sonority_telao_room', generated);
+      return generated;
+    } catch {
+      return 'studio-live';
+    }
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     const unsub = telaoSyncService.onConnectionsChange((count) => {
@@ -38,21 +51,33 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
     return () => unsub();
   }, [isOpen]);
 
+  // Conecta o estúdio à sala ao abrir o modal
+  useEffect(() => {
+    if (isOpen && roomId) {
+      telaoSyncService.connectToRoom(roomId);
+    }
+  }, [isOpen, roomId]);
+
   if (!isOpen) return null;
 
-  // Constrói URL direta do telão
-  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const telaoUrl = `${currentOrigin}/?view=telao`;
+  const defaultProductionOrigin = 'https://sonoritydaw.netlify.app';
+
+  // Link PÚBLICO oficial: qualquer pessoa abre no navegador de qualquer dispositivo sem login
+  const telaoPublicUrl = `${defaultProductionOrigin}/?view=telao&room=${roomId}`;
+
+  // Link local para segundo monitor conectado via HDMI nesta mesma máquina
+  const telaoLocalUrl = typeof window !== 'undefined' 
+    ? `${window.location.origin}/?view=telao&room=${roomId}` 
+    : telaoPublicUrl;
 
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(telaoUrl);
+      await navigator.clipboard.writeText(telaoPublicUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      // Fallback
       const ta = document.createElement('textarea');
-      ta.value = telaoUrl;
+      ta.value = telaoPublicUrl;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
@@ -64,7 +89,7 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
 
   const handleOpenPopout = () => {
     const popout = window.open(
-      telaoUrl,
+      telaoLocalUrl,
       'SonorityTelaoWindow',
       'popup=yes,fullscreen=yes,menubar=no,toolbar=no,location=no,status=no,directories=no,width=1280,height=720'
     );
@@ -125,16 +150,26 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
 
             <div className="flex items-center gap-2">
               <div className="flex-1 bg-black/80 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-300 truncate select-all">
-                {telaoUrl}
+                {telaoPublicUrl}
               </div>
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 shrink-0 active:scale-95"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 shrink-0 active:scale-95 cursor-pointer"
+                title="Copiar link público para enviar ao telão"
               >
                 {copied ? <Check size={14} className="text-emerald-300" /> : <Copy size={14} />}
                 <span>{copied ? 'Copiado!' : 'Copiar Link'}</span>
               </button>
+              <a
+                href={telaoPublicUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                title="Abrir página pública em nova aba para testar"
+              >
+                <ExternalLink size={15} />
+              </a>
             </div>
           </div>
 

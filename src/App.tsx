@@ -54,6 +54,7 @@ export function App() {
 
   const [currentView, setCurrentView] = useState<AppView>(() => {
     try {
+      // Se a URL explicitamente pede telão, abre telão
       if (typeof window !== 'undefined') {
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('view') === 'telao' || window.location.hash.includes('telao')) {
@@ -65,8 +66,13 @@ export function App() {
       const storedUser = localStorage.getItem('sonority_user');
       const storedView = localStorage.getItem('sonority_current_view') as AppView;
 
+      // Se não veio view=telao na URL, limpa 'telao' do storage para nunca prender o usuário
+      if (storedView === 'telao') {
+        try { localStorage.removeItem('sonority_current_view'); } catch {}
+      }
+
       if (storedUser) {
-        if (storedView && storedView !== 'landing') return storedView;
+        if (storedView && storedView !== 'landing' && storedView !== 'telao') return storedView;
         return 'dashboard';
       }
 
@@ -88,6 +94,8 @@ export function App() {
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('view') === 'telao' || window.location.hash.includes('telao')) {
         setCurrentView('telao');
+      } else if (currentView === 'telao') {
+        setCurrentView('studio');
       }
     };
 
@@ -97,7 +105,7 @@ export function App() {
       window.removeEventListener('popstate', handleUrlChange);
       window.removeEventListener('hashchange', handleUrlChange);
     };
-  }, []);
+  }, [currentView]);
 
   // ─── Auth ────────────────────────────────────────────────────────────────────
   const [user, setUser] = useState<any>(() => {
@@ -110,11 +118,12 @@ export function App() {
   });
 
   useEffect(() => {
-    if (currentView) {
+    // Nunca persistir 'telao' como visualização padrão para não travar a aplicação no reload
+    if (currentView && currentView !== 'telao') {
       localStorage.setItem('sonority_current_view', currentView);
     }
     // Parar reprodução e resetar reprodução imediatamente ao sair da DAW/estúdio
-    if (currentView !== 'studio') {
+    if (currentView !== 'studio' && currentView !== 'telao') {
       try {
         audioEngine.stop();
       } catch { }
