@@ -94,8 +94,9 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
 
   // Processa arquivo local selecionado
   const handleFileSelect = (file: File) => {
-    if (!file.type.startsWith('video/')) {
-      setErrorMsg('Por favor selecione um arquivo de vídeo válido (.mp4, .webm, .mov)');
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|ogg|mov|m4v|mkv)$/i.test(file.name);
+    if (!isVideo) {
+      setErrorMsg('Por favor selecione um arquivo de vídeo válido (.mp4, .mov, .webm, .m4v, .mkv)');
       return;
     }
     setErrorMsg(null);
@@ -321,7 +322,7 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="video/mp4,video/webm,video/ogg,video/quicktime"
+                accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.mkv"
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files[0]) {

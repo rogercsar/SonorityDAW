@@ -112,7 +112,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     };
   }, [syncState?.videoTrack?.id, syncState?.videoTrack?.youtubeId, syncState?.videoTrack?.sourceType]);
 
-  // Sincronização rigorosa do elemento de vídeo local HTML5
+  // Sincronização suave e contínua do elemento de vídeo local HTML5 (.mp4, .mov, etc.)
   useEffect(() => {
     if (!syncState) return;
     const track = syncState.videoTrack;
@@ -124,20 +124,36 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     const targetTime = syncState.currentTime;
     const diff = Math.abs(videoEl.currentTime - targetTime);
 
-    // Se estiver tocando
     if (syncState.isPlaying) {
       if (videoEl.paused) {
         videoEl.currentTime = targetTime;
+        videoEl.playbackRate = 1.0;
         videoEl.play().catch(() => {});
-      } else if (diff > 0.1) {
-        // Correção de drift frame-accurate se desviar mais que 100ms
+      } else if (diff > 0.75) {
+        // Desvio grande (seek do usuário na timeline): seek direto
         videoEl.currentTime = targetTime;
+        videoEl.playbackRate = 1.0;
+      } else if (diff > 0.05) {
+        // Compensação suave de velocidade: acelera ou desacelera levemente sem pausar nem engasgar
+        if (videoEl.currentTime < targetTime) {
+          videoEl.playbackRate = 1.05; // acelera sutilmente para alcançar
+        } else {
+          videoEl.playbackRate = 0.95; // desacelera sutilmente
+        }
+      } else {
+        // Alinhado (dentro de 50ms): velocidade normal
+        if (videoEl.playbackRate !== 1.0) {
+          videoEl.playbackRate = 1.0;
+        }
       }
     } else {
       if (!videoEl.paused) {
         videoEl.pause();
       }
-      if (diff > 0.05) {
+      if (videoEl.playbackRate !== 1.0) {
+        videoEl.playbackRate = 1.0;
+      }
+      if (diff > 0.1) {
         videoEl.currentTime = targetTime;
       }
     }
@@ -190,9 +206,8 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
 
   const videoTrack = syncState?.videoTrack;
 
-  const isVideoActiveAndPlaying = Boolean(
+  const hasActiveVideoTrack = Boolean(
     syncState?.videoTrack && 
-    syncState?.isPlaying &&
     (syncState.videoTrack.sourceType === 'youtube' ? syncState.videoTrack.youtubeId : syncState.videoTrack.url)
   );
 
@@ -221,11 +236,11 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
         </div>
       )}
 
-      {/* Viewport Principal do Vídeo - Visível apenas quando estiver ATIVO e REPRODUZINDO */}
+      {/* Viewport Principal do Vídeo - Visível quando houver vídeo configurado */}
       {videoTrack && (
         <div 
           className={`w-full h-full absolute inset-0 flex items-center justify-center bg-black transition-opacity duration-300 ${
-            isVideoActiveAndPlaying ? 'opacity-100 z-10 pointer-events-none' : 'opacity-0 -z-10 pointer-events-none'
+            hasActiveVideoTrack ? 'opacity-100 z-10 pointer-events-none' : 'opacity-0 -z-10 pointer-events-none'
           }`}
         >
           {videoTrack.sourceType === 'youtube' ? (
@@ -241,13 +256,14 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
               loop={Boolean(videoTrack.isLooping)}
               muted={isMuted}
               preload="auto"
+              disablePictureInPicture
             />
           )}
         </div>
       )}
 
-      {/* Standby - Exibido quando NÃO há vídeo ativo reproduzindo */}
-      {!isVideoActiveAndPlaying && (
+      {/* Standby - Exibido apenas quando NÃO há vídeo no projeto */}
+      {!hasActiveVideoTrack && (
         <div className="relative z-20 flex flex-col items-center justify-center text-center p-8 max-w-sm animate-in fade-in duration-300">
           <div className="w-16 h-16 rounded-2xl bg-zinc-950/90 border border-zinc-800/80 flex items-center justify-center mb-5 shadow-2xl">
             <Tv size={32} className="text-zinc-500" />

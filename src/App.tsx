@@ -720,15 +720,15 @@ export function App() {
   // ─── Recording Core Logic ─────────────────────────────────────────────────────
   const startActualRecording = useCallback(async () => {
     try {
-      // Encontra a pista armada ou arma a pista selecionada/primeira pista
+      // Usa apenas a pista explicitamente armada pelo usuário (botão REC vermelho)
       let armedTrack = project.tracks.find(t => t.isArmed);
-      if (!armedTrack && project.tracks.length > 0) {
-        const fallbackTrackId = selectedTrackId || project.tracks[0].id;
-        const updatedTracks = project.tracks.map(t =>
-          t.id === fallbackTrackId ? { ...t, isArmed: true } : t
+      if (!armedTrack) {
+        showAlert(
+          'Nenhuma pista armada para gravação',
+          'Clique no botão REC (●) de uma pista antes de iniciar a gravação.',
+          'info'
         );
-        setProject(prev => ({ ...prev, tracks: updatedTracks }));
-        armedTrack = updatedTracks.find(t => t.id === fallbackTrackId);
+        return;
       }
 
       const recStart = currentTime;
@@ -772,7 +772,7 @@ export function App() {
         'error'
       );
     }
-  }, [currentTime, handlePlay, isPlaying, project.tracks, selectedTrackId, showAlert]);
+  }, [currentTime, handlePlay, isPlaying, project.tracks, showAlert]);
 
   // Rotina de Contagem Regressiva sincronizada ao BPM (Web Audio + visual)
   const startCountIn = useCallback(() => {
@@ -1154,6 +1154,7 @@ export function App() {
       const demoTrack = demo.tracks[idx];
       return {
         ...t,
+        isArmed: false,
         clips: t.clips.map((c, cIdx) => ({
           ...c,
           audioBuffer: c.audioBuffer || demoTrack?.clips[cIdx]?.audioBuffer,
@@ -1447,7 +1448,7 @@ export function App() {
     return (
       <ProfileView
         user={user}
-        projects={savedProjectsList}
+        projects={savedProjectsList.filter(p => p.projectMode !== 'vs')}
         onOpenProject={handleOpenProjectFromList}
         onCreateNewProject={() => {
           handleStop();
@@ -1467,7 +1468,7 @@ export function App() {
                 pan: 0,
                 isMuted: false,
                 isSoloed: false,
-                isArmed: true,
+                isArmed: false,
                 clips: [],
                 plugins: {
                   eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },

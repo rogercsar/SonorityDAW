@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { VSProject } from '../../types/daw';
 import {
   getStoredVSProjects,
+  loadAllVSProjects,
   deleteVSProject,
   duplicateVSProject,
 } from '../../services/vsProjectService';
@@ -28,6 +29,11 @@ export function VSProjectsPage({ onBack, onOpenProjectInDAW }: VSProjectsPagePro
 
   useEffect(() => {
     setProjects(getStoredVSProjects());
+    loadAllVSProjects().then((all) => {
+      if (all && all.length > 0) {
+        setProjects(all);
+      }
+    });
   }, []);
 
   const handleSaveNew = (p: VSProject, openInDAW?: boolean) => {

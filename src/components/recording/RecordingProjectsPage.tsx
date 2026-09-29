@@ -49,7 +49,7 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
           pan: 0,
           isMuted: false,
           isSoloed: false,
-          isArmed: true,
+          isArmed: false,
           clips: [],
           plugins: {
             eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },

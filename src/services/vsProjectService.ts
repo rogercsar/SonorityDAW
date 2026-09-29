@@ -8,6 +8,7 @@ import {
   AudioClip 
 } from '../types/daw';
 import { audioEngine } from './audioEngine';
+import { saveProject, deleteProject, loadUserProjects } from './projectService';
 
 const VS_STORAGE_KEY = 'sonority_vs_projects';
 
@@ -98,11 +99,192 @@ export function saveVSProject(project: VSProject): void {
     list.unshift(serialized);
   }
   localStorage.setItem(VS_STORAGE_KEY, JSON.stringify(list));
+
+  // Sincroniza também no Supabase / storage central como ProjectData com modo 'vs'
+  try {
+    const dawProject = convertVSProjectToDAW(project);
+    dawProject.projectMode = 'vs';
+    void saveProject(dawProject);
+  } catch (e) {
+    console.warn('[VSProjectService] Erro ao sincronizar VS na nuvem:', e);
+  }
 }
 
 export function deleteVSProject(id: string): void {
   const list = getStoredVSProjects().filter((p) => p.id !== id);
   localStorage.setItem(VS_STORAGE_KEY, JSON.stringify(list));
+  try {
+    void deleteProject(id);
+  } catch {}
+}
+
+/**
+ * Converte um ProjectData da DAW (com projectMode === 'vs') de volta para um VSProject
+ */
+export function convertDAWToVSProject(dawProj: ProjectData): VSProject {
+  // Se o objeto já estiver estruturado como VSProject
+  const anyTrack = dawProj.tracks?.[0] as any;
+  if (anyTrack && ('stems' in anyTrack || 'isMultitrack' in anyTrack)) {
+    return dawProj as unknown as VSProject;
+  }
+
+  // Agrupa faixas por groupId para reconstruir músicas e stems
+  const groupsMap = new Map<string, { name: string; tracks: AudioTrack[] }>();
+  (dawProj.tracks || []).forEach((t) => {
+    const gId = t.groupId || 'main-group';
+    const gName = t.groupName || dawProj.name;
+    if (!groupsMap.has(gId)) {
+      groupsMap.set(gId, { name: gName, tracks: [] });
+    }
+    groupsMap.get(gId)!.tracks.push(t);
+  });
+
+  const vsTracks: VSTrackItem[] = [];
+  let order = 0;
+
+  groupsMap.forEach((group, gId) => {
+    const isMultitrack = group.tracks.length > 1;
+    const firstTrack = group.tracks[0];
+    const duration = Math.max(
+      ...group.tracks.flatMap((t) => t.clips.map((c) => c.startTime + c.duration)),
+      dawProj.duration || 60
+    );
+
+    if (isMultitrack) {
+      const stems: VSSubTrack[] = group.tracks.map((t) => {
+        const clip = t.clips[0];
+        const stemType = detectStemType(t.name);
+        return {
+          id: t.id,
+          name: t.name,
+          originalFileName: t.name,
+          type: stemType,
+          volume: t.volume,
+          pan: t.pan,
+          isMuted: t.isMuted,
+          isSoloed: t.isSoloed,
+          audioUrl: clip?.audioUrl,
+          audioBuffer: clip?.audioBuffer || getVSBufferCache(t.id),
+          peaks: clip?.peaks || [],
+          duration: clip?.duration || duration,
+          color: t.color,
+        };
+      });
+
+      vsTracks.push({
+        id: gId.replace('group-', '') || `song-${order}`,
+        name: group.name,
+        isMultitrack: true,
+        stems,
+        volume: 1.0,
+        isMuted: false,
+        isSoloed: false,
+        duration,
+        order: order++,
+        bpm: dawProj.bpm,
+      });
+    } else {
+      const clip = firstTrack?.clips[0];
+      vsTracks.push({
+        id: firstTrack?.id || `song-${order}`,
+        name: group.name,
+        isMultitrack: false,
+        audioUrl: clip?.audioUrl,
+        audioBuffer: clip?.audioBuffer || getVSBufferCache(firstTrack?.id),
+        volume: firstTrack?.volume ?? 1.0,
+        isMuted: firstTrack?.isMuted ?? false,
+        isSoloed: firstTrack?.isSoloed ?? false,
+        duration,
+        order: order++,
+        bpm: dawProj.bpm,
+      });
+    }
+  });
+
+  return {
+    id: dawProj.id,
+    name: dawProj.name,
+    tracks: vsTracks.length > 0 ? vsTracks : [
+      {
+        id: `track-${Date.now()}`,
+        name: dawProj.name,
+        isMultitrack: false,
+        volume: 1.0,
+        isMuted: false,
+        isSoloed: false,
+        duration: dawProj.duration || 60,
+        order: 0,
+        bpm: dawProj.bpm,
+      }
+    ],
+    crossfadeDuration: 3,
+    masterBpm: dawProj.bpm,
+    createdAt: dawProj.createdAt || new Date().toISOString(),
+    updatedAt: dawProj.updatedAt || new Date().toISOString(),
+    videoTrack: dawProj.videoTrack,
+  };
+}
+
+/**
+ * Carrega todos os projetos de VS combinando:
+ * 1. Cache local de VS (sonority_vs_projects)
+ * 2. Projetos DAW locais com projectMode === 'vs' (sonority_web_projects)
+ * 3. Projetos sincronizados na nuvem (Supabase) com projectMode === 'vs'
+ */
+export async function loadAllVSProjects(): Promise<VSProject[]> {
+  const localList = getStoredVSProjects();
+  const localIds = new Set(localList.map((p) => p.id));
+
+  // Verifica também o storage local da DAW por projetos com projectMode === 'vs'
+  const localDawVS: VSProject[] = [];
+  try {
+    const rawDaw = localStorage.getItem('sonority_web_projects');
+    if (rawDaw) {
+      const dawProjs: ProjectData[] = JSON.parse(rawDaw);
+      for (const dp of dawProjs) {
+        if (dp && dp.projectMode === 'vs' && !localIds.has(dp.id)) {
+          const vsProj = convertDAWToVSProject(dp);
+          localDawVS.push(vsProj);
+          localIds.add(dp.id);
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    const userProjects = await loadUserProjects();
+    const vsModeProjects = (userProjects || []).filter(
+      (p) => p && (p.projectMode === 'vs' || (p as any).isVSProject)
+    );
+
+    const convertedFromCloud: VSProject[] = [];
+    for (const proj of vsModeProjects) {
+      if (!localIds.has(proj.id)) {
+        const vsProj = convertDAWToVSProject(proj);
+        convertedFromCloud.push(vsProj);
+        localIds.add(proj.id);
+      }
+    }
+
+    const merged = [...localList, ...localDawVS, ...convertedFromCloud];
+    if (localDawVS.length > 0 || convertedFromCloud.length > 0) {
+      try {
+        localStorage.setItem(VS_STORAGE_KEY, JSON.stringify(merged.map((p) => ({
+          ...p,
+          tracks: p.tracks.map((t) => ({
+            ...t,
+            audioBuffer: undefined,
+            stems: t.stems?.map((s) => ({ ...s, audioBuffer: undefined })),
+          })),
+        }))));
+      } catch {}
+      return merged;
+    }
+  } catch (err) {
+    console.warn('[VSProjectService] Erro ao carregar projetos VS da nuvem:', err);
+  }
+
+  return [...localList, ...localDawVS];
 }
 
 export function duplicateVSProject(id: string): VSProject | null {

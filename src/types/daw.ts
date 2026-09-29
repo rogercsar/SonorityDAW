@@ -184,7 +184,7 @@ export interface VSSubTrack {
 export interface VSTrackItem {
   id: string;
   name: string;
-  originalFileName: string;
+  originalFileName?: string;
   isMultitrack?: boolean;
   stems?: VSSubTrack[];
   audioUrl?: string;
@@ -193,6 +193,11 @@ export interface VSTrackItem {
   bpm?: number;
   key?: string;
   order: number;
+  // Mixagem e controles de reprodução
+  volume?: number;   // 0 to 1.5 (default 1.0)
+  isMuted?: boolean;
+  isSoloed?: boolean;
+  peaks?: number[];  // Waveform peaks pré-calculados
 }
 
 // VS Mode: a full VS project (Medley / Playback set)
