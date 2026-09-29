@@ -383,7 +383,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   };
   // Zoom & Height State
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (8–350)
-  const [defaultTrackHeight, setDefaultTrackHeight] = useState(116); // Altura vertical padrão da faixa (68–180px)
+  const [defaultTrackHeight, setDefaultTrackHeight] = useState(84); // Altura vertical padrão da faixa (68–180px)
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(256); // Largura da coluna de faixas (180–480px)
 
@@ -2454,6 +2454,7 @@ function sliceAudioBuffer(
                     <div className="w-full h-full min-h-0 overflow-hidden">
                       <TrackHeader
                         track={track}
+                        trackIndex={tracks.findIndex(t => t.id === track.id) + 1}
                         height={h}
                         isSelected={isTrackSelected}
                         isDragging={dragSrcIdRef.current === track.id}

@@ -53,7 +53,15 @@ interface ActiveMidiVoice {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterSplitter: ChannelSplitterNode | null = null;
+  private masterGainL: GainNode | null = null;
+  private masterGainR: GainNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
+  private masterMerger: ChannelMergerNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
+  private masterL: number = 1.0;
+  private masterR: number = 1.0;
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
   // Matriz Central de Roteamento Dinâmica (Medusa / Patchbay)
   private patchbayNodes: Map<string, GainNode> = new Map();
@@ -162,18 +170,32 @@ export class AudioEngine {
           if ((Tone.getDestination() as any).output) {
             try { (Tone.getDestination() as any).output.disconnect(); } catch {}
           }
-          try {
-            (Tone.getContext() as any).destination = null; 
-          } catch {}
         } catch (e) {
           console.log("Saída global do Tone.js mutada com sucesso.");
         }
       }
       this.masterGain = this.ctx.createGain();
+      this.masterSplitter = this.ctx.createChannelSplitter(2);
+      this.masterGainL = this.ctx.createGain();
+      this.masterGainR = this.ctx.createGain();
+      this.masterGainL.gain.setValueAtTime(this.masterL, this.ctx.currentTime);
+      this.masterGainR.gain.setValueAtTime(this.masterR, this.ctx.currentTime);
+      this.masterAnalyserL = this.ctx.createAnalyser();
+      this.masterAnalyserR = this.ctx.createAnalyser();
+      this.masterAnalyserL.fftSize = 256;
+      this.masterAnalyserR.fftSize = 256;
+      this.masterMerger = this.ctx.createChannelMerger(2);
       this.masterAnalyser = this.ctx.createAnalyser();
       this.masterAnalyser.fftSize = 256;
 
-      this.masterGain.connect(this.masterAnalyser);
+      this.masterGain.connect(this.masterSplitter);
+      this.masterSplitter.connect(this.masterGainL, 0);
+      this.masterSplitter.connect(this.masterGainR, 1);
+      this.masterGainL.connect(this.masterAnalyserL);
+      this.masterGainR.connect(this.masterAnalyserR);
+      this.masterGainL.connect(this.masterMerger, 0, 0);
+      this.masterGainR.connect(this.masterMerger, 0, 1);
+      this.masterMerger.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
 
       // Dedicated Metronome Channel Strip
@@ -225,6 +247,15 @@ export class AudioEngine {
     return this.ctx!;
   }
 
+  public async resume(): Promise<void> {
+    const ctx = this.getContext();
+    if (ctx && ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {}
+    }
+  }
+
   public setTimeUpdateListener(cb: (time: number) => void) {
     this.onTimeUpdateCallback = cb;
   }
@@ -236,7 +267,7 @@ export class AudioEngine {
     };
   }
 
-  // --- Master Volume Control ---
+  // --- Master Volume & Stereo Split Control ---
   private masterVolume: number = 1.0;
 
   public setMasterVolume(vol: number) {
@@ -244,6 +275,19 @@ export class AudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  public setMasterLR(l: number, r: number) {
+    this.masterL = Math.max(0, Math.min(1.5, l));
+    this.masterR = Math.max(0, Math.min(1.5, r));
+    if (this.masterGainL && this.masterGainR && this.ctx) {
+      this.masterGainL.gain.setTargetAtTime(this.masterL, this.ctx.currentTime, 0.02);
+      this.masterGainR.gain.setTargetAtTime(this.masterR, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getMasterLR(): { l: number; r: number } {
+    return { l: this.masterL, r: this.masterR };
   }
 
   public getMasterVolume(): number {
@@ -828,7 +872,11 @@ export class AudioEngine {
             try {
               const source = ctx.createBufferSource();
               source.buffer = clip.audioBuffer;
-              source.connect(nodes.inputNode);
+
+              // Nó de ganho dedicado por clipe para Fade In e Fade Out isolado e à prova de falhas
+              const clipGainNode = ctx.createGain();
+              source.connect(clipGainNode);
+              clipGainNode.connect(nodes.inputNode);
 
               let when = 0;
               let offset = clip.offset ?? 0;
@@ -837,14 +885,14 @@ export class AudioEngine {
               if (this.currentTime <= clipStartOnTimeline) {
                 when = ctx.currentTime + (clipStartOnTimeline - this.currentTime);
               } else {
-                // Already inside the clip
+                // Já dentro do clipe
                 when = ctx.currentTime;
                 const diff = this.currentTime - clipStartOnTimeline;
                 offset += diff;
                 duration -= diff;
               }
 
-              // Safeguard offset and duration against buffer duration bounds
+              // Salvaguarda de offset e duração nos limites do buffer
               const bufDur = clip.audioBuffer.duration;
               if (offset < 0) offset = 0;
               if (offset >= bufDur) return;
@@ -852,13 +900,31 @@ export class AudioEngine {
               duration = Math.min(duration, maxAvail);
 
               if (duration > 0.001) {
+                const fadeIn = clip.fadeIn || 0;
+                const fadeOut = clip.fadeOut || 0;
+                const gainParam = clipGainNode.gain;
+                gainParam.setValueAtTime(1.0, when);
+
+                // Fade In: parte de 0 até 1.0 no tempo programado
+                if (fadeIn > 0 && this.currentTime <= clipStartOnTimeline) {
+                  const clampedIn = Math.min(fadeIn, duration * 0.9);
+                  gainParam.setValueAtTime(0.0001, when);
+                  gainParam.linearRampToValueAtTime(1.0, when + clampedIn);
+                }
+
+                // Fade Out: decai suavemente de 1.0 até 0 no término do clipe
+                if (fadeOut > 0) {
+                  const clipEndTime = when + duration;
+                  const clampedOut = Math.min(fadeOut, duration * 0.9);
+                  const fadeOutStart = Math.max(when, clipEndTime - clampedOut);
+                  if (fadeOutStart < clipEndTime) {
+                    gainParam.setValueAtTime(1.0, fadeOutStart);
+                    gainParam.linearRampToValueAtTime(0.0001, clipEndTime);
+                  }
+                }
+
                 source.start(when, offset, duration);
                 nodes.activeSources.push(source);
-
-                // Aplica automações de Fade In / Fade Out do clipe
-                if ((clip.fadeIn && clip.fadeIn > 0) || (clip.fadeOut && clip.fadeOut > 0)) {
-                  this.applyClipFades(track.id, when, duration, clip.fadeIn || 0, clip.fadeOut || 0);
-                }
               }
             } catch (clipErr) {
               console.warn(`[AudioEngine] Erro ao iniciar clip "${clip.name}":`, clipErr);
@@ -973,6 +1039,12 @@ export class AudioEngine {
         try { s.stop(); s.disconnect(); } catch {}
       });
       nodes.activeSources = [];
+      if (nodes.fadeGainNode && this.ctx) {
+        try {
+          nodes.fadeGainNode.gain.cancelScheduledValues(0);
+          nodes.fadeGainNode.gain.setValueAtTime(1.0, this.ctx.currentTime);
+        } catch {}
+      }
     });
   }
 
@@ -1012,6 +1084,28 @@ export class AudioEngine {
       if (val > max) max = val;
     }
     return max;
+  }
+
+  public getMasterPeakLR(): { l: number; r: number } {
+    let maxL = 0;
+    let maxR = 0;
+    if (this.masterAnalyserL) {
+      const dataL = new Uint8Array(this.masterAnalyserL.frequencyBinCount);
+      this.masterAnalyserL.getByteTimeDomainData(dataL);
+      for (let i = 0; i < dataL.length; i++) {
+        const val = Math.abs(dataL[i] - 128) / 128;
+        if (val > maxL) maxL = val;
+      }
+    }
+    if (this.masterAnalyserR) {
+      const dataR = new Uint8Array(this.masterAnalyserR.frequencyBinCount);
+      this.masterAnalyserR.getByteTimeDomainData(dataR);
+      for (let i = 0; i < dataR.length; i++) {
+        const val = Math.abs(dataR[i] - 128) / 128;
+        if (val > maxR) maxR = val;
+      }
+    }
+    return { l: maxL, r: maxR };
   }
 
   public getMasterAnalyser(): AnalyserNode | null {

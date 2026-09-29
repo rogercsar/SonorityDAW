@@ -186,7 +186,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onZoomIn,
   onZoomOut,
   onResetZoom,
-  defaultTrackHeight = 116,
+  defaultTrackHeight = 84,
   onTrackHeightZoomIn,
   onTrackHeightZoomOut,
   onResetTrackHeight,
@@ -435,80 +435,75 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {/* Divider */}
       <div className="h-4 w-px bg-zinc-800 mx-0.5 flex-shrink-0" />
 
-      {/* Cortar & Excluir */}
+      {/* Cortar & Excluir — apenas ícones compactos */}
       <div className="flex items-center bg-zinc-900 rounded p-0.5 border border-zinc-800 shadow-xs flex-shrink-0">
         <button
           onClick={onSplitClip}
           disabled={!selectedClipId}
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+          className={`p-1 rounded transition-colors cursor-pointer ${
             selectedClipId
               ? 'text-zinc-100 hover:text-white hover:bg-zinc-800'
               : 'text-zinc-500/50 cursor-not-allowed'
           }`}
-          title="Dividir Bloco Selecionado na Posição do Marcador (Split)"
+          title="Dividir Bloco Selecionado na Posição do Marcador (Split / S)"
         >
-          <Scissors className="w-3 h-3 text-cyan-400" />
-          <span className="hidden md:inline">Cortar</span>
+          <Scissors className="w-3.5 h-3.5 text-cyan-400" />
         </button>
 
         <button
           onClick={onDeleteClip}
           disabled={!selectedClipId}
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+          className={`p-1 rounded transition-colors cursor-pointer ${
             selectedClipId
               ? 'text-rose-400 hover:text-rose-300 hover:bg-zinc-800'
               : 'text-zinc-500/50 cursor-not-allowed'
           }`}
           title="Excluir Bloco Selecionado (Del)"
         >
-          <Trash2 className="w-3 h-3" />
-          <span className="hidden md:inline">Excluir</span>
+          <Trash2 className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Alignment & Anchors: Colar Anterior, No Marcador, Snap */}
-      <div className="flex items-center bg-zinc-900 rounded p-0.5 border border-zinc-800 shadow-xs flex-shrink-0">
+      {/* Alignment & Anchors: Colar Anterior, No Marcador, Snap — apenas ícones compactos */}
+      <div className="flex items-center bg-zinc-900 rounded p-0.5 border border-zinc-800 shadow-xs flex-shrink-0 gap-0.5">
         <button
           onClick={onSnapToPreviousClip}
           disabled={!selectedClipId}
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+          className={`p-1 rounded transition-colors cursor-pointer ${
             selectedClipId
               ? 'text-zinc-200 hover:text-white hover:bg-zinc-800'
               : 'text-zinc-500/50 cursor-not-allowed'
           }`}
           title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
         >
-          <Anchor className="w-3 h-3 text-cyan-400" />
-          <span className="hidden lg:inline">Colar</span>
+          <Anchor className="w-3.5 h-3.5 text-cyan-400" />
         </button>
 
         <button
           onClick={onSnapToPlayhead}
           disabled={!selectedClipId}
-          className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+          className={`p-1 rounded transition-colors cursor-pointer ${
             selectedClipId
               ? 'text-zinc-200 hover:text-white hover:bg-zinc-800'
               : 'text-zinc-500/50 cursor-not-allowed'
           }`}
           title="Alinhar início do bloco selecionado com o marcador"
         >
-          <MoveRight className="w-3 h-3 text-rose-400" />
-          <span className="hidden lg:inline">Marcador</span>
+          <MoveRight className="w-3.5 h-3.5 text-rose-400" />
         </button>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
 
         <button
           onClick={onToggleSnap}
-          className={`px-1.5 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer hover:bg-zinc-800 ${
+          className={`p-1 rounded flex items-center gap-0.5 transition-colors cursor-pointer hover:bg-zinc-800 ${
             isSnapEnabled
               ? 'text-cyan-400'
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
           title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
         >
-          <Magnet className={`w-3 h-3 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
-          <span className="hidden sm:inline">Snap</span>
+          <Magnet className={`w-3.5 h-3.5 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
           {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
         </button>
       </div>
@@ -608,11 +603,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {onCreateGroup && (
         <button
           onClick={onCreateGroup}
-          className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 rounded text-[11px] font-medium flex items-center gap-1 shadow-xs transition-colors flex-shrink-0 cursor-pointer"
+          className="p-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 rounded text-[11px] font-medium flex items-center justify-center shadow-xs transition-colors flex-shrink-0 cursor-pointer"
           title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
         >
-          <FolderPlus className="w-3 h-3 text-violet-400" />
-          <span className="hidden xl:inline">Criar Grupo</span>
+          <FolderPlus className="w-3.5 h-3.5 text-violet-400" />
         </button>
       )}
 
@@ -620,77 +614,76 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {onAddTrack && (
         <button
           onClick={onAddTrack}
-          className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white rounded text-[11px] font-medium flex items-center gap-1 border border-zinc-800 hover:border-zinc-700 shadow-xs transition-colors cursor-pointer flex-shrink-0"
+          className="p-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white rounded text-[11px] font-medium flex items-center justify-center border border-zinc-800 hover:border-zinc-700 shadow-xs transition-colors cursor-pointer flex-shrink-0"
           title="Adicionar Nova Faixa"
         >
-          <Plus className="w-3 h-3 text-indigo-400" />
-          <span className="hidden sm:inline">Nova Faixa</span>
+          <Plus className="w-3.5 h-3.5 text-indigo-400" />
         </button>
       )}
 
-      {/* Divider with auto margin to push actions cleanly right if space permits */}
-      <div className="h-4 w-px bg-zinc-800 mx-0.5 flex-shrink-0 ml-auto" />
+      {/* Right-aligned Actions Container — pinned and sticky to ALWAYS remain visible and never get cut off */}
+      <div className="ml-auto flex items-center gap-1 flex-shrink-0 sticky right-0 bg-zinc-950/95 pl-1.5 z-10">
+        <div className="h-4 w-px bg-zinc-800 mx-0.5 flex-shrink-0" />
 
-      {/* Quick Save */}
-      <button
-        onClick={onSaveProject}
-        className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center gap-1 text-[11px] font-medium cursor-pointer flex-shrink-0 shadow-xs"
-        title="Salvar Projeto (Ctrl+S)"
-      >
-        <Save className="w-3 h-3 text-indigo-400" />
-        <span className="hidden sm:inline">Salvar</span>
-      </button>
-
-      {/* Medusa Routing Matrix */}
-      <button
-        onClick={onOpenMedusaRouter}
-        className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center gap-1 text-[11px] font-medium flex-shrink-0 shadow-xs cursor-pointer"
-        title="Abrir Matriz de Roteamento (Medusa)"
-      >
-        <Layers className="w-3 h-3 text-indigo-400" />
-        <span className="hidden md:inline">Medusa</span>
-      </button>
-
-      {/* Keyboard Shortcuts Button */}
-      {onToggleShortcuts && (
+        {/* Quick Save */}
         <button
-          onClick={onToggleShortcuts}
-          className={`p-1 rounded border text-[11px] transition-colors cursor-pointer flex-shrink-0 bg-zinc-900 hover:bg-zinc-800 ${
-            showShortcuts
-              ? 'text-indigo-400 border-indigo-500/50 shadow-xs'
-              : 'text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-white'
-          }`}
-          title="Atalhos de teclado (?)"
+          onClick={onSaveProject}
+          className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center justify-center text-[11px] font-medium cursor-pointer flex-shrink-0 shadow-xs"
+          title="Salvar Projeto (Ctrl+S)"
         >
-          <Keyboard className="w-3 h-3" />
+          <Save className="w-3.5 h-3.5 text-indigo-400" />
         </button>
-      )}
 
-      {/* Minimalist Dropdown Menu Toggle */}
-      <div className="relative flex-shrink-0" ref={menuRef}>
+        {/* Medusa Routing Matrix */}
         <button
-          ref={menuBtnRef}
-          onClick={() => {
-            if (!isMenuOpen && menuBtnRef.current) {
-              const rect = menuBtnRef.current.getBoundingClientRect();
-              setMenuPos({ top: rect.bottom + 6, right: window.innerWidth - rect.right });
-            }
-            setIsMenuOpen(prev => !prev);
-          }}
-          className={`px-2 py-0.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-800 border-zinc-800 hover:border-zinc-700 ${
-            isMenuOpen
-              ? 'text-white border-zinc-700 shadow-sm'
-              : 'text-zinc-300 hover:text-white'
-          }`}
-          title="Menu de Ferramentas e Configurações"
+          onClick={onOpenMedusaRouter}
+          className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center justify-center text-[11px] font-medium flex-shrink-0 shadow-xs cursor-pointer"
+          title="Abrir Matriz de Roteamento (Medusa)"
         >
-          <Menu className="w-3 h-3 text-zinc-400" />
-          <span>Menu</span>
-          {midiDeviceCount > 0 && (
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400" />
-          )}
-          <ChevronDown className={`w-2.5 h-2.5 text-zinc-400 transition-transform duration-150 ${isMenuOpen ? 'rotate-180' : ''}`} />
+          <Layers className="w-3.5 h-3.5 text-indigo-400" />
         </button>
+
+        {/* Keyboard Shortcuts Button */}
+        {onToggleShortcuts && (
+          <button
+            onClick={onToggleShortcuts}
+            className={`p-1 rounded border text-[11px] transition-colors cursor-pointer flex-shrink-0 bg-zinc-900 hover:bg-zinc-800 ${
+              showShortcuts
+                ? 'text-indigo-400 border-indigo-500/50 shadow-xs'
+                : 'text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-white'
+            }`}
+            title="Atalhos de teclado (?)"
+          >
+            <Keyboard className="w-3 h-3" />
+          </button>
+        )}
+
+        {/* Minimalist Dropdown Menu Toggle */}
+        <div className="relative flex-shrink-0" ref={menuRef}>
+          <button
+            ref={menuBtnRef}
+            onClick={() => {
+              if (!isMenuOpen && menuBtnRef.current) {
+                const rect = menuBtnRef.current.getBoundingClientRect();
+                setMenuPos({ top: rect.bottom + 6, right: window.innerWidth - rect.right });
+              }
+              setIsMenuOpen(prev => !prev);
+            }}
+            className={`px-2 py-0.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-800 border-zinc-800 hover:border-zinc-700 ${
+              isMenuOpen
+                ? 'text-white border-zinc-700 shadow-sm'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+            title="Menu de Ferramentas e Configurações"
+          >
+            <Menu className="w-3 h-3 text-zinc-400" />
+            <span>Menu</span>
+            {midiDeviceCount > 0 && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400" />
+            )}
+            <ChevronDown className={`w-2.5 h-2.5 text-zinc-400 transition-transform duration-150 ${isMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Minimalist Dropdown — rendered via portal to escape overflow:hidden */}

@@ -31,6 +31,8 @@ import { userInstrumentsService } from './services/userInstrumentsService';
 import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
 import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
 import { companionService } from './services/companionService';
+import { ScannedPluginItem } from './types/companion';
+import { MenuBar } from './components/daw/MenuBar';
 import { TelaoView } from './components/daw/TelaoView';
 
 // Navigation view type
@@ -49,6 +51,14 @@ export const isDesktopApp = (): boolean => {
 export function App() {
   const { showAlert } = useDialog();
   const [isCompanionScannerOpen, setIsCompanionScannerOpen] = useState(false);
+
+  // ─── Startup Plugin Pre-scan ──────────────────────────────────────────────────
+  const [startupScanDone, setStartupScanDone] = useState(() => {
+    try { return Boolean(localStorage.getItem('sonority_startup_scan_done')); } catch { return false; }
+  });
+  const [startupScanRunning, setStartupScanRunning] = useState(false);
+  const [startupScanProgress, setStartupScanProgress] = useState(0);
+  const [startupScanCount, setStartupScanCount] = useState(0);
   // ─── Navigation ─────────────────────────────────────────────────────────────
   const isDesktop = isDesktopApp();
 
@@ -135,6 +145,60 @@ export function App() {
   useEffect(() => {
     companionService.initWebSocket();
   }, []);
+
+  // ─── Startup Plugin Pre-scan (roda na primeira abertura ou ao forçar rescan) ──
+  useEffect(() => {
+    if (startupScanDone) return; // já escaneou antes — não escanear novamente
+    let cancelled = false;
+    const runScan = async () => {
+      setStartupScanRunning(true);
+      setStartupScanProgress(0);
+      try {
+        // Simula progresso enquanto a busca real ocorre
+        const progressInterval = setInterval(() => {
+          setStartupScanProgress((p) => Math.min(p + Math.random() * 15, 90));
+        }, 180);
+
+        const results: ScannedPluginItem[] = await companionService.scanDirectories({
+          scanVst2: true,
+          scanVst3: true,
+          scanSoundFonts: true,
+          scanWavSamples: false,
+        });
+
+        clearInterval(progressInterval);
+        if (cancelled) return;
+
+        setStartupScanProgress(100);
+        setStartupScanCount(results.length);
+
+        // Armazena resultados no localStorage para uso posterior pelos racks
+        try {
+          localStorage.setItem('sonority_scanned_plugins', JSON.stringify(results));
+          localStorage.setItem('sonority_startup_scan_done', '1');
+        } catch {}
+
+        setTimeout(() => {
+          if (!cancelled) {
+            setStartupScanDone(true);
+            setStartupScanRunning(false);
+          }
+        }, 1200);
+      } catch {
+        if (!cancelled) {
+          setStartupScanDone(true);
+          setStartupScanRunning(false);
+        }
+      }
+    };
+
+    // Pequeno delay para não bloquear a renderização inicial
+    const timer = setTimeout(runScan, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [startupScanDone]);
 
   // ─── AudioContext unlock on first user gesture ────────────────────────────────
   // Browsers block AudioContext from starting until a user gesture. We register a
@@ -252,15 +316,26 @@ export function App() {
   // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
   const handleMidiNoteOn = useCallback(
     async (note: number, velocity: number, deviceId?: string) => {
+      try {
+        audioEngine.resume();
+        virtualInstrumentEngine.ensureStarted();
+      } catch {}
+
       const armedTracks = project.tracks.filter((t) => t.isArmed);
       const anyTrackArmed = armedTracks.length > 0;
 
-      // Se nenhuma trilha estiver armada para gravação e o Rack de Instrumentos não estiver aberto: silêncio total
-      if (!anyTrackArmed && !activeVITrack) {
+      // Trilha ativa para receber MIDI:
+      // Se houver faixas armadas, apenas as faixas armadas recebem MIDI.
+      // Se nenhuma estiver armada, a faixa atualmente selecionada (se for de instrumento) ou com o rack VI aberto recebe.
+      const targetTracks = anyTrackArmed
+        ? armedTracks
+        : project.tracks.filter((t) => (t.id === selectedTrackId || t.id === activeVITrack?.id) && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+
+      if (targetTracks.length === 0) {
         return;
       }
 
-      project.tracks.forEach(async (track) => {
+      targetTracks.forEach(async (track) => {
         // 1. Verificação estrita de correspondência de dispositivo MIDI
         const targetDevice = track.midiInputDeviceId || 'all';
         const isDeviceMatch =
@@ -269,15 +344,6 @@ export function App() {
             : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
 
         if (!isDeviceMatch) return;
-
-        // 2. Foco / Armamento de gravação:
-        // Apenas trilhas explicitamente armadas para gravação (isArmed), ou a trilha com o Rack VI aberto no momento,
-        // podem receber notas MIDI.
-        const isTrackActiveForInput = anyTrackArmed
-          ? track.isArmed
-          : activeVITrack?.id === track.id;
-
-        if (!isTrackActiveForInput) return;
 
         // Se a faixa não tiver instrumento virtual ou preset configurado (ex: faixa pura de áudio), não toca sons
         const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
@@ -348,7 +414,7 @@ export function App() {
         }
       });
     },
-    [project.tracks, activeVITrack]
+    [project.tracks, activeVITrack, selectedTrackId]
   );
 
   const handleMidiNoteOff = useCallback(
@@ -356,7 +422,11 @@ export function App() {
       const armedTracks = project.tracks.filter((t) => t.isArmed);
       const anyTrackArmed = armedTracks.length > 0;
 
-      if (!anyTrackArmed && !activeVITrack) {
+      const targetTracks = anyTrackArmed
+        ? armedTracks
+        : project.tracks.filter((t) => (t.id === selectedTrackId || t.id === activeVITrack?.id) && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+
+      if (targetTracks.length === 0) {
         return;
       }
 
@@ -368,12 +438,6 @@ export function App() {
             : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
 
         if (!isDeviceMatch) return;
-
-        const isTrackActiveForInput = anyTrackArmed
-          ? track.isArmed
-          : activeVITrack?.id === track.id;
-
-        if (!isTrackActiveForInput) return;
 
         const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
         if (!hasInstrument) return;
@@ -391,7 +455,7 @@ export function App() {
         }
       });
     },
-    [project.tracks, activeVITrack]
+    [project.tracks, activeVITrack, selectedTrackId]
   );
 
   const handleMidiPitchBend = useCallback(
@@ -588,8 +652,17 @@ export function App() {
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
-      // Finaliza a gravação física nativa da placa de som em paralelo
-      companionService.stopNativeRecording().catch(() => null);
+      const targetTrackPre =
+        (recordingTrackIdRef.current ? project.tracks.find((t) => t.id === recordingTrackIdRef.current) : null) ||
+        project.tracks.find((t) => t.isArmed);
+      const isTargetInstrument = Boolean(
+        targetTrackPre?.instrument ||
+        targetTrackPre?.viPresetId ||
+        (targetTrackPre && virtualInstrumentEngine.hasInstrument(targetTrackPre.id))
+      );
+      if (!isTargetInstrument) {
+        companionService.stopNativeRecording().catch(() => null);
+      }
       const { blob, buffer } = await audioEngine.stopRecording();
       setIsRecording(false);
       isRecordingRef.current = false;
@@ -748,8 +821,10 @@ export function App() {
         isInstrumentTrack,
         armedTrack?.inputChannel
       );
-      // Inicia gravação física de microfones da placa no motor nativo
-      companionService.startNativeRecording().catch(() => null);
+      // Inicia gravação física de microfones da placa no motor nativo SOMENTE se NÃO for instrumento virtual
+      if (!isInstrumentTrack) {
+        companionService.startNativeRecording().catch(() => null);
+      }
 
       setIsRecording(true);
       isRecordingRef.current = true;
@@ -937,7 +1012,7 @@ export function App() {
       pan: 0,
       isMuted: false,
       isSoloed: false,
-      isArmed: false,
+      isArmed: Boolean(defaultVIPresetId || defaultInstrument),
       instrument: defaultInstrument,
       viPresetId: defaultVIPresetId,
       groupId: config?.groupId,
@@ -1530,6 +1605,54 @@ export function App() {
               : 'theme-reaper'
         }`}
     >
+      {/* ── Plugin Pre-scan Startup Overlay ──────────────────────────────────── */}
+      {startupScanRunning && (
+        <div className="fixed inset-0 z-[9999] flex items-end justify-center pb-6 pointer-events-none">
+          <div className="bg-zinc-900/95 border border-zinc-700 rounded-xl shadow-2xl px-5 py-3 flex flex-col gap-2 min-w-[300px] max-w-[400px] pointer-events-auto">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
+              <span className="text-xs font-bold text-zinc-200">Escaneando plugins VST...</span>
+              <span className="ml-auto text-[10px] font-mono text-zinc-500">{Math.round(startupScanProgress)}%</span>
+            </div>
+            <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-600 to-cyan-500 rounded-full transition-all duration-300"
+                style={{ width: `${startupScanProgress}%` }}
+              />
+            </div>
+            <p className="text-[10px] text-zinc-500 font-mono">
+              {startupScanProgress >= 100
+                ? `✓ ${startupScanCount} plugins encontrados`
+                : 'Buscando VST2, VST3 e SoundFonts...'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ── REAPER-style Menu Bar ─────────────────────────────────────────────── */}
+      <MenuBar
+        projectName={project.name}
+        onSaveProject={handleSaveProject}
+        onOpenExport={() => setIsExportOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenProfile={() => navigateTo('profile')}
+        onGoHome={() => navigateTo('dashboard')}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onToggleGrid={() => setIsGridVisible((v) => !v)}
+        isGridVisible={isGridVisible}
+        onOpenAIMaster={() => setIsAIMasterOpen(true)}
+        onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
+        onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
+        midiDeviceCount={midiDevices.length}
+        layoutMode={layoutMode}
+        onChangeLayout={setLayoutMode}
+        isMixerOpen={isMixerOpen}
+        onToggleMixer={() => setIsMixerOpen((v) => !v)}
+      />
+
       {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
         <Timeline

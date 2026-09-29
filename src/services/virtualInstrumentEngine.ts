@@ -513,9 +513,17 @@ class VirtualInstrumentEngine {
     const inputNode = audioEngine.getTrackInputNode(trackId);
     if (inputNode && channel) {
       try {
-        Tone.connect(channel, inputNode);
+        if ((channel as any).output && typeof (channel as any).output.connect === 'function') {
+          (channel as any).output.connect(inputNode);
+        } else if (typeof (channel as any).connect === 'function') {
+          (channel as any).connect(inputNode);
+        } else {
+          Tone.connect(channel, inputNode);
+        }
       } catch {
-        try { (channel as any).connect(inputNode); } catch {}
+        try {
+          Tone.connect(channel, inputNode);
+        } catch {}
       }
     }
 
@@ -606,6 +614,18 @@ class VirtualInstrumentEngine {
       return;
     }
 
+    // Garante conexão do channel do instrumento virtual ao inputNode da faixa
+    const inputNode = audioEngine.getTrackInputNode(trackId);
+    if (inputNode && activeVI.channel) {
+      try {
+        if ((activeVI.channel as any).output && typeof (activeVI.channel as any).output.connect === 'function') {
+          (activeVI.channel as any).output.connect(inputNode);
+        } else {
+          Tone.connect(activeVI.channel, inputNode);
+        }
+      } catch {}
+    }
+
     // Registra tecla mantida fisicamente
     let held = this.physicallyHeldKeys.get(trackId);
     if (!held) {
@@ -623,10 +643,27 @@ class VirtualInstrumentEngine {
     const vel = Math.max(0.05, Math.min(1, velocity / 127));
     const now = Tone.now();
 
+    let didSound = false;
     try {
-      activeVI.synth.triggerAttack(noteName, now, vel);
+      if (activeVI.synth && typeof activeVI.synth.triggerAttack === 'function') {
+        if ((activeVI.synth as any).loaded !== false) {
+          activeVI.synth.triggerAttack(noteName, now, vel);
+          didSound = true;
+        }
+      }
     } catch (e) {
       // Disparo resiliente
+    }
+
+    if (!didSound) {
+      const instType = activeVI.preset?.category?.toLowerCase().includes('bass')
+        ? 'bass'
+        : activeVI.preset?.category?.toLowerCase().includes('percuss')
+        ? 'drums'
+        : activeVI.preset?.id?.includes('piano')
+        ? 'piano'
+        : 'synth';
+      audioEngine.playMidiNoteOn(midiNote, velocity, trackId, instType as any);
     }
   }
 
@@ -677,6 +714,9 @@ class VirtualInstrumentEngine {
     } catch (e) {
       // ignore
     }
+    try {
+      audioEngine.playMidiNoteOff(midiNote, trackId);
+    } catch {}
   }
 
   /**
@@ -882,19 +922,30 @@ class VirtualInstrumentEngine {
   }
 
   /**
-   * Conecta a saída de áudio do instrumento virtual diretamente a um AudioNode (ex: bus de gravação isolado)
+   * Verifica se há instrumento virtual ativo e pronto na faixa especificada
+   */
+  hasInstrument(trackId: string): boolean {
+    return Boolean(this.activeInstruments.get(trackId)?.synth);
+  }
+
+  /**
+   * Conecta a saída de áudio do instrumento virtual diretamente a um AudioNode (ex: bus de gravação isolado ou inputNode)
    * Estabelece conexão ÚNICA com ganho unitário transparente, evitando sobreposição e distorção.
    */
   connectTrackAudioTo(trackId: string, destination: AudioNode): void {
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.channel || !destination) return;
     try {
-      Tone.connect(vi.channel, destination);
+      if ((vi.channel as any).output && typeof (vi.channel as any).output.connect === 'function') {
+        (vi.channel as any).output.connect(destination);
+      } else if (typeof (vi.channel as any).connect === 'function') {
+        (vi.channel as any).connect(destination);
+      } else {
+        Tone.connect(vi.channel, destination);
+      }
     } catch {
       try {
-        if (typeof (vi.channel as any).connect === 'function') {
-          (vi.channel as any).connect(destination);
-        }
+        Tone.connect(vi.channel, destination);
       } catch {}
     }
   }
@@ -962,10 +1013,6 @@ class VirtualInstrumentEngine {
 
   getAllActiveVIs(): Map<string, ActiveVI> {
     return this.activeInstruments;
-  }
-
-  hasInstrument(trackId: string): boolean {
-    return this.activeInstruments.has(trackId);
   }
 }
 
