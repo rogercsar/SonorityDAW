@@ -2,57 +2,11 @@ import { ProjectData, AudioTrack, AudioClip } from '../types/daw';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { audioEngine } from './audioEngine';
 
+import { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl, LOCAL_AUDIO_PREFIX } from './audioStorage';
+export { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl };
+
 const LOCAL_STORAGE_KEY = 'sonority_web_projects';
-const LOCAL_AUDIO_DB = 'sonority_audio';
-const LOCAL_AUDIO_STORE = 'files';
-const LOCAL_AUDIO_PREFIX = 'local-audio:';
 
-function openLocalAudioDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(LOCAL_AUDIO_DB, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(LOCAL_AUDIO_STORE);
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function storeLocalAudio(file: Blob): Promise<string> {
-  const key = `audio-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const database = await openLocalAudioDatabase();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_AUDIO_STORE, 'readwrite');
-      transaction.objectStore(LOCAL_AUDIO_STORE).put(file, key);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-    return `${LOCAL_AUDIO_PREFIX}${key}`;
-  } finally {
-    database.close();
-  }
-}
-
-export async function loadAudioFromStorage(audioUrl: string): Promise<Blob | null> {
-  if (audioUrl.startsWith(LOCAL_AUDIO_PREFIX)) {
-    const key = audioUrl.slice(LOCAL_AUDIO_PREFIX.length);
-    const database = await openLocalAudioDatabase();
-    try {
-      return await new Promise((resolve, reject) => {
-        const request = database.transaction(LOCAL_AUDIO_STORE, 'readonly').objectStore(LOCAL_AUDIO_STORE).get(key);
-        request.onsuccess = () => resolve((request.result as Blob) || null);
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      database.close();
-    }
-  }
-
-  const response = await fetch(audioUrl);
-  return response.ok ? response.blob() : null;
-}
 
 // ─── Audio Clip Demo Generation ──────────────────────────────────────────────
 
@@ -380,10 +334,29 @@ function isMissingProjectDataColumnError(err: any): boolean {
 /** Save project to both localStorage (immediate) and Supabase JSONB (remote) */
 export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string }> {
   try {
+    // 0. Garante persistência permanente em IndexedDB para qualquer clip com áudio em memória sem URL persistente
+    if (project.tracks && Array.isArray(project.tracks)) {
+      for (const track of project.tracks) {
+        if (track.clips && Array.isArray(track.clips)) {
+          for (const clip of track.clips) {
+            if (clip.audioBuffer && (!clip.audioUrl || clip.audioUrl.startsWith('blob:'))) {
+              try {
+                const blob = audioEngine.audioBufferToWavBlob(clip.audioBuffer);
+                clip.audioUrl = await storeLocalAudio(blob);
+              } catch (e) {
+                console.warn(`[ProjectService] Erro ao persistir áudio do clip ${clip.name}:`, e);
+              }
+            }
+          }
+        }
+      }
+    }
+
     // 1. Always write local copy first (fast, offline-safe)
     storeLocalProject(project);
 
     // 2. Sync full project JSON to Supabase
+
     if (isSupabaseConfigured) {
       try {
         const { data: { user } } = await supabase.auth.getUser();

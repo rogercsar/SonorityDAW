@@ -6,6 +6,7 @@ import {
   Layout, ChevronDown, ChevronUp, Zap, VolumeX, Film, Plus, Eye, EyeOff
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
+import { loadAudioFromStorage } from '../../services/projectService';
 import { getVSBufferCache, setVSBufferCache, saveVSProject, STEM_TYPE_CONFIG } from '../../services/vsProjectService';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
 import { VideoSyncMonitor } from '../daw/VideoSyncMonitor';
@@ -137,11 +138,13 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
         for (const stem of currentTrack.stems) {
           if (!stem.audioBuffer && !getVSBufferCache(stem.id) && stem.audioUrl) {
             try {
-              const res = await fetch(stem.audioUrl);
-              const arrayBuf = await res.arrayBuffer();
-              const decoded = await ctx.current.decodeAudioData(arrayBuf);
-              setVSBufferCache(stem.id, decoded);
-              stem.audioBuffer = decoded;
+              const blob = await loadAudioFromStorage(stem.audioUrl);
+              if (blob) {
+                const arrayBuf = await blob.arrayBuffer();
+                const decoded = await ctx.current.decodeAudioData(arrayBuf);
+                setVSBufferCache(stem.id, decoded);
+                stem.audioBuffer = decoded;
+              }
             } catch (err) {
               console.warn(`[VSPlayer] Falha ao recuperar áudio de "${stem.name}":`, err);
             }
@@ -149,11 +152,13 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
         }
       } else if (!currentTrack.audioBuffer && !getVSBufferCache(currentTrack.id) && currentTrack.audioUrl) {
         try {
-          const res = await fetch(currentTrack.audioUrl);
-          const arrayBuf = await res.arrayBuffer();
-          const decoded = await ctx.current.decodeAudioData(arrayBuf);
-          setVSBufferCache(currentTrack.id, decoded);
-          currentTrack.audioBuffer = decoded;
+          const blob = await loadAudioFromStorage(currentTrack.audioUrl);
+          if (blob) {
+            const arrayBuf = await blob.arrayBuffer();
+            const decoded = await ctx.current.decodeAudioData(arrayBuf);
+            setVSBufferCache(currentTrack.id, decoded);
+            currentTrack.audioBuffer = decoded;
+          }
         } catch (err) {
           console.warn(`[VSPlayer] Falha ao recuperar áudio de "${currentTrack.name}":`, err);
         }
@@ -161,6 +166,35 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     };
     recoverBuffers();
   }, [currentTrack]);
+
+  // Precarregamento preventivo em segundo plano de todas as músicas do projeto
+  useEffect(() => {
+    project.tracks.forEach(async (t) => {
+      if (t.isMultitrack && t.stems) {
+        for (const s of t.stems) {
+          if (!s.audioBuffer && !getVSBufferCache(s.id) && s.audioUrl) {
+            try {
+              const b = await loadAudioFromStorage(s.audioUrl);
+              if (b) {
+                const dec = await ctx.current.decodeAudioData(await b.arrayBuffer());
+                setVSBufferCache(s.id, dec);
+                s.audioBuffer = dec;
+              }
+            } catch {}
+          }
+        }
+      } else if (!t.audioBuffer && !getVSBufferCache(t.id) && t.audioUrl) {
+        try {
+          const b = await loadAudioFromStorage(t.audioUrl);
+          if (b) {
+            const dec = await ctx.current.decodeAudioData(await b.arrayBuffer());
+            setVSBufferCache(t.id, dec);
+            t.audioBuffer = dec;
+          }
+        } catch {}
+      }
+    });
+  }, [project.tracks]);
 
   // Build cumulative start times for sequential timeline
   const cumulativeStarts = project.tracks.reduce<number[]>((acc, t, i) => {
@@ -183,9 +217,9 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
     videoSyncEngine.onDAWStop();
   }, []);
 
-  const playTrack = useCallback((idx: number, startAt = 0) => {
+  const playTrack = useCallback(async (idx: number, startAt = 0) => {
     if (ctx.current.state === 'suspended') {
-      ctx.current.resume().catch(() => {});
+      await ctx.current.resume().catch(() => {});
     }
 
     // Stop existing sources
@@ -199,6 +233,37 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
 
     const track = project.tracks[idx];
     if (!track) return;
+
+    // Recupera e decodifica preventivamente qualquer áudio que ainda não esteja em memória
+    if (track.isMultitrack && track.stems && track.stems.length > 0) {
+      await Promise.all(
+        track.stems.map(async (stem) => {
+          if (!stem.audioBuffer && !getVSBufferCache(stem.id) && stem.audioUrl) {
+            try {
+              const blob = await loadAudioFromStorage(stem.audioUrl);
+              if (blob) {
+                const dec = await ctx.current.decodeAudioData(await blob.arrayBuffer());
+                setVSBufferCache(stem.id, dec);
+                stem.audioBuffer = dec;
+              }
+            } catch (err) {
+              console.warn(`[VSPlayer] Falha ao recuperar áudio de ${stem.name}:`, err);
+            }
+          }
+        })
+      );
+    } else if (!track.audioBuffer && !getVSBufferCache(track.id) && track.audioUrl) {
+      try {
+        const blob = await loadAudioFromStorage(track.audioUrl);
+        if (blob) {
+          const dec = await ctx.current.decodeAudioData(await blob.arrayBuffer());
+          setVSBufferCache(track.id, dec);
+          track.audioBuffer = dec;
+        }
+      } catch (err) {
+        console.warn(`[VSPlayer] Falha ao recuperar áudio de ${track.name}:`, err);
+      }
+    }
 
     const masterGain = ctx.current.createGain();
     masterGain.gain.value = masterVolume;
@@ -248,6 +313,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
         const trackGain = ctx.current.createGain();
         trackGain.gain.value = masterVolume;
         stemGainsRef.current[track.id] = trackGain;
+
 
         const trackAnalyser = ctx.current.createAnalyser();
         trackAnalyser.fftSize = 128;
@@ -661,10 +727,10 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
                 {/* Global seekbar */}
                 <div
                   onClick={handleSeekGlobal}
-                  className="h-2.5 bg-zinc-900 rounded-full overflow-hidden cursor-pointer relative group border border-zinc-850"
+                  className="h-3 relative cursor-pointer group flex items-center"
                   title="Clique para navegar no setlist"
                 >
-                  <div className="absolute inset-0 flex">
+                  <div className="w-full h-2.5 bg-zinc-900 rounded-full overflow-hidden relative border border-zinc-850 flex">
                     {project.tracks.map((t, i) => {
                       const segWidth = totalDuration > 0 ? ((t.duration || 0) / totalDuration) * 100 : 0;
                       return (
@@ -697,7 +763,7 @@ export function VSPlayer({ project, onBack, onEditProject, onOpenInDAW }: VSPlay
 
                   {totalDuration > 0 && (
                     <div
-                      className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_4px_rgba(255,255,255,0.8)] pointer-events-none"
+                      className="absolute -top-1 -bottom-1 w-1 bg-white rounded-full shadow-[0_0_8px_rgba(255,255,255,1)] pointer-events-none z-20 -ml-0.5"
                       style={{ left: `${globalProgress * 100}%` }}
                     />
                   )}

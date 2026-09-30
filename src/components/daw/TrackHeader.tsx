@@ -22,6 +22,7 @@ interface TrackHeaderProps {
   onSelect: (e: React.MouseEvent) => void;
   isDragging?: boolean;
   onDragStart?: (e: React.DragEvent, trackId: string) => void;
+  onPointerReorderStart?: (e: React.PointerEvent, trackId: string) => void;
   height?: number;
   /** Pass `isPlaying || isRecording` — gates the analyser polling loop. */
   isActive?: boolean;
@@ -220,6 +221,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   onSelect,
   isDragging,
   onDragStart,
+  onPointerReorderStart,
   height,
   isActive = false,
   takesCount,
@@ -496,7 +498,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             e.stopPropagation();
             if (onDragStart) onDragStart(e, track.id);
           }}
-          className="p-0.5 rounded cursor-grab active:cursor-grabbing text-zinc-500 hover:text-white transition-colors"
+          onPointerDown={(e) => {
+            if (onPointerReorderStart) onPointerReorderStart(e, track.id);
+          }}
+          className="p-0.5 rounded cursor-grab active:cursor-grabbing text-zinc-500 hover:text-white transition-colors touch-none"
           title="Arraste para reordenar"
         >
           <GripVertical className="w-2.5 h-2.5" />

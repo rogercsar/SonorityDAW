@@ -3,8 +3,9 @@ import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, 
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
-import { convertVSProjectToDAW } from './services/vsProjectService';
+import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
+
 
 // Pages
 import { LandingPage } from './components/landing/LandingPage';
@@ -98,19 +99,31 @@ async function restoreProjectAudioBuffers(project: ProjectData): Promise<Project
   const demo = project.id === 'demo-project-01' ? getDefaultDemoProject() : null;
   const tracks = await Promise.all((project.tracks || []).map(async (track, trackIndex) => {
     const restoreClips = async (clips: AudioClip[], fallbackClips: AudioClip[] = []) => Promise.all(clips.map(async (clip, clipIndex) => {
-      let audioBuffer = clip.audioBuffer;
+      let audioBuffer = clip.audioBuffer || getVSBufferCache(clip.id) || getVSBufferCache(clip.trackId);
       if (!audioBuffer && clip.audioUrl) {
         try {
           const blob = await loadAudioFromStorage(clip.audioUrl);
-          if (blob) audioBuffer = await audioEngine.getAudioContext().decodeAudioData(await blob.arrayBuffer());
+          if (blob) {
+            const arrayBuf = await blob.arrayBuffer();
+            audioBuffer = await audioEngine.getAudioContext().decodeAudioData(arrayBuf);
+            setVSBufferCache(clip.id, audioBuffer);
+            setVSBufferCache(clip.trackId, audioBuffer);
+          }
         } catch (err) {
           console.warn(`[Project] Falha ao carregar áudio do clip "${clip.name}":`, err);
         }
       }
+      const finalBuffer = audioBuffer || fallbackClips[clipIndex]?.audioBuffer;
+      const peaks = (clip.peaks && clip.peaks.length > 0)
+        ? clip.peaks
+        : finalBuffer
+        ? audioEngine.extractPeaks(finalBuffer, 400)
+        : fallbackClips[clipIndex]?.peaks || [];
+
       return {
         ...clip,
-        audioBuffer: audioBuffer || fallbackClips[clipIndex]?.audioBuffer,
-        peaks: clip.peaks || fallbackClips[clipIndex]?.peaks || [],
+        audioBuffer: finalBuffer,
+        peaks,
       };
     }));
     const clips = await restoreClips(track.clips || [], demo?.tracks[trackIndex]?.clips || []);
@@ -514,7 +527,10 @@ export function App() {
         const presetId = (track.viPresetId || '').toLowerCase();
         const fallbackInstrument = track.instrument ||
           (presetId.includes('bass') ? 'bass' : presetId.includes('piano') ? 'piano' :
-            presetId.includes('drum') ? 'drums' : presetId.includes('pad') ? 'pad' : 'synth');
+            presetId.includes('drum') ? 'drums' : presetId.includes('pad') ? 'pad' :
+            presetId.includes('organ') || presetId.includes('org') ? 'organ' :
+            presetId.includes('string') || presetId.includes('corda') ? 'strings' :
+            presetId.includes('guitar') || presetId.includes('viol') ? 'guitar' : 'synth');
         audioEngine.playMidiNoteOn(note, velocity, track.id, fallbackInstrument);
       });
     },
@@ -1415,11 +1431,12 @@ export function App() {
     setCurrentView('studio');
   };
 
-  const handleOpenVSProjectInDAW = (vsProj: VSProject) => {
+  const handleOpenVSProjectInDAW = async (vsProj: VSProject) => {
     handleStop();
     const dawProject = convertVSProjectToDAW(vsProj);
-    setProject(dawProject);
-    setSelectedTrackId(dawProject.tracks[0]?.id || null);
+    const restored = await restoreProjectAudioBuffers(dawProject);
+    setProject(restored);
+    setSelectedTrackId(restored.tracks[0]?.id || null);
     setCurrentView('studio');
   };
 

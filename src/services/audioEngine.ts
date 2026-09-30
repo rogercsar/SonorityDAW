@@ -1,8 +1,10 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 import { virtualInstrumentEngine } from './virtualInstrumentEngine';
 import { uploadAudioToStorage } from './projectService';
+import { loadAudioFromStorage } from './audioStorage';
 import { isSupabaseConfigured } from './supabase';
 import * as Tone from 'tone';
+
 
 export interface TrackAudioNodes {
   inputNode: GainNode;
@@ -941,6 +943,24 @@ export class AudioEngine {
 
     // Apply solo/mute routing IMMEDIATELY before scheduling so non-solo tracks never leak on start/restart
     this.updateSoloMuteRouting(tracks, true);
+
+    // Garante que qualquer clipe sem buffer em memória seja carregado e decodificado antes de disparar
+    await Promise.all(
+      tracks.flatMap((t) => t.clips || []).map(async (clip) => {
+        if (!clip.audioBuffer && clip.audioUrl) {
+          try {
+            const blob = await loadAudioFromStorage(clip.audioUrl);
+            if (blob) {
+              const arrayBuf = await blob.arrayBuffer();
+              const decoded = await this.getContext().decodeAudioData(arrayBuf);
+              clip.audioBuffer = decoded;
+            }
+          } catch (err) {
+            console.warn(`[AudioEngine] Falha ao decodificar áudio do clip "${clip.name}":`, err);
+          }
+        }
+      })
+    );
 
     // Schedule audio playback for each clip
     try {

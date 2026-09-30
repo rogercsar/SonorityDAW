@@ -83,7 +83,8 @@
         "title": "Sonority.DAW",
         "width": 1100,
         "minWidth": 800,
-        "minHeight": 600
+        "minHeight": 600,
+        "fileDropEnabled": false
       }
     ]
   }

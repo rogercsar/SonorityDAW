@@ -594,9 +594,9 @@ export const Timeline: React.FC<TimelineProps> = ({
   }, 0);
 
   const baseWidthNeeded = Math.max(
-    3000,
-    (maxClipEndTime + 120) * pixelsPerSecond,
-    (currentTime + 120) * pixelsPerSecond,
+    25000,
+    (maxClipEndTime + 600) * pixelsPerSecond,
+    (currentTime + 600) * pixelsPerSecond,
     extraScrollWidth
   );
   const totalDuration = baseWidthNeeded / pixelsPerSecond;
@@ -708,6 +708,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   // ── Playhead & time-display: updated via direct DOM to avoid React re-renders on every RAF tick ──
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const markerLanePlayheadRef = useRef<HTMLDivElement | null>(null);
   const timeDisplayRef = useRef<HTMLDivElement | null>(null);
   // Keep a local ref to pixelsPerSecond so the RAF callback always sees the latest zoom level
   const pixelsPerSecondRef = useRef(pixelsPerSecond);
@@ -718,6 +719,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     const transformStr = `translateX(${positionPx}px)`;
     if (playheadRef.current) playheadRef.current.style.transform = transformStr;
     if (rulerPlayheadRef.current) rulerPlayheadRef.current.style.transform = transformStr;
+    if (markerLanePlayheadRef.current) markerLanePlayheadRef.current.style.transform = transformStr;
   }, [pixelsPerSecond]);
 
   // 60fps continuous requestAnimationFrame loop updating needle transform and timeDisplay outside React
@@ -742,6 +744,9 @@ export const Timeline: React.FC<TimelineProps> = ({
       }
       if (rulerPlayheadRef.current) {
         rulerPlayheadRef.current.style.transform = transformStr;
+      }
+      if (markerLanePlayheadRef.current) {
+        markerLanePlayheadRef.current.style.transform = transformStr;
       }
       if (timeDisplayRef.current) {
         const formatted = formatTimeLocal(curTime);
@@ -780,6 +785,9 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
     if (rulerPlayheadRef.current) {
       rulerPlayheadRef.current.style.transform = transformStr;
+    }
+    if (markerLanePlayheadRef.current) {
+      markerLanePlayheadRef.current.style.transform = transformStr;
     }
     if (timeDisplayRef.current) {
       const mins = Math.floor(currentTime / 60);
@@ -993,6 +1001,59 @@ export const Timeline: React.FC<TimelineProps> = ({
     dragSrcIdRef.current = null;
   };
 
+  const handleTrackPointerDown = (e: React.PointerEvent, trackId: string) => {
+    if (e.button !== 0) return;
+    dragSrcIdRef.current = trackId;
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {}
+
+    const onPointerMove = (moveEv: PointerEvent) => {
+      const el = document.elementFromPoint(moveEv.clientX, moveEv.clientY);
+      const row = el?.closest('[data-track-id]');
+      const targetId = row?.getAttribute('data-track-id');
+      if (targetId && targetId !== dragSrcIdRef.current) {
+        setDragOverTrackId(targetId);
+      } else {
+        setDragOverTrackId(null);
+      }
+    };
+
+    const onPointerUp = (upEv: PointerEvent) => {
+      target.removeEventListener('pointermove', onPointerMove);
+      target.removeEventListener('pointerup', onPointerUp);
+      try {
+        target.releasePointerCapture(upEv.pointerId);
+      } catch {}
+
+      const el = document.elementFromPoint(upEv.clientX, upEv.clientY);
+      const row = el?.closest('[data-track-id]');
+      const dropTargetId = row?.getAttribute('data-track-id');
+      const srcId = dragSrcIdRef.current;
+      if (srcId && dropTargetId && srcId !== dropTargetId) {
+        const ids = tracks.map((t) => t.id);
+        const movingIds = selectedTrackIdsRef.current.has(srcId) && selectedTrackIdsRef.current.size > 1
+          ? ids.filter((id) => selectedTrackIdsRef.current.has(id))
+          : [srcId];
+        if (!movingIds.includes(dropTargetId)) {
+          const remainingIds = ids.filter((id) => !movingIds.includes(id));
+          const targetIndex = remainingIds.indexOf(dropTargetId);
+          if (targetIndex !== -1) {
+            const reordered = [...remainingIds];
+            reordered.splice(targetIndex, 0, ...movingIds);
+            onReorderTracks(reordered);
+          }
+        }
+      }
+      setDragOverTrackId(null);
+      dragSrcIdRef.current = null;
+    };
+
+    target.addEventListener('pointermove', onPointerMove);
+    target.addEventListener('pointerup', onPointerUp);
+  };
+
   // Track Group Edit & Delete State
   const [editingGroup, setEditingGroup] = useState<GroupInfo | null>(null);
   const [editGroupName, setEditGroupName] = useState('');
@@ -1203,8 +1264,8 @@ export const Timeline: React.FC<TimelineProps> = ({
       isSyncingScrollRef.current = false;
     }
     const visibleRightEdge = target.scrollLeft + target.clientWidth;
-    if (visibleRightEdge + 1200 > extraScrollWidth) {
-      setExtraScrollWidth(visibleRightEdge + 3000);
+    if (visibleRightEdge + 3000 > timelineWidth) {
+      setExtraScrollWidth(Math.max(timelineWidth, visibleRightEdge) + 15000);
     }
   };
 
@@ -1616,10 +1677,10 @@ export const Timeline: React.FC<TimelineProps> = ({
   }, []);
 
   // --- Measure Bars and Beats ---
-  const secondsPerBeat = 60 / bpm;
+  const secondsPerBeat = 60 / (bpm || 120);
   const beatsPerBar = 4;
   const secondsPerBar = secondsPerBeat * beatsPerBar;
-  const totalBars = Math.ceil(totalDuration / secondsPerBar);
+  const totalBars = Math.ceil(timelineWidth / (secondsPerBar * pixelsPerSecond)) + 10;
 
   // --- Clip Dragging Handlers with Magnetic Snap & Anchors ---
   const handleClipMouseDown = (
@@ -2903,6 +2964,7 @@ function sliceAudioBuffer(
                         onOpenVI={onOpenVI}
                         onContextMenu={handleOpenContextMenu}
                         onDragStart={handleTrackDragStart}
+                        onPointerReorderStart={handleTrackPointerDown}
                         isActive={isPlaying || isRecording}
                         takesCount={track.takes?.length}
                         isTakesExpanded={expandedTakeTrackIds.has(track.id)}
@@ -2942,18 +3004,26 @@ function sliceAudioBuffer(
                 </React.Fragment>
               );
             })}
-            {/* Empty zone: right-click hint */}
+            {/* Exactly 1 empty track slot after the last track */}
             {tracks.length > 0 || visualItems.length > 0 ? (
               <div
-                className="h-8 flex items-center justify-center text-[10px] text-neutral-700 cursor-default"
+                className="w-full border-b border-dashed border-zinc-800/80 hover:border-zinc-700 bg-zinc-950/40 hover:bg-zinc-900/30 flex items-center justify-center gap-2 text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer select-none flex-shrink-0"
+                style={{ height: `${defaultTrackHeight}px` }}
+                onClick={() => {
+                  setAddTrackModalMode('track');
+                  setAddTrackTargetGroupId(undefined);
+                  setIsAddTrackOpen(true);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setAddTrackModalMode('track');
                   setAddTrackTargetGroupId(undefined);
                   setIsAddTrackOpen(true);
                 }}
+                title="Clique para adicionar uma nova faixa"
               >
-                Clique direito para adicionar faixa
+                <Plus size={14} className="text-zinc-500" />
+                <span className="text-xs font-medium">Nova Faixa</span>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center p-6 text-center text-zinc-500 gap-2.5 my-auto">
@@ -3087,8 +3157,11 @@ function sliceAudioBuffer(
               className="absolute top-0 bottom-0 pointer-events-none z-30"
               style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
             >
-              <div className="w-3.5 h-3.5 bg-red-500 rotate-45 -ml-[6.5px] -mt-1 shadow-sm border border-zinc-300/40 pointer-events-none" />
-              <div className="w-px h-full bg-red-500/80 pointer-events-none" />
+              <div
+                className="w-3.5 h-3.5 bg-red-500 rotate-45 -ml-[6.5px] shadow-md border border-white/60 pointer-events-none"
+                style={{ marginTop: '5px' }}
+              />
+              <div className="w-0.5 h-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)] pointer-events-none" />
             </div>
           </div>
 
@@ -3118,18 +3191,27 @@ function sliceAudioBuffer(
                 <span className="truncate max-w-[85px]">{marker.name}</span>
               </div>
             ))}
+
+            {/* Continuous Playhead Needle passing through Section Markers Lane */}
+            <div
+              ref={markerLanePlayheadRef}
+              className="absolute top-0 bottom-0 w-0.5 bg-red-500 pointer-events-none z-30 shadow-[0_0_8px_rgba(239,68,68,0.9)]"
+              style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
+            />
           </div>
 
 
-          {/* Track Lanes Container — Full height grid background */}
+          {/* Track Lanes Container — Grid background strictly over active tracks and the single empty track lane */}
           <div
             onClick={handleTimelineLaneClick}
-            className="flex-1 relative cursor-crosshair min-h-[calc(100%-2rem)]"
-            style={{ width: `${timelineWidth}px` }}
+            className="relative cursor-crosshair flex-shrink-0"
+            style={{
+              width: `${timelineWidth}px`,
+            }}
           >
             {/* Grid beat & bar lines background (Subtle dark gray vertical guide lines) */}
             {(isGridVisible ?? true) && (
-              <div className="absolute inset-0 pointer-events-none min-h-full flex overflow-hidden">
+              <div className="absolute inset-0 pointer-events-none min-h-full h-full overflow-hidden">
                 {Array.from({ length: totalBars }).map((_, barIdx) => {
                   const xPos = barIdx * secondsPerBar * pixelsPerSecond;
                   const isEvenBar = barIdx % 2 === 0;
@@ -3166,32 +3248,6 @@ function sliceAudioBuffer(
                 })}
               </div>
             )}
-
-            {/* Magnetic Anchor Guideline (Glowing Cyan Line when Snapped) */}
-            {snapGuideX !== null && (
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 z-30 pointer-events-none shadow-[0_0_12px_rgba(6,182,212,1)]"
-                style={{ left: `${snapGuideX}px` }}
-              >
-                <div className="sticky top-2 left-1.5 px-2 py-0.5 bg-cyan-500 text-neutral-950 font-bold font-mono text-[9px] rounded shadow-lg whitespace-nowrap">
-                  ⚓ {snapLabel || 'Âncora'}
-                </div>
-              </div>
-            )}
-
-            {/* Playhead Vertical Line — position driven by DOM ref (zero React re-renders during playback) */}
-            <div
-              ref={playheadRef}
-              onMouseDown={handleRulerMouseDown}
-              className="absolute top-0 bottom-0 w-px bg-red-500 z-30 cursor-ew-resize shadow-[0_0_8px_rgba(239,68,68,0.7)]"
-              style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
-            >
-              {/* Playhead Top Knob Indicator */}
-              <div
-                className="w-3.5 h-3.5 bg-red-500 rotate-45 -ml-[6.5px] -mt-1.5 shadow-sm rounded-xs cursor-ew-resize transition-transform hover:scale-110 border border-zinc-300/40"
-                title="Marcador de reprodução"
-              />
-            </div>
 
             {/* Metronome Track Lane (exibida apenas quando metrônomo ativado) */}
             {isMetronomeActive && (
@@ -3523,13 +3579,40 @@ function sliceAudioBuffer(
               </React.Fragment>
             );
             })}
-            {/* Empty zone spacer to match trackHeadersRef empty zone */}
+            {/* Exactly 1 empty track lane slot after the last track */}
             {tracks.length > 0 && (
               <div
-                className="h-8 pointer-events-none"
-                style={{ width: `${timelineWidth}px` }}
+                className="w-full border-b border-dashed border-zinc-800/60 hover:bg-zinc-900/10 relative transition-colors cursor-crosshair flex-shrink-0"
+                style={{ height: `${defaultTrackHeight}px`, width: `${timelineWidth}px` }}
+                onClick={handleTimelineLaneClick}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setAddTrackModalMode('track');
+                  setAddTrackTargetGroupId(undefined);
+                  setIsAddTrackOpen(true);
+                }}
+                title="Espaço para nova faixa — clique para posicionar o marcador ou botão direito para adicionar faixa"
               />
             )}
+
+            {/* Magnetic Anchor Guideline (Glowing Cyan Line when Snapped) */}
+            {snapGuideX !== null && (
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 z-40 pointer-events-none shadow-[0_0_12px_rgba(6,182,212,1)]"
+                style={{ left: `${snapGuideX}px` }}
+              >
+                <div className="sticky top-2 left-1.5 px-2 py-0.5 bg-cyan-500 text-neutral-950 font-bold font-mono text-[9px] rounded shadow-lg whitespace-nowrap">
+                  ⚓ {snapLabel || 'Âncora'}
+                </div>
+              </div>
+            )}
+
+            {/* Playhead Vertical Line — strictly on top of all tracks and clips (z-50) */}
+            <div
+              ref={playheadRef}
+              className="absolute top-0 bottom-0 w-0.5 bg-red-500 z-50 pointer-events-none shadow-[0_0_10px_rgba(239,68,68,1)]"
+              style={{ left: 0, transform: `translateX(${currentTime * pixelsPerSecond}px)` }}
+            />
           </div>
         </div>
 

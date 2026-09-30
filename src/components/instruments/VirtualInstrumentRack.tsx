@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { AudioTrack } from '../../types/daw';
+import { AudioTrack, InstrumentType } from '../../types/daw';
 import {
   virtualInstrumentEngine,
   VI_PRESETS,
@@ -195,11 +195,30 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       setPresetSelection({ trackId: track.id, presetId: preset.id });
       setParams(preset.params);
       virtualInstrumentEngine.loadInstrument(track.id, preset, preset.params);
-      const isDrum = preset.category === 'Percussão' || preset.category === 'Baterias' || preset.category === 'drums';
+      
+      const cat = (preset.category || '').toLowerCase();
+      const n = (preset.name || '').toLowerCase();
+      let resolvedInstrument: InstrumentType = 'synth';
+      if (cat.includes('percuss') || cat.includes('bateria') || cat.includes('drum') || n.includes('drum') || n.includes('808')) {
+        resolvedInstrument = 'drums';
+      } else if (cat.includes('baixo') || cat.includes('bass') || n.includes('bass') || n.includes('baixo')) {
+        resolvedInstrument = 'bass';
+      } else if (cat.includes('piano') || cat.includes('tecla') || n.includes('piano') || n.includes('rhodes') || n.includes('clav')) {
+        resolvedInstrument = 'piano';
+      } else if (cat.includes('órg') || cat.includes('org') || n.includes('organ') || n.includes('b3') || n.includes('hammond')) {
+        resolvedInstrument = 'organ';
+      } else if (cat.includes('corda') || cat.includes('string') || cat.includes('orquest') || n.includes('string') || n.includes('violin') || n.includes('cello')) {
+        resolvedInstrument = 'strings';
+      } else if (cat.includes('guit') || cat.includes('viol') || cat.includes('pluck') || n.includes('guitar') || n.includes('violao')) {
+        resolvedInstrument = 'guitar';
+      } else if (cat.includes('pad') || cat.includes('atmos') || n.includes('pad')) {
+        resolvedInstrument = 'pad';
+      }
+
       onUpdateTrack({
         ...track,
         viPresetId: preset.id,
-        instrument: isDrum ? 'drums' : 'synth',
+        instrument: resolvedInstrument,
       });
     },
     [track, onUpdateTrack]

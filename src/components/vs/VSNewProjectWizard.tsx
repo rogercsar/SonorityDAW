@@ -8,6 +8,7 @@ import {
   setVSBufferCache 
 } from '../../services/vsProjectService';
 import { audioEngine } from '../../services/audioEngine';
+import { storeLocalAudio } from '../../services/projectService';
 import {
   Upload, GripVertical, Trash2, Music, ChevronRight,
   ChevronLeft, Zap, Clock, Sliders, Check, X, Plus,
@@ -148,7 +149,12 @@ export function VSNewProjectWizard({ initialProject, onSave, onCancel }: VSNewPr
 
   // Helper para decodificar arquivo em AudioBuffer e peaks
   const processAudioFile = async (file: File) => {
-    const url = URL.createObjectURL(file);
+    let url = '';
+    try {
+      url = await storeLocalAudio(file);
+    } catch {
+      url = URL.createObjectURL(file);
+    }
     const ctx = audioEngine.getContext();
     const arrayBuf = await file.arrayBuffer();
     const audioBuf = await ctx.decodeAudioData(arrayBuf);
@@ -608,8 +614,8 @@ export function VSNewProjectWizard({ initialProject, onSave, onCancel }: VSNewPr
     }));
   };
 
-  const handleFinish = () => {
-    saveVSProject(project);
+  const handleFinish = async () => {
+    await saveVSProject(project);
     onSave(project, openInDAWOnFinish);
   };
 

@@ -8,7 +8,7 @@ import {
   AudioClip 
 } from '../types/daw';
 import { audioEngine } from './audioEngine';
-import { saveProject, deleteProject, loadUserProjects } from './projectService';
+import { saveProject, deleteProject, loadUserProjects, storeLocalAudio } from './projectService';
 
 const VS_STORAGE_KEY = 'sonority_vs_projects';
 
@@ -72,7 +72,7 @@ export function getStoredVSProjects(): VSProject[] {
   }
 }
 
-export function saveVSProject(project: VSProject): void {
+export async function saveVSProject(project: VSProject): Promise<void> {
   // Salva AudioBuffers no cache de memória
   project.tracks.forEach((t) => {
     if (t.audioBuffer) setVSBufferCache(t.id, t.audioBuffer);
@@ -80,6 +80,32 @@ export function saveVSProject(project: VSProject): void {
       if (s.audioBuffer) setVSBufferCache(s.id, s.audioBuffer);
     });
   });
+
+  // Garante persistência permanente em IndexedDB para qualquer buffer em memória sem URL persistente
+  for (const track of project.tracks) {
+    const trackBuf = track.audioBuffer || getVSBufferCache(track.id);
+    if (trackBuf && (!track.audioUrl || track.audioUrl.startsWith('blob:'))) {
+      try {
+        const blob = audioEngine.audioBufferToWavBlob(trackBuf);
+        track.audioUrl = await storeLocalAudio(blob);
+      } catch (err) {
+        console.warn(`[VSProject] Erro ao persistir áudio de ${track.name}:`, err);
+      }
+    }
+    if (track.stems) {
+      for (const stem of track.stems) {
+        const stemBuf = stem.audioBuffer || getVSBufferCache(stem.id);
+        if (stemBuf && (!stem.audioUrl || stem.audioUrl.startsWith('blob:'))) {
+          try {
+            const blob = audioEngine.audioBufferToWavBlob(stemBuf);
+            stem.audioUrl = await storeLocalAudio(blob);
+          } catch (err) {
+            console.warn(`[VSProject] Erro ao persistir áudio de ${stem.name}:`, err);
+          }
+        }
+      }
+    }
+  }
 
   const list = getStoredVSProjects();
   const idx = list.findIndex((p) => p.id === project.id);
@@ -358,8 +384,14 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
           ? audioEngine.extractPeaks(buffer, 400)
           : [];
 
+        const clipId = `clip-${stem.id}`;
+        if (buffer) {
+          setVSBufferCache(clipId, buffer);
+          setVSBufferCache(stem.id, buffer);
+        }
+
         const clip: AudioClip = {
-          id: `clip-${stem.id}`,
+          id: clipId,
           trackId: stem.id,
           name: `${song.name} - ${stem.name}`,
           startTime: songStartTime,
@@ -389,10 +421,15 @@ export function convertVSProjectToDAW(vsProject: VSProject): ProjectData {
     } else {
       // Arquivo estéreo / playback único
       const buffer = song.audioBuffer || getVSBufferCache(song.id);
+      const clipId = `clip-${song.id}`;
+      if (buffer) {
+        setVSBufferCache(clipId, buffer);
+        setVSBufferCache(song.id, buffer);
+      }
       const peaks = buffer ? audioEngine.extractPeaks(buffer, 400) : [];
 
       const clip: AudioClip = {
-        id: `clip-${song.id}`,
+        id: clipId,
         trackId: song.id,
         name: song.name,
         startTime: songStartTime,
