@@ -424,36 +424,46 @@ export const Mixer: React.FC<MixerProps> = ({
                     borderRadius: 3,
                   }}>
 
-                  {/* ── Top: M S R FX ── */}
+                  {/* ── Top: M S R (Padronizados com mesmo tamanho e formato) ── */}
                   <div className="flex-shrink-0 flex items-center justify-between px-1.5 pt-1.5 pb-0.5 gap-1">
-                    <button onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
-                      title="Mute" className="flex-1 text-center text-[9px] font-black rounded-sm cursor-pointer transition-colors py-0.5"
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isMuted: !track.isMuted }); }}
+                      title="Mute"
+                      className="flex-1 h-[22px] flex items-center justify-center text-[10px] font-black rounded-xs cursor-pointer transition-all select-none shadow-2xs"
                       style={{
                         background: track.isMuted ? '#dc2626' : '#222328',
                         color: track.isMuted ? '#ffffff' : '#c46a6a',
                         border: `1px solid ${track.isMuted ? '#ef4444' : '#3a3c46'}`,
-                      }}>
+                        boxShadow: track.isMuted ? '0 0 6px rgba(220,38,38,0.5)' : 'none',
+                      }}
+                    >
                       M
                     </button>
-                    <button onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
-                      title="Solo" className="flex-1 text-center text-[9px] font-black rounded-sm cursor-pointer transition-colors py-0.5"
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isSoloed: !track.isSoloed }); }}
+                      title="Solo"
+                      className="flex-1 h-[22px] flex items-center justify-center text-[10px] font-black rounded-xs cursor-pointer transition-all select-none shadow-2xs"
                       style={{
                         background: track.isSoloed ? '#eab308' : '#222328',
                         color: track.isSoloed ? '#000000' : '#d4b248',
                         border: `1px solid ${track.isSoloed ? '#facc15' : '#3a3c46'}`,
-                      }}>
+                        boxShadow: track.isSoloed ? '0 0 6px rgba(234,179,8,0.5)' : 'none',
+                      }}
+                    >
                       S
                     </button>
-                    <button onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
-                      title="Record Arm" className="flex-1 flex items-center justify-center rounded-sm cursor-pointer transition-colors py-0.5"
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onUpdateTrack({ ...track, isArmed: !track.isArmed }); }}
+                      title={isArmed ? 'Gravação Armada (Clique para desarmar)' : 'Armar Gravação (REC)'}
+                      className="flex-1 h-[22px] flex items-center justify-center text-[11px] font-black rounded-xs cursor-pointer transition-all select-none shadow-2xs"
                       style={{
                         background: isArmed ? '#dc2626' : '#222328',
+                        color: isArmed ? '#ffffff' : '#e05252',
                         border: `1px solid ${isArmed ? '#ef4444' : '#3a3c46'}`,
-                      }}>
-                      <div className="w-2.5 h-2.5 rounded-full flex items-center justify-center border"
-                        style={{ borderColor: isArmed ? '#fff' : '#888', borderWidth: 1.5 }}>
-                        <div className="w-1 h-1 rounded-full" style={{ background: isArmed ? '#fff' : 'transparent' }} />
-                      </div>
+                        boxShadow: isArmed ? '0 0 6px rgba(220,38,38,0.6)' : 'none',
+                      }}
+                    >
+                      ●
                     </button>
                   </div>
 

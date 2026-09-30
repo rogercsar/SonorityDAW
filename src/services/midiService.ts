@@ -316,6 +316,36 @@ class MidiService {
     }));
   }
 
+  /** Re-lê as portas MIDI atuais e notifica a UI (sem precisar desmontar a tela). */
+  public refreshInputs(): MIDIDeviceInfo[] {
+    this.syncInputs();
+    const list = this.getInputs();
+    this.devicesChangeListeners.forEach((cb) => {
+      try {
+        cb(list);
+      } catch (err) {
+        console.error('[WebMidi.js] Erro no DevicesChange callback:', err);
+      }
+    });
+    return list;
+  }
+
+  /**
+   * Confere se o evento de um controlador deve chegar à faixa.
+   * Teclado virtual (sem deviceId) sempre passa. IDs do WebMidi podem mudar
+   * entre sessões, então também compara pelo nome do dispositivo.
+   */
+  public deviceMatchesTrack(trackDeviceId: string | undefined, eventDeviceId?: string): boolean {
+    const target = trackDeviceId || 'all';
+    if (target === 'all' || !eventDeviceId || eventDeviceId === 'computer') return true;
+    if (target === eventDeviceId) return true;
+    const inputs = this.getInputs();
+    const selected = inputs.find((d) => d.id === target);
+    const incoming = inputs.find((d) => d.id === eventDeviceId);
+    if (selected && incoming) return selected.name === incoming.name;
+    return false;
+  }
+
   public getOutputs(): MIDIDeviceInfo[] {
     if (!WebMidi.enabled) return [];
     return WebMidi.outputs.map((output) => ({

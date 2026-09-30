@@ -534,7 +534,9 @@ export const Timeline: React.FC<TimelineProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  // Dynamic totalDuration: Expands with audio clips (essential for VS Mode playbacks which can be 5+ mins)
+  const [extraScrollWidth, setExtraScrollWidth] = useState(0);
+
+  // Dynamic totalDuration & infinite expanding timeline width
   const maxClipEndTime = tracks.reduce((max, track) => {
     const trackMax = track.clips.reduce(
       (tMax, c) => Math.max(tMax, (c.startTime || 0) + (c.duration || 0)),
@@ -542,8 +544,15 @@ export const Timeline: React.FC<TimelineProps> = ({
     );
     return Math.max(max, trackMax);
   }, 0);
-  const totalDuration = Math.max(180, Math.ceil(maxClipEndTime + 60));
-  const timelineWidth = Math.max(1200, totalDuration * pixelsPerSecond);
+
+  const baseWidthNeeded = Math.max(
+    3000,
+    (maxClipEndTime + 120) * pixelsPerSecond,
+    (currentTime + 120) * pixelsPerSecond,
+    extraScrollWidth
+  );
+  const totalDuration = baseWidthNeeded / pixelsPerSecond;
+  const timelineWidth = baseWidthNeeded;
 
   // Transport Navigation Handlers
   const handleGoToStart = useCallback(() => {
@@ -695,14 +704,15 @@ export const Timeline: React.FC<TimelineProps> = ({
       }
 
       // Auto-follow: acompanha a posição do marcador na timeline durante a reprodução
-      if (audioEngine.getIsPlaying() && timelineContainerRef.current) {
+      const isCurrentlyPlaying = audioEngine.getIsPlaying() || isPlayingRef.current;
+      if (isCurrentlyPlaying && timelineContainerRef.current) {
         const container = timelineContainerRef.current;
         const scrollLeft = container.scrollLeft;
         const clientWidth = container.clientWidth;
-        if (positionPx > scrollLeft + clientWidth - 60) {
-          container.scrollLeft = positionPx - 80;
-        } else if (positionPx < scrollLeft - 10) {
-          container.scrollLeft = Math.max(0, positionPx - 80);
+        if (positionPx > scrollLeft + clientWidth - 80) {
+          container.scrollLeft = positionPx - 100;
+        } else if (positionPx < scrollLeft) {
+          container.scrollLeft = Math.max(0, positionPx - 100);
         }
       }
 
@@ -731,25 +741,30 @@ export const Timeline: React.FC<TimelineProps> = ({
         `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
     }
 
-    if (isPlaying && timelineContainerRef.current) {
+    if (timelineContainerRef.current) {
       const container = timelineContainerRef.current;
       const scrollLeft = container.scrollLeft;
       const clientWidth = container.clientWidth;
       if (positionPx > scrollLeft + clientWidth - 60 || positionPx < scrollLeft) {
-        container.scrollLeft = Math.max(0, positionPx - 80);
+        container.scrollLeft = Math.max(0, positionPx - Math.max(80, clientWidth / 4));
       }
     }
   }, [currentTime, isPlaying]);
 
 
   // Dragging Clips State
+  // initialPositions maps clipId -> { trackId, startTime } for ALL selected clips during a drag
   const [draggingClip, setDraggingClip] = useState<{
     clipId: string;
     trackId: string;
     startX: number;
+    startScrollLeft?: number;
     initialStartTime: number;
     hasMoved?: boolean;
+    initialPositions?: Record<string, { trackId: string; startTime: number }>;
   } | null>(null);
+  // Ref espelho para que handleMouseMove sempre leia o valor fresco (sem closure stale)
+  const draggingClipRef = useRef<typeof draggingClip>(null);
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
@@ -764,14 +779,28 @@ export const Timeline: React.FC<TimelineProps> = ({
     currentY: number;
   } | null>(null);
   const isRightDraggingRef = useRef(false);
-  const rightDragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const rightDragStartRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const hasDraggedMarqueeRef = useRef(false);
+  // Posição atual do mouse durante marquee (para o loop de auto-scroll)
+  const marqueeMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const marqueeScrollRafRef = useRef<number | null>(null);
 
   // Multi-track selection (Ctrl+A, Ctrl+Click, Shift+Click)
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
   const selectedTrackIdsRef = useRef<Set<string>>(selectedTrackIds);
   selectedTrackIdsRef.current = selectedTrackIds;
   const lastSelectedTrackIdRef = useRef<string | null>(null); // âncora para Shift+Click
+
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const onCommitHistoryRef = useRef(onCommitHistory);
+  onCommitHistoryRef.current = onCommitHistory;
+  const onUpdateTracksRef = useRef(onUpdateTracks);
+  onUpdateTracksRef.current = onUpdateTracks;
+  const onUpdateTrackRef = useRef(onUpdateTrack);
+  onUpdateTrackRef.current = onUpdateTrack;
 
   useEffect(() => {
     const selectAllTracks = () => {
@@ -1119,12 +1148,16 @@ export const Timeline: React.FC<TimelineProps> = ({
   const isSyncingScrollRef = useRef(false);
 
   const handleTimelineScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (isSyncingScrollRef.current) return;
-    isSyncingScrollRef.current = true;
-    if (trackHeadersRef.current) {
-      trackHeadersRef.current.scrollTop = e.currentTarget.scrollTop;
+    const target = e.currentTarget;
+    if (!isSyncingScrollRef.current && trackHeadersRef.current) {
+      isSyncingScrollRef.current = true;
+      trackHeadersRef.current.scrollTop = target.scrollTop;
+      isSyncingScrollRef.current = false;
     }
-    isSyncingScrollRef.current = false;
+    const visibleRightEdge = target.scrollLeft + target.clientWidth;
+    if (visibleRightEdge + 1200 > extraScrollWidth) {
+      setExtraScrollWidth(visibleRightEdge + 3000);
+    }
   };
 
   const handleHeadersScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -1278,17 +1311,172 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   // Global mousemove/mouseup listeners for Right-Click Marquee Drag Selection
   useEffect(() => {
+    // RAF loop de auto-scroll durante o arraste do marquee
+    const startMarqueeScrollLoop = () => {
+      const scrollStep = () => {
+        if (!isRightDraggingRef.current || !hasDraggedMarqueeRef.current) {
+          marqueeScrollRafRef.current = null;
+          return;
+        }
+        const container = timelineContainerRef.current;
+        const mousePos = marqueeMousePosRef.current;
+        if (!container || !mousePos) {
+          marqueeScrollRafRef.current = requestAnimationFrame(scrollStep);
+          return;
+        }
+
+        const rect = container.getBoundingClientRect();
+        const EDGE_ZONE = 64; // px de borda para ativar scroll
+        const MAX_SPEED = 18; // px por frame no máximo
+
+        let dx = 0;
+        let dy = 0;
+
+        // Horizontal: borda direita
+        if (mousePos.x > rect.right - EDGE_ZONE) {
+          dx = Math.min(MAX_SPEED, ((mousePos.x - (rect.right - EDGE_ZONE)) / EDGE_ZONE) * MAX_SPEED);
+        }
+        // Horizontal: borda esquerda
+        else if (mousePos.x < rect.left + EDGE_ZONE) {
+          dx = -Math.min(MAX_SPEED, (((rect.left + EDGE_ZONE) - mousePos.x) / EDGE_ZONE) * MAX_SPEED);
+        }
+
+        // Vertical: borda inferior
+        if (mousePos.y > rect.bottom - EDGE_ZONE) {
+          dy = Math.min(MAX_SPEED, ((mousePos.y - (rect.bottom - EDGE_ZONE)) / EDGE_ZONE) * MAX_SPEED);
+        }
+        // Vertical: borda superior
+        else if (mousePos.y < rect.top + EDGE_ZONE) {
+          dy = -Math.min(MAX_SPEED, (((rect.top + EDGE_ZONE) - mousePos.y) / EDGE_ZONE) * MAX_SPEED);
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          container.scrollLeft += dx;
+          container.scrollTop += dy;
+          // Atualiza o marqueeRect ajustando o startX/startY relativo ao delta de scroll
+          if (rightDragStartRef.current && hasDraggedMarqueeRef.current) {
+            const deltaScrollX = container.scrollLeft - rightDragStartRef.current.scrollLeft;
+            const deltaScrollY = container.scrollTop - rightDragStartRef.current.scrollTop;
+            const effectiveStartX = rightDragStartRef.current.x - deltaScrollX;
+            const effectiveStartY = rightDragStartRef.current.y - deltaScrollY;
+
+            setMarqueeRect({
+              startX: effectiveStartX,
+              startY: effectiveStartY,
+              currentX: mousePos.x,
+              currentY: mousePos.y,
+            });
+          }
+        }
+
+        marqueeScrollRafRef.current = requestAnimationFrame(scrollStep);
+      };
+      if (marqueeScrollRafRef.current === null) {
+        marqueeScrollRafRef.current = requestAnimationFrame(scrollStep);
+      }
+    };
+
+    const stopMarqueeScrollLoop = () => {
+      if (marqueeScrollRafRef.current !== null) {
+        cancelAnimationFrame(marqueeScrollRafRef.current);
+        marqueeScrollRafRef.current = null;
+      }
+    };
+
     const handleGlobalWindowMouseMove = (e: MouseEvent) => {
+      // ── Clip Dragging ──
+      const drag = draggingClipRef.current;
+      if (drag) {
+        const container = timelineContainerRef.current;
+        const currentScrollLeft = container?.scrollLeft || 0;
+        const scrollDiff = currentScrollLeft - (drag.startScrollLeft || 0);
+        const totalDeltaX = (e.clientX - drag.startX) + scrollDiff;
+
+        if (Math.abs(totalDeltaX) > 2) {
+          drag.hasMoved = true;
+        }
+
+        // Auto-scroll durante o arraste de clipes
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const EDGE_ZONE = 60;
+          if (e.clientX > rect.right - EDGE_ZONE) {
+            container.scrollLeft += 14;
+          } else if (e.clientX < rect.left + EDGE_ZONE) {
+            container.scrollLeft -= 14;
+          }
+        }
+
+        const deltaTime = totalDeltaX / pixelsPerSecondRef.current;
+        const isMultiDrag = drag.initialPositions && Object.keys(drag.initialPositions).length > 1;
+
+        if (isMultiDrag && drag.initialPositions) {
+          const positions = drag.initialPositions;
+          const anchorInitial = positions[drag.clipId]?.startTime ?? drag.initialStartTime;
+          let anchorTargetTime = Math.max(0, anchorInitial + deltaTime);
+
+          const snappedDelta = anchorTargetTime - anchorInitial;
+          const minInitial = Math.min(...Object.values(positions).map((p) => p.startTime));
+          const effectiveDelta = minInitial + snappedDelta < 0 ? -minInitial : snappedDelta;
+
+          const trackUpdatesMap = new Map<string, AudioClip[]>();
+          for (const track of tracksRef.current) {
+            const hasSelected = track.clips.some((c) => positions[c.id]);
+            if (hasSelected) {
+              const updatedClips = track.clips.map((c) => {
+                const pos = positions[c.id];
+                if (pos) {
+                  return { ...c, startTime: Math.max(0, Number((pos.startTime + effectiveDelta).toFixed(3))) };
+                }
+                return c;
+              });
+              trackUpdatesMap.set(track.id, updatedClips);
+            }
+          }
+
+          if (onUpdateTracksRef.current) {
+            const updatedTracks = tracksRef.current.map((t) =>
+              trackUpdatesMap.has(t.id) ? { ...t, clips: trackUpdatesMap.get(t.id)! } : t
+            );
+            onUpdateTracksRef.current(updatedTracks);
+          } else if (onUpdateTrackRef.current) {
+            for (const [tId, clips] of trackUpdatesMap) {
+              const t = tracksRef.current.find((tr) => tr.id === tId);
+              if (t) onUpdateTrackRef.current({ ...t, clips });
+            }
+          }
+        } else {
+          const targetStartTime = Math.max(0, drag.initialStartTime + deltaTime);
+          const newStartTime = Number(targetStartTime.toFixed(3));
+          const track = tracksRef.current.find((t) => t.id === drag.trackId);
+          if (track && onUpdateTrackRef.current) {
+            const updatedClips = track.clips.map((c) =>
+              c.id === drag.clipId ? { ...c, startTime: newStartTime } : c
+            );
+            onUpdateTrackRef.current({ ...track, clips: updatedClips });
+          }
+        }
+      }
+
+      // ── Marquee Selection ──
       if (isRightDraggingRef.current && rightDragStartRef.current) {
+        marqueeMousePosRef.current = { x: e.clientX, y: e.clientY };
         const dx = e.clientX - rightDragStartRef.current.x;
         const dy = e.clientY - rightDragStartRef.current.y;
         if (!hasDraggedMarqueeRef.current && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
           hasDraggedMarqueeRef.current = true;
+          startMarqueeScrollLoop();
         }
         if (hasDraggedMarqueeRef.current) {
+          const container = timelineContainerRef.current;
+          const deltaScrollX = (container?.scrollLeft || 0) - rightDragStartRef.current.scrollLeft;
+          const deltaScrollY = (container?.scrollTop || 0) - rightDragStartRef.current.scrollTop;
+          const effectiveStartX = rightDragStartRef.current.x - deltaScrollX;
+          const effectiveStartY = rightDragStartRef.current.y - deltaScrollY;
+
           setMarqueeRect({
-            startX: rightDragStartRef.current.x,
-            startY: rightDragStartRef.current.y,
+            startX: effectiveStartX,
+            startY: effectiveStartY,
             currentX: e.clientX,
             currentY: e.clientY,
           });
@@ -1297,16 +1485,36 @@ export const Timeline: React.FC<TimelineProps> = ({
     };
 
     const handleGlobalWindowMouseUp = (e: MouseEvent) => {
+      // Finaliza clip drag se estivesse ativo
+      if (draggingClipRef.current) {
+        if (draggingClipRef.current.hasMoved) {
+          onCommitHistoryRef.current?.();
+        }
+        setDraggingClip(null);
+        draggingClipRef.current = null;
+        setSnapGuideX(null);
+        setSnapLabel(null);
+      }
+
+      // Finaliza marquee drag se estivesse ativo
       if (isRightDraggingRef.current) {
         isRightDraggingRef.current = false;
+        stopMarqueeScrollLoop();
+        marqueeMousePosRef.current = null;
         if (hasDraggedMarqueeRef.current && rightDragStartRef.current) {
-          const minX = Math.min(rightDragStartRef.current.x, e.clientX);
-          const maxX = Math.max(rightDragStartRef.current.x, e.clientX);
-          const minY = Math.min(rightDragStartRef.current.y, e.clientY);
-          const maxY = Math.max(rightDragStartRef.current.y, e.clientY);
+          const container = timelineContainerRef.current;
+          const deltaScrollX = (container?.scrollLeft || 0) - rightDragStartRef.current.scrollLeft;
+          const deltaScrollY = (container?.scrollTop || 0) - rightDragStartRef.current.scrollTop;
+          const effectiveStartX = rightDragStartRef.current.x - deltaScrollX;
+          const effectiveStartY = rightDragStartRef.current.y - deltaScrollY;
+
+          const minX = Math.min(effectiveStartX, e.clientX);
+          const maxX = Math.max(effectiveStartX, e.clientX);
+          const minY = Math.min(effectiveStartY, e.clientY);
+          const maxY = Math.max(effectiveStartY, e.clientY);
 
           const clipElements = document.querySelectorAll('.audio-clip-block[data-clip-id]');
-          const foundIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedClipIdsRef.current : []);
+          const foundClipIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedClipIdsRef.current : []);
 
           clipElements.forEach((el) => {
             const rect = el.getBoundingClientRect();
@@ -1318,13 +1526,30 @@ export const Timeline: React.FC<TimelineProps> = ({
             );
             if (intersects) {
               const id = el.getAttribute('data-clip-id');
-              if (id) foundIds.add(id);
+              if (id) foundClipIds.add(id);
             }
           });
 
-          setSelectedClipIds(foundIds);
-          const firstId = Array.from(foundIds)[0] || null;
+          setSelectedClipIds(foundClipIds);
+          const firstId = Array.from(foundClipIds)[0] || null;
           setSelectedClipId(firstId);
+
+          // Seleciona faixas (tracks) se o retângulo abranger as faixas
+          const trackElements = document.querySelectorAll('.track-row-item[data-track-id]');
+          const foundTrackIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedTrackIdsRef.current : []);
+
+          trackElements.forEach((el) => {
+            const rect = el.getBoundingClientRect();
+            const intersectsY = !(rect.bottom < minY || rect.top > maxY);
+            if (intersectsY) {
+              const id = el.getAttribute('data-track-id');
+              if (id) foundTrackIds.add(id);
+            }
+          });
+
+          if (foundTrackIds.size > 0) {
+            setSelectedTrackIds(foundTrackIds);
+          }
         }
         setMarqueeRect(null);
         setTimeout(() => {
@@ -1338,6 +1563,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     return () => {
       window.removeEventListener('mousemove', handleGlobalWindowMouseMove);
       window.removeEventListener('mouseup', handleGlobalWindowMouseUp);
+      stopMarqueeScrollLoop();
     };
   }, []);
 
@@ -1353,53 +1579,66 @@ export const Timeline: React.FC<TimelineProps> = ({
     clip: AudioClip,
     trackId: string
   ) => {
-    // Se clicou com botão direito, não arrastar para permitir marquee ou context menu
-    if (e.button === 2) return;
+    if (e.button === 2) return; // botão direito: reservado para marquee / context menu
     e.stopPropagation();
+    e.preventDefault();
 
     const isModifier = e.ctrlKey || e.metaKey;
+
+    // ── Calcula o NOVO conjunto de ids selecionados de forma síncrona ──
+    let nextSelectedIds: Set<string>;
     if (isModifier) {
-      // Ctrl + clique esquerdo alterna seleção individual de clips
-      setSelectedClipIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(clip.id)) {
-          next.delete(clip.id);
-        } else {
-          next.add(clip.id);
-        }
-        if (clip.id === selectedClipId) {
-          const remaining = Array.from(next);
-          setSelectedClipId(remaining.length > 0 ? remaining[remaining.length - 1] : null);
-        } else {
-          setSelectedClipId(clip.id);
-        }
-        return next;
-      });
-      onSelectTrack(trackId);
-      return;
+      // Ctrl+Click: toggle individual sem limpar os outros
+      nextSelectedIds = new Set(selectedClipIdsRef.current);
+      if (nextSelectedIds.has(clip.id)) {
+        nextSelectedIds.delete(clip.id);
+      } else {
+        nextSelectedIds.add(clip.id);
+      }
     } else {
-      // Clique normal (sem Ctrl): se o clipe já não estava na seleção, define só ele
-      setSelectedClipIds((prev) => {
-        if (!prev.has(clip.id)) {
-          return new Set([clip.id]);
-        }
-        return prev;
-      });
-      setSelectedClipId(clip.id);
-      onSelectTrack(trackId);
+      // Clique simples: mantém a seleção atual se o clipe já estiver dentro
+      // (para poder arrastar múltiplos); senão, seleciona só este
+      if (selectedClipIdsRef.current.has(clip.id)) {
+        nextSelectedIds = new Set(selectedClipIdsRef.current);
+      } else {
+        nextSelectedIds = new Set([clip.id]);
+      }
     }
 
-    // Posiciona o marcador imediatamente onde o usuário clicou no bloco
+    // Aplica a seleção no estado React
+    setSelectedClipIds(nextSelectedIds);
+    setSelectedClipId(clip.id);
+    onSelectTrack(trackId);
+
+    // Se Ctrl+Click removeu o próprio clipe, não inicia arraste
+    if (!nextSelectedIds.has(clip.id)) return;
+
+    // Posiciona o marcador imediatamente onde o usuário clicou
     const clickTime = calculateTimeFromX(e.clientX);
     onSeek(clickTime);
 
-    setDraggingClip({
+    // Captura posições iniciais de TODOS os clipes do novo conjunto selecionado
+    const initialPositions: Record<string, { trackId: string; startTime: number }> = {};
+    const currentTracks = tracksRef.current;
+    for (const t of currentTracks) {
+      for (const c of t.clips) {
+        if (nextSelectedIds.has(c.id)) {
+          initialPositions[c.id] = { trackId: t.id, startTime: c.startTime };
+        }
+      }
+    }
+
+    const dragState = {
       clipId: clip.id,
       trackId,
       startX: e.clientX,
+      startScrollLeft: timelineContainerRef.current?.scrollLeft || 0,
       initialStartTime: clip.startTime,
       hasMoved: false,
-    });
+      initialPositions,
+    };
+    setDraggingClip(dragState);
+    draggingClipRef.current = dragState;
   };
 
   const handleUpdateClipFades = useCallback(
@@ -1416,34 +1655,101 @@ export const Timeline: React.FC<TimelineProps> = ({
   );
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    // 1. Arrastar botão direito do mouse para seleção de itens em retângulo (Marquee)
-    if (isRightDraggingRef.current && rightDragStartRef.current) {
-      const dx = e.clientX - rightDragStartRef.current.x;
-      const dy = e.clientY - rightDragStartRef.current.y;
-      if (!hasDraggedMarqueeRef.current && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-        hasDraggedMarqueeRef.current = true;
-      }
-      if (hasDraggedMarqueeRef.current) {
-        setMarqueeRect({
-          startX: rightDragStartRef.current.x,
-          startY: rightDragStartRef.current.y,
-          currentX: e.clientX,
-          currentY: e.clientY,
-        });
-      }
-    }
-
-    if (!draggingClip) return;
-    const deltaX = e.clientX - draggingClip.startX;
+    // Lê o estado de drag do ref (sempre atualizado, sem closure stale)
+    const drag = draggingClipRef.current;
+    if (!drag) return;
+    const deltaX = e.clientX - drag.startX;
     if (Math.abs(deltaX) > 2) {
-      draggingClip.hasMoved = true;
+      drag.hasMoved = true;
     }
     const deltaTime = deltaX / pixelsPerSecond;
-    let targetStartTime = Math.max(0, draggingClip.initialStartTime + deltaTime);
 
-    const track = tracks.find((t) => t.id === draggingClip.trackId);
+    const isMultiDrag = drag.initialPositions && Object.keys(drag.initialPositions).length > 1;
+
+    if (isMultiDrag && drag.initialPositions) {
+      // ── MULTI-CLIP DRAG: move todos os clipes selecionados pelo mesmo delta ──
+      const positions = drag.initialPositions;
+
+      // Calcula o deslocamento alvo para o clipe âncora e aplica snap nele
+      const anchorInitial = positions[drag.clipId]?.startTime ?? drag.initialStartTime;
+      let anchorTargetTime = Math.max(0, anchorInitial + deltaTime);
+
+      const track = tracks.find((t) => t.id === drag.trackId);
+      const currentClip = track?.clips.find((c) => c.id === drag.clipId);
+      const clipDuration = currentClip ? currentClip.duration : 0;
+
+      // Snap magnético aplicado apenas no clipe âncora
+      if (isSnapEnabled && clipDuration > 0 && track) {
+        const snapThresholdSec = 14 / pixelsPerSecond;
+        let closestSnapTime: number | null = null;
+        let minDiff = snapThresholdSec;
+        let guideLabel: string | null = null;
+        let guideX: number | null = null;
+
+        const selectedIdsSet = new Set(Object.keys(positions));
+        const otherClips = track.clips.filter((c) => !selectedIdsSet.has(c.id));
+        for (const other of otherClips) {
+          const otherEnd = other.startTime + other.duration;
+          const diffA = Math.abs(anchorTargetTime - otherEnd);
+          if (diffA < minDiff) { minDiff = diffA; closestSnapTime = otherEnd; guideLabel = `Colado a "${other.name}"`; guideX = otherEnd * pixelsPerSecond; }
+          const diffB = Math.abs(anchorTargetTime + clipDuration - other.startTime);
+          if (diffB < minDiff) { minDiff = diffB; closestSnapTime = Math.max(0, other.startTime - clipDuration); guideLabel = `Colado a "${other.name}"`; guideX = other.startTime * pixelsPerSecond; }
+          const diffC = Math.abs(anchorTargetTime - other.startTime);
+          if (diffC < minDiff) { minDiff = diffC; closestSnapTime = other.startTime; guideLabel = `Alinhado com "${other.name}"`; guideX = other.startTime * pixelsPerSecond; }
+        }
+        if (Math.abs(anchorTargetTime - currentTime) < minDiff) { minDiff = Math.abs(anchorTargetTime - currentTime); closestSnapTime = currentTime; guideLabel = 'Marcador'; guideX = currentTime * pixelsPerSecond; }
+        const nearestBar = Math.round(anchorTargetTime / secondsPerBar) * secondsPerBar;
+        if (Math.abs(anchorTargetTime - nearestBar) < minDiff) { closestSnapTime = nearestBar; guideLabel = `Compasso ${Math.round(nearestBar / secondsPerBar) + 1}`; guideX = nearestBar * pixelsPerSecond; }
+        if (closestSnapTime !== null) { anchorTargetTime = Number(closestSnapTime.toFixed(3)); setSnapGuideX(guideX); setSnapLabel(guideLabel); }
+        else { setSnapGuideX(null); setSnapLabel(null); }
+      } else {
+        setSnapGuideX(null);
+        setSnapLabel(null);
+      }
+
+      // Delta real após snap (pode diferir do deltaTime bruto)
+      const snappedDelta = anchorTargetTime - anchorInitial;
+
+      // Garante que nenhum clipe vai abaixo de 0
+      const minInitial = Math.min(...Object.values(positions).map((p) => p.startTime));
+      const effectiveDelta = minInitial + snappedDelta < 0 ? -minInitial : snappedDelta;
+
+      // Aplica o delta a cada faixa que tem clipes selecionados
+      const trackUpdatesMap = new Map<string, AudioClip[]>();
+      for (const track of tracks) {
+        const hasSelected = track.clips.some((c) => positions[c.id]);
+        if (hasSelected) {
+          const updatedClips = track.clips.map((c) => {
+            const pos = positions[c.id];
+            if (pos) {
+              return { ...c, startTime: Math.max(0, Number((pos.startTime + effectiveDelta).toFixed(3))) };
+            }
+            return c;
+          });
+          trackUpdatesMap.set(track.id, updatedClips);
+        }
+      }
+
+      if (onUpdateTracks) {
+        const updatedTracks = tracks.map((t) =>
+          trackUpdatesMap.has(t.id) ? { ...t, clips: trackUpdatesMap.get(t.id)! } : t
+        );
+        onUpdateTracks(updatedTracks);
+      } else {
+        for (const [tId, clips] of trackUpdatesMap) {
+          const t = tracks.find((tr) => tr.id === tId);
+          if (t) onUpdateTrack({ ...t, clips });
+        }
+      }
+      return;
+    }
+
+    // ── SINGLE CLIP DRAG (comportamento original) ──
+    let targetStartTime = Math.max(0, drag.initialStartTime + deltaTime);
+
+    const track = tracks.find((t) => t.id === drag.trackId);
     if (!track) return;
-    const currentClip = track.clips.find((c) => c.id === draggingClip.clipId);
+    const currentClip = track.clips.find((c) => c.id === drag.clipId);
     const clipDuration = currentClip ? currentClip.duration : 0;
 
     // Magnetic Anchors Logic
@@ -1526,93 +1832,92 @@ export const Timeline: React.FC<TimelineProps> = ({
 
     const newStartTime = Math.max(0, Number(targetStartTime.toFixed(3)));
     const updatedClips = track.clips.map((c) =>
-      c.id === draggingClip.clipId ? { ...c, startTime: newStartTime } : c
+      c.id === drag.clipId ? { ...c, startTime: newStartTime } : c
     );
     onUpdateTrack({ ...track, clips: updatedClips });
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
-    // Finalização do arrasto de botão direito (Marquee Selection)
-    if (isRightDraggingRef.current) {
-      isRightDraggingRef.current = false;
-      if (hasDraggedMarqueeRef.current && rightDragStartRef.current) {
-        const minX = Math.min(rightDragStartRef.current.x, e.clientX);
-        const maxX = Math.max(rightDragStartRef.current.x, e.clientX);
-        const minY = Math.min(rightDragStartRef.current.y, e.clientY);
-        const maxY = Math.max(rightDragStartRef.current.y, e.clientY);
-
-        const clipElements = document.querySelectorAll('.audio-clip-block[data-clip-id]');
-        const foundIds = new Set<string>(e.ctrlKey || e.metaKey ? selectedClipIdsRef.current : []);
-
-        clipElements.forEach((el) => {
-          const rect = el.getBoundingClientRect();
-          const intersects = !(
-            rect.right < minX ||
-            rect.left > maxX ||
-            rect.bottom < minY ||
-            rect.top > maxY
-          );
-          if (intersects) {
-            const id = el.getAttribute('data-clip-id');
-            if (id) foundIds.add(id);
-          }
-        });
-
-        setSelectedClipIds(foundIds);
-        const firstId = Array.from(foundIds)[0] || null;
-        setSelectedClipId(firstId);
-      }
-      setMarqueeRect(null);
-      setTimeout(() => {
-        hasDraggedMarqueeRef.current = false;
-      }, 120);
-    }
-
-    if (draggingClip?.hasMoved) {
+    if (draggingClipRef.current?.hasMoved) {
       onCommitHistory?.();
     }
     setDraggingClip(null);
+    draggingClipRef.current = null;
     setSnapGuideX(null);
     setSnapLabel(null);
   };
 
-  // --- Tool: Anchor/Glue Selected Clip to Previous Clip ---
+  // --- Tool: Anchor/Glue Selected Clip(s) to Previous Clip ---
   const handleSnapToPreviousClip = () => {
-    if (!selectedClipId) return;
+    const idsToSnap = selectedClipIds.size > 0 ? selectedClipIds : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    if (idsToSnap.size === 0) return;
     onCommitHistory?.();
-    for (const track of tracks) {
-      const clipIndex = track.clips.findIndex((c) => c.id === selectedClipId);
-      if (clipIndex >= 0) {
-        const current = track.clips[clipIndex];
-        const prevClips = track.clips
-          .filter((c) => c.id !== current.id && c.startTime <= current.startTime)
-          .sort((a, b) => b.startTime + b.duration - (a.startTime + a.duration));
-        const newStartTime =
-          prevClips.length > 0
-            ? Number((prevClips[0].startTime + prevClips[0].duration).toFixed(3))
-            : 0;
-        const updatedClips = track.clips.map((c) =>
-          c.id === current.id ? { ...c, startTime: newStartTime } : c
-        );
-        onUpdateTrack({ ...track, clips: updatedClips });
-        break;
+
+    const updatedTracks = tracks.map((track) => {
+      const clipsToSnap = track.clips.filter((c) => idsToSnap.has(c.id));
+      if (clipsToSnap.length === 0) return track;
+
+      const sortedSelectedClips = [...clipsToSnap].sort((a, b) => a.startTime - b.startTime);
+      const updatedClips = [...track.clips];
+
+      for (const target of sortedSelectedClips) {
+        const currentTargetIdx = updatedClips.findIndex((c) => c.id === target.id);
+        const prevClips = updatedClips
+          .filter((c) => c.id !== target.id && c.startTime + c.duration <= updatedClips[currentTargetIdx].startTime + 0.001)
+          .sort((a, b) => (b.startTime + b.duration) - (a.startTime + a.duration));
+
+        const newStartTime = prevClips.length > 0
+          ? Number((prevClips[0].startTime + prevClips[0].duration).toFixed(3))
+          : 0;
+
+        if (currentTargetIdx >= 0) {
+          updatedClips[currentTargetIdx] = { ...updatedClips[currentTargetIdx], startTime: newStartTime };
+        }
       }
+      return { ...track, clips: updatedClips };
+    });
+
+    if (onUpdateTracks) {
+      onUpdateTracks(updatedTracks);
+    } else {
+      updatedTracks.forEach((t, i) => {
+        if (t !== tracks[i]) onUpdateTrack(t);
+      });
     }
   };
 
-  // --- Tool: Anchor/Glue Selected Clip to Playhead ---
+  // --- Tool: Anchor/Glue Selected Clip(s) to Playhead ---
   const handleSnapToPlayhead = () => {
-    if (!selectedClipId) return;
+    const idsToSnap = selectedClipIds.size > 0 ? selectedClipIds : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    if (idsToSnap.size === 0) return;
     onCommitHistory?.();
+
+    let minStartTime = Infinity;
     for (const track of tracks) {
-      const clip = track.clips.find((c) => c.id === selectedClipId);
-      if (clip) {
-        const updatedClips = track.clips.map((c) =>
-          c.id === clip.id ? { ...c, startTime: currentTime } : c
-        );
-        onUpdateTrack({ ...track, clips: updatedClips });
-        break;
+      for (const clip of track.clips) {
+        if (idsToSnap.has(clip.id) && clip.startTime < minStartTime) {
+          minStartTime = clip.startTime;
+        }
       }
+    }
+    if (minStartTime === Infinity) return;
+    const delta = currentTime - minStartTime;
+
+    const updatedTracks = tracks.map((track) => {
+      const hasSelected = track.clips.some((c) => idsToSnap.has(c.id));
+      if (!hasSelected) return track;
+      const updatedClips = track.clips.map((c) =>
+        idsToSnap.has(c.id) ? { ...c, startTime: Math.max(0, Number((c.startTime + delta).toFixed(3))) } : c
+      );
+      return { ...track, clips: updatedClips };
+    });
+
+    if (onUpdateTracks) {
+      onUpdateTracks(updatedTracks);
+    } else {
+      updatedTracks.forEach((t, i) => {
+        if (t !== tracks[i]) onUpdateTrack(t);
+      });
     }
   };
 
@@ -1882,26 +2187,40 @@ function sliceAudioBuffer(
     setSelectedClipId(newClip.id);
   }, [clipboardClip, tracks, selectedTrackId, currentTime, onCommitHistory, onUpdateTrack]);
 
-  // --- Tool: Duplicate selected clip (copy at startTime + duration) ---
+  // --- Tool: Duplicate selected clip(s) (copy at startTime + duration) ---
   const handleDuplicateClip = useCallback(() => {
-    if (!selectedClipId) return;
-    for (const track of tracks) {
-      const clip = track.clips.find((c) => c.id === selectedClipId);
-      if (clip) {
-        onCommitHistory?.();
-        const newClip: AudioClip = {
+    const idsToDup = selectedClipIds.size > 1 ? selectedClipIds : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    if (idsToDup.size === 0) return;
+    onCommitHistory?.();
+
+    const now = Date.now();
+    const newIds = new Set<string>();
+    const updatedTracks = tracks.map((track) => {
+      const clipsToDup = track.clips.filter((c) => idsToDup.has(c.id));
+      if (clipsToDup.length === 0) return track;
+      const newClips = clipsToDup.map((clip, i) => {
+        const newId = `clip-dup-${now}-${i}-${clip.id}`;
+        newIds.add(newId);
+        return {
           ...clip,
-          id: `clip-dup-${Date.now()}`,
+          id: newId,
           name: `${clip.name} (Cópia)`,
           startTime: clip.startTime + clip.duration,
         };
-        onUpdateTrack({ ...track, clips: [...track.clips, newClip] });
-        setSelectedClipIds(new Set([newClip.id]));
-        setSelectedClipId(newClip.id);
-        break;
-      }
+      });
+      return { ...track, clips: [...track.clips, ...newClips] };
+    });
+
+    if (onUpdateTracks) {
+      onUpdateTracks(updatedTracks);
+    } else {
+      updatedTracks.forEach((t, i) => {
+        if (t !== tracks[i]) onUpdateTrack(t);
+      });
     }
-  }, [selectedClipId, tracks, onCommitHistory, onUpdateTrack]);
+    setSelectedClipIds(newIds);
+    setSelectedClipId(Array.from(newIds)[0] ?? null);
+  }, [selectedClipId, selectedClipIds, tracks, onCommitHistory, onUpdateTrack, onUpdateTracks]);
 
   // --- Global Keyboard Shortcuts for Clip Editing ---
   useEffect(() => {
@@ -2156,8 +2475,8 @@ function sliceAudioBuffer(
         canRedo={canRedo}
         isLoopActive={isLoopActive}
         onToggleLoop={() => setIsLoopActive((v) => !v)}
-        // Clip edit tools & snapping
-        selectedClipId={selectedClipId}
+        // Clip edit tools & snapping — active quando há 1+ clipes selecionados
+        selectedClipId={selectedClipId ?? (selectedClipIds.size > 0 ? Array.from(selectedClipIds)[0] : null)}
         onSplitClip={handleSplitClip}
         onDeleteClip={handleDeleteClip}
         onSnapToPreviousClip={handleSnapToPreviousClip}
@@ -2480,6 +2799,7 @@ function sliceAudioBuffer(
               return (
                 <React.Fragment key={track.id}>
                   <div
+                    data-track-id={track.id}
                     style={{ height: `${h}px` }}
                     className={`track-header-item relative flex flex-col justify-between transition-all ${
                       dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
@@ -2600,7 +2920,12 @@ function sliceAudioBuffer(
           onMouseDown={(e) => {
             if (e.button === 2) {
               isRightDraggingRef.current = true;
-              rightDragStartRef.current = { x: e.clientX, y: e.clientY };
+              rightDragStartRef.current = {
+                x: e.clientX,
+                y: e.clientY,
+                scrollLeft: timelineContainerRef.current?.scrollLeft || 0,
+                scrollTop: timelineContainerRef.current?.scrollTop || 0,
+              };
               hasDraggedMarqueeRef.current = false;
             } else if (e.button === 0 && !e.ctrlKey && !e.metaKey) {
               const target = e.target as HTMLElement;
@@ -2906,10 +3231,16 @@ function sliceAudioBuffer(
                   <div
                     onClick={(e) => handleTrackClick(e, track.id)}
                   onContextMenu={(e) => {
+                    if (hasDraggedMarqueeRef.current) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
                     e.preventDefault();
                     e.stopPropagation();
                     handleOpenContextMenu(e, track);
                   }}
+                  data-track-id={track.id}
                   className={`track-row-item border-b relative transition-all duration-150 ${
                     isTrackSelected
                       ? 'border-zinc-700/80'

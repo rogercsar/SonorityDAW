@@ -46,6 +46,12 @@ export interface ActiveVI {
   channel: Tone.Channel;
   meter: Tone.Meter;
   analyserNode?: AnalyserNode;
+  /** GainNode nativo para controle de volume linear (0..1.5) */
+  volumeGain?: GainNode;
+  /** StereoPannerNode nativo para controle de pan (-1..+1) */
+  pannerNode?: StereoPannerNode;
+  /** GainNode nativo de saída final — conectado diretamente ao inputNode da faixa ou ao masterGain da DAW */
+  outputGain?: GainNode;
 }
 
 /** Converte um registro de instrumento do usuário/SoundFont em um VIPreset da engine */
@@ -460,10 +466,16 @@ class VirtualInstrumentEngine {
 
   /** Inicializa o Tone.context garantindo sincronia com o AudioContext da DAW */
   public async ensureStarted(): Promise<void> {
+    if (this.activeInstruments.size > 0 && Tone.context.state === 'running') {
+      this.isStarted = true;
+      try { await audioEngine.resume(); } catch {}
+      return;
+    }
     if (!this.isStarted || Tone.context.state !== 'running') {
       try {
         const dawCtx = audioEngine.getContext();
-        if (dawCtx && (Tone.context as any).rawContext !== dawCtx) {
+        // Nunca troca o contexto Tone se já existem sintetizadores vivos — isso os silencia.
+        if (this.activeInstruments.size === 0 && dawCtx && (Tone.context as any).rawContext !== dawCtx) {
           try {
             Tone.setContext(dawCtx);
           } catch {}
@@ -517,38 +529,30 @@ class VirtualInstrumentEngine {
 
     const mergedParams = { ...preset.params, ...params };
 
-    // Canal isolado por trilha — criado SEM conexão automática ao Tone.Destination
-    // para garantir roteamento exclusivo pela cadeia de áudio da DAW
-    const channel = new Tone.Channel({ volume: 0, pan: 0 });
+    // ── Obtém o AudioContext nativo da DAW (sempre sincronizado) ──────────────────
+    const dawCtx = audioEngine.getContext();
+    if (!dawCtx) throw new Error('[VirtualInstrumentEngine] AudioContext da DAW não disponível.');
 
-    // Desconecta do Tone.Destination (conexão padrão automática do Tone.Channel)
-    // para que o áudio flua SOMENTE pela cadeia de efeitos/mixagem da DAW
-    try { channel.disconnect(); } catch {}
+    // ── Grafo de Roteamento 100% Nativo (Web Audio API) ─────────────────────────
+    // Usamos GainNodes nativos em vez de Tone.Channel para garantir roteamento
+    // exclusivo pelo grafo da DAW sem depender do Tone.Destination (que está mutado).
+    //
+    //  synth → externalFilter → volumeGain → pannerNode → outputGain → inputNode
+    //                                                                  ↘ masterGain (fallback)
 
-    // Analisador Web Audio nativo para medição instantânea de 60fps idêntica aos canais de áudio
-    let analyserNode: AnalyserNode | undefined;
-    try {
-      const rawCtx = (Tone.getContext?.() as any)?.rawContext || (Tone.context as any)?.rawContext || Tone.context;
-      if (rawCtx && typeof rawCtx.createAnalyser === 'function') {
-        analyserNode = rawCtx.createAnalyser();
-        analyserNode.fftSize = 64;
-        try {
-          channel.connect(analyserNode);
-        } catch {
-          try { Tone.connect(channel, analyserNode); } catch {}
-        }
-      }
-    } catch {}
+    const volumeGain = dawCtx.createGain();
+    volumeGain.gain.value = 1.0; // 0dB por padrão
 
-    const meter = new Tone.Meter({ normalRange: true, smoothing: 0.8 });
-    try {
-      channel.connect(meter);
-    } catch {
-      try { Tone.connect(channel, meter); } catch {}
-    }
+    const pannerNode = dawCtx.createStereoPanner();
+    pannerNode.pan.value = 0;
 
-    // Conexão limpa com o nó de entrada da faixa (inputNode alimenta a Medusa e a cadeia de efeitos)
-    // Garante que setupTrack seja chamado antes se a trilha ainda não tiver nós de áudio
+    const outputGain = dawCtx.createGain();
+    outputGain.gain.value = 1.0;
+
+    volumeGain.connect(pannerNode);
+    pannerNode.connect(outputGain);
+
+    // Conecta ao inputNode da faixa (rota principal) ou ao masterGain como fallback
     let inputNode = audioEngine.getTrackInputNode(trackId);
     if (!inputNode) {
       try {
@@ -557,34 +561,53 @@ class VirtualInstrumentEngine {
       } catch {}
     }
 
-    if (inputNode && channel) {
-      try {
-        channel.connect(inputNode);
-      } catch {
-        try {
-          Tone.connect(channel, inputNode);
-        } catch {}
-      }
+    if (inputNode) {
+      outputGain.connect(inputNode);
     } else {
-      // Fallback: conecta diretamente ao masterGain da DAW se inputNode não disponível
       const masterNode = audioEngine.getMasterGainNode();
       if (masterNode) {
-        try { channel.connect(masterNode); } catch {}
-      } else {
-        // Último fallback: permite conexão ao Tone.Destination
-        try { channel.toDestination(); } catch {}
+        outputGain.connect(masterNode);
       }
     }
 
-    // Filtro analógico pós-amostragem / síntese
+    // ── Tone.Channel mantido apenas para VU Meter e compatibilidade de API ───────
+    // O Tone.Channel NÃO é usado para roteamento de áudio principal.
+    const channel = new Tone.Channel({ volume: 0, pan: 0 });
+    try { channel.disconnect(); } catch {}
+
+    // Meter de nível
+    const meter = new Tone.Meter({ normalRange: true, smoothing: 0.8 });
+
+    // Analisador nativo para medição de 60fps
+    let analyserNode: AnalyserNode | undefined;
+    try {
+      analyserNode = dawCtx.createAnalyser();
+      analyserNode.fftSize = 64;
+      outputGain.connect(analyserNode);
+    } catch {}
+
+    // ── Filtro Analógico Pós-Síntese (conectado ao volumeGain nativo) ────────────
     const externalFilter = new Tone.Filter({
       frequency: Number(mergedParams.cutoff || mergedParams.filter_frequency) || 14000,
       type: 'lowpass',
       Q: Number(mergedParams.resonance || mergedParams.filter_Q) || 1.0,
     });
-    externalFilter.connect(channel);
 
-    // Instanciação sonora avançada (Sintetizadores Analógicos, Drum Machines ou Samplers)
+    // Conecta a saída do filtro Tone.js ao volumeGain nativo.
+    // Tone.connect() aceita AudioNode como destino diretamente.
+    try {
+      Tone.connect(externalFilter, volumeGain as unknown as AudioNode);
+    } catch {
+      // Fallback: conecta pelo output interno do Tone.Filter
+      try {
+        const filterOut = (externalFilter as any)?.output?.output ?? (externalFilter as any)?.output ?? null;
+        if (filterOut instanceof AudioNode) {
+          filterOut.connect(volumeGain);
+        }
+      } catch {}
+    }
+
+    // ── Instanciação Sonora Avançada ─────────────────────────────────────────────
     let synth: any = null;
 
     const cat = (preset.category || '').toLowerCase();
@@ -612,7 +635,12 @@ class VirtualInstrumentEngine {
       });
     }
 
+    // Synth → Filter (cadeia Tone.js) — a saída do filtro vai ao volumeGain nativo acima
     synth.connect(externalFilter);
+    // PolySynth/Sampler ligam sozinhos no Tone.Destination (mutado nesta DAW).
+    // Remove essa rota para o áudio sair só pelo grafo nativo da faixa.
+    try { synth.disconnect(Tone.getDestination()); } catch {}
+    try { synth.disconnect(Tone.Destination); } catch {}
 
     const activeVI: ActiveVI = {
       id: `vi_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
@@ -624,6 +652,9 @@ class VirtualInstrumentEngine {
       channel,
       meter,
       analyserNode,
+      volumeGain,
+      pannerNode,
+      outputGain,
     };
 
     this.activeInstruments.set(trackId, activeVI);
@@ -880,31 +911,73 @@ class VirtualInstrumentEngine {
       } else if (paramId === 'release' || paramId === 'envelope_release') {
         vi.synth.release = value;
       } else if (paramId === 'volume') {
-        vi.channel.volume.rampTo(value, 0.01, now);
+        if (vi.volumeGain) {
+          vi.volumeGain.gain.value = Math.max(0, Math.min(2, value));
+        } else {
+          vi.channel.volume.rampTo(value, 0.01, now);
+        }
       } else if (paramId === 'pan') {
-        vi.channel.pan.rampTo(value, 0.01, now);
+        if (vi.pannerNode) {
+          vi.pannerNode.pan.value = Math.max(-1, Math.min(1, value));
+        } else {
+          vi.channel.pan.rampTo(value, 0.01, now);
+        }
       }
     } catch {}
   }
 
   setChannelVolume(trackId: string, volumeDb: number): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.channel) return;
-    try {
-      const now = Tone.now();
-      vi.channel.volume.cancelScheduledValues(now);
-      vi.channel.volume.setValueAtTime(volumeDb, now);
-    } catch {}
+    if (!vi) return;
+    // Usa o volumeGain nativo (GainNode) se disponível
+    if (vi.volumeGain) {
+      try {
+        const linearGain = volumeDb <= -100 ? 0 : Math.pow(10, volumeDb / 20);
+        const ctx = audioEngine.getContext();
+        if (ctx) {
+          vi.volumeGain.gain.cancelScheduledValues(ctx.currentTime);
+          vi.volumeGain.gain.setValueAtTime(linearGain, ctx.currentTime);
+        } else {
+          vi.volumeGain.gain.value = linearGain;
+        }
+      } catch {}
+      return;
+    }
+    // Fallback: Tone.Channel (compatibilidade)
+    if (vi.channel) {
+      try {
+        const now = Tone.now();
+        vi.channel.volume.cancelScheduledValues(now);
+        vi.channel.volume.setValueAtTime(volumeDb, now);
+      } catch {}
+    }
   }
 
   setChannelPan(trackId: string, pan: number): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.channel) return;
-    try {
-      const now = Tone.now();
-      vi.channel.pan.cancelScheduledValues(now);
-      vi.channel.pan.setValueAtTime(pan, now);
-    } catch {}
+    if (!vi) return;
+    // Usa o pannerNode nativo (StereoPannerNode) se disponível
+    if (vi.pannerNode) {
+      try {
+        const ctx = audioEngine.getContext();
+        const clampedPan = Math.max(-1, Math.min(1, pan));
+        if (ctx) {
+          vi.pannerNode.pan.cancelScheduledValues(ctx.currentTime);
+          vi.pannerNode.pan.setValueAtTime(clampedPan, ctx.currentTime);
+        } else {
+          vi.pannerNode.pan.value = clampedPan;
+        }
+      } catch {}
+      return;
+    }
+    // Fallback: Tone.Channel
+    if (vi.channel) {
+      try {
+        const now = Tone.now();
+        vi.channel.pan.cancelScheduledValues(now);
+        vi.channel.pan.setValueAtTime(pan, now);
+      } catch {}
+    }
   }
 
   getMeterLevel(trackId: string): number {
@@ -964,37 +1037,46 @@ class VirtualInstrumentEngine {
   }
 
   /**
-   * Conecta a saída de áudio do instrumento virtual diretamente a um AudioNode (ex: bus de gravação isolado ou inputNode)
-   * Estabelece conexão ÚNICA com ganho unitário transparente, evitando sobreposição e distorção.
+   * Conecta a saída nativa de áudio do instrumento virtual ao AudioNode destino.
+   * Usa o outputGain nativo (GainNode) para garantir compatibilidade com o grafo Web Audio da DAW.
    */
   connectTrackAudioTo(trackId: string, destination: AudioNode): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.channel || !destination) return;
-    try {
-      vi.channel.connect(destination);
-    } catch {
-      try {
-        Tone.connect(vi.channel, destination);
-      } catch {}
+    if (!vi || !destination) return;
+    const outputNode = vi.outputGain;
+    if (outputNode) {
+      try { outputNode.disconnect(destination); } catch {}
+      try { outputNode.connect(destination); } catch {}
+      if (vi.analyserNode) {
+        try { outputNode.disconnect(vi.analyserNode); } catch {}
+        try { outputNode.connect(vi.analyserNode); } catch {}
+      }
+      return;
+    }
+    // Fallback: Tone.Channel (compatibilidade com instrumentos carregados anteriormente)
+    if (vi.channel) {
+      try { vi.channel.connect(destination); } catch {
+        try { Tone.connect(vi.channel, destination); } catch {}
+      }
     }
   }
 
   /**
-   * Desconecta a saída do instrumento do AudioNode de gravação
+   * Desconecta a saída nativa do instrumento do AudioNode de destino.
    */
   disconnectTrackAudioFrom(trackId: string, destination: AudioNode): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi || !vi.channel) return;
-    try {
-      if (typeof (vi.channel as any).disconnect === 'function') {
-        try { (vi.channel as any).disconnect(destination); } catch {}
-      }
-    } catch {}
-    try {
-      if ((vi.channel as any).output && typeof (vi.channel as any).output.disconnect === 'function') {
-        try { (vi.channel as any).output.disconnect(destination); } catch {}
-      }
-    } catch {}
+    if (!vi) return;
+    if (vi.outputGain) {
+      try { vi.outputGain.disconnect(destination); } catch {}
+    } else if (vi.channel) {
+      try { (vi.channel as any).disconnect(destination); } catch {}
+      try {
+        if ((vi.channel as any).output) {
+          (vi.channel as any).output.disconnect(destination);
+        }
+      } catch {}
+    }
   }
 
   unloadInstrument(trackId: string): void {
@@ -1008,26 +1090,34 @@ class VirtualInstrumentEngine {
 
     try {
       if (vi.synth) {
-        vi.synth.releaseAll();
-        vi.synth.disconnect();
-        vi.synth.dispose();
+        try { vi.synth.releaseAll(); } catch {}
+        try { vi.synth.disconnect(); } catch {}
+        try { vi.synth.dispose(); } catch {}
       }
       if (vi.filter) {
-        vi.filter.disconnect();
-        vi.filter.dispose();
+        try { vi.filter.disconnect(); } catch {}
+        try { vi.filter.dispose(); } catch {}
       }
-      if (vi.channel) {
-        vi.channel.disconnect();
-        vi.channel.dispose();
+      // Nós nativos (GainNode, StereoPannerNode) — desconecta tudo de uma vez
+      if (vi.outputGain) {
+        try { vi.outputGain.disconnect(); } catch {}
       }
-      if (vi.meter) {
-        vi.meter.disconnect();
-        vi.meter.dispose();
+      if (vi.pannerNode) {
+        try { vi.pannerNode.disconnect(); } catch {}
+      }
+      if (vi.volumeGain) {
+        try { vi.volumeGain.disconnect(); } catch {}
       }
       if (vi.analyserNode) {
-        try {
-          vi.analyserNode.disconnect();
-        } catch {}
+        try { vi.analyserNode.disconnect(); } catch {}
+      }
+      if (vi.channel) {
+        try { vi.channel.disconnect(); } catch {}
+        try { vi.channel.dispose(); } catch {}
+      }
+      if (vi.meter) {
+        try { vi.meter.disconnect(); } catch {}
+        try { vi.meter.dispose(); } catch {}
       }
     } catch (err) {
       console.warn(`[VirtualInstrumentEngine] Erro ao descarregar instrumento da faixa ${trackId}:`, err);

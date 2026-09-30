@@ -568,9 +568,29 @@ export class AudioEngine {
       });
 
       // Roteamento automático de Instrumento Virtual / VST se ativo nesta faixa
-      // Conecta unicamente ao inputNode da faixa (que por sua vez alimenta a Medusa e a cadeia de efeitos)
+      // Desconecta o outputGain do VI de conexões anteriores e reconecta ao novo inputNode
       if (virtualInstrumentEngine.hasInstrument(track.id)) {
+        const activeVI = virtualInstrumentEngine.getActiveVI(track.id);
+        if (activeVI?.outputGain) {
+          // Desconecta todas as conexões anteriores do outputGain para evitar duplicatas
+          try { activeVI.outputGain.disconnect(); } catch {}
+          // Reconecta ao analyserNode e ao novo inputNode
+          if (activeVI.analyserNode) {
+            try { activeVI.outputGain.connect(activeVI.analyserNode); } catch {}
+          }
+        }
         virtualInstrumentEngine.connectTrackAudioTo(track.id, inputNode);
+      }
+
+      // Se a DAW estiver em gravação de instrumento virtual nesta faixa, garante reconexão ao bus de gravação
+      if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus && this.instrumentRecordingTrackId === track.id) {
+        if (virtualInstrumentEngine.hasInstrument(track.id)) {
+          virtualInstrumentEngine.connectTrackAudioTo(track.id, this.instrumentRecordingBus);
+        }
+        try {
+          inputNode.connect(this.instrumentRecordingBus);
+          this.connectedTrackInputNode = inputNode;
+        } catch {}
       }
     } catch (err) {
       console.warn(`[AudioEngine] Erro ao configurar canal ${track.id}:`, err);
@@ -847,6 +867,12 @@ export class AudioEngine {
         console.warn('[AudioEngine] Context resume deferred:', err);
       }
     }
+    try {
+      if (typeof Tone !== 'undefined' && Tone.context && Tone.context.state !== 'running') {
+        Tone.start().catch(() => {});
+        Tone.context.resume().catch(() => {});
+      }
+    } catch {}
     if (this.isPlaying) {
       this.stopSources();
       this.isPlaying = false;

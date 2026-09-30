@@ -100,79 +100,133 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     showToast('Link do instalador atualizado com sucesso!');
   };
 
-  // Avatar Upload Handler with automatic compression
+  // Avatar Upload Handler — comprime e faz upload ao Supabase Storage (com fallback base64 local)
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      alert('Por favor, selecione um arquivo de imagem válido (PNG, JPG, WEBP).');
+      showToast('Selecione um arquivo de imagem válido (PNG, JPG, WEBP).');
       return;
     }
 
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
-      img.onload = () => {
-        // Redimensiona para max 300x300 mantendo alta fidelidade e tamanho leve para persistência rápida
+      img.onload = async () => {
+        // Redimensiona para max 400x400 mantendo proporção
         const canvas = document.createElement('canvas');
-        const maxDim = 300;
+        const maxDim = 400;
         let width = img.width;
         let height = img.height;
-
-        if (width > height) {
-          if (width > maxDim) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          }
-        } else {
-          if (height > maxDim) {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
+        const ratio = Math.min(maxDim / width, maxDim / height, 1);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
 
         canvas.width = width;
         canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-          applyNewAvatar(compressedDataUrl);
+        const ctx2d = canvas.getContext('2d');
+        if (!ctx2d) return;
+        ctx2d.drawImage(img, 0, 0, width, height);
+
+        // Se Supabase estiver configurado, faz upload real ao bucket 'avatars'
+        if (isSupabaseConfigured && user?.id) {
+          setIsUploadingAvatar(true);
+          try {
+            // Converte canvas para Blob JPEG (qualidade 88%)
+            const blob: Blob = await new Promise((resolve, reject) => {
+              canvas.toBlob((b) => b ? resolve(b) : reject(new Error('Canvas toBlob falhou')), 'image/jpeg', 0.88);
+            });
+
+            const ext = 'jpg';
+            const filePath = `${user.id}/avatar.${ext}`;
+
+            const { error: uploadError } = await supabase.storage
+              .from('avatars')
+              .upload(filePath, blob, {
+                upsert: true,
+                contentType: 'image/jpeg',
+                cacheControl: '3600',
+              });
+
+            if (uploadError) throw uploadError;
+
+            // Obtém URL pública permanente
+            const { data: urlData } = supabase.storage
+              .from('avatars')
+              .getPublicUrl(filePath);
+
+            const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+
+            // Salva URL pública (não base64) no perfil
+            await applyNewAvatar(publicUrl, false);
+
+            // Atualiza tabela profiles
+            try {
+              await supabase.from('profiles').upsert({
+                id: user.id,
+                avatar_url: publicUrl,
+                updated_at: new Date().toISOString(),
+              });
+            } catch {}
+          } catch (err) {
+            console.warn('[Avatar] Upload ao Supabase Storage falhou, usando base64 local:', err);
+            // Fallback: base64 local
+            const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            await applyNewAvatar(compressedDataUrl, true);
+          } finally {
+            setIsUploadingAvatar(false);
+          }
+        } else {
+          // Sem Supabase: salva base64 comprimido localmente
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          await applyNewAvatar(compressedDataUrl, true);
         }
       };
       img.src = event.target?.result as string;
     };
     reader.readAsDataURL(file);
-    // Limpa valor para permitir selecionar o mesmo arquivo novamente se desejar
     e.target.value = '';
   };
 
-  const applyNewAvatar = async (newUrl: string) => {
+  const applyNewAvatar = async (newUrl: string, saveToLocalStorage = true) => {
     setAvatarUrl(newUrl);
 
-    // Persist localmente
-    try {
-      const stored = localStorage.getItem('sonority_user');
-      const parsed = stored ? JSON.parse(stored) : {};
-      parsed.user_metadata = {
-        ...(parsed.user_metadata || {}),
-        avatar_url: newUrl,
-      };
-      localStorage.setItem('sonority_user', JSON.stringify(parsed));
-    } catch {}
+    // Persist localmente (somente se base64 e tamanho aceitável < 200 KB)
+    if (saveToLocalStorage) {
+      try {
+        const sizeKb = Math.round((newUrl.length * 3) / 4 / 1024);
+        if (sizeKb < 200) {
+          const stored = localStorage.getItem('sonority_user');
+          const parsed = stored ? JSON.parse(stored) : {};
+          parsed.user_metadata = {
+            ...(parsed.user_metadata || {}),
+            avatar_url: newUrl,
+          };
+          localStorage.setItem('sonority_user', JSON.stringify(parsed));
+        }
+      } catch {}
+    } else {
+      // Para URL pública do Supabase, salva a URL (pequena) no localStorage
+      try {
+        const stored = localStorage.getItem('sonority_user');
+        const parsed = stored ? JSON.parse(stored) : {};
+        parsed.user_metadata = { ...(parsed.user_metadata || {}), avatar_url: newUrl };
+        localStorage.setItem('sonority_user', JSON.stringify(parsed));
+      } catch {}
+    }
 
     // Notifica parent state
     onUpdateAvatar?.(newUrl);
 
-    // Sync com Supabase se configurado
+    // Sync metadados do auth.users no Supabase
     if (isSupabaseConfigured) {
       try {
-        await supabase.auth.updateUser({
-          data: { avatar_url: newUrl },
-        });
+        await supabase.auth.updateUser({ data: { avatar_url: newUrl } });
       } catch (err) {
-        console.warn('Erro ao atualizar avatar no Supabase:', err);
+        console.warn('Erro ao atualizar avatar no Supabase auth:', err);
       }
     }
 
@@ -180,8 +234,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const handleRemoveAvatar = () => {
-    applyNewAvatar('');
+    applyNewAvatar('', false);
   };
+
 
   const handleSaveProfile = async () => {
     setIsEditingProfile(false);
@@ -271,7 +326,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [localProjectsList, searchProjectQuery]);
 
   return (
-    <div className="min-h-screen bg-[#0a0a0f] text-zinc-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="h-full overflow-y-auto bg-[#0a0a0f] text-zinc-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
       {/* Input de arquivo invisível para Upload da Foto */}
       <input
         type="file"
@@ -281,30 +336,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         className="hidden"
       />
 
-      {/* Top Navbar */}
-      <header className="h-16 border-b border-zinc-800/80 bg-zinc-950/80 px-6 flex items-center justify-between sticky top-0 z-30 backdrop-blur-xl">
-        <button
-          onClick={onBackToStudio}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white bg-zinc-900/60 hover:bg-zinc-850 border border-zinc-800/80 transition-all cursor-pointer group"
-        >
-          <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-          <span>Voltar ao Studio DAW</span>
-        </button>
+      {/* Top Navbar — Mais espaçoso nas bordas e com conteúdo mais compacto */}
+      <header className="border-b border-zinc-800/80 bg-zinc-950/85 sticky top-0 z-30 backdrop-blur-xl px-4 sm:px-8 md:px-12 py-3">
+        <div className="max-w-5xl w-full mx-auto px-3 sm:px-6 flex items-center justify-between">
+          <button
+            onClick={onBackToStudio}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-zinc-300 hover:text-white bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer group shadow-sm hover:shadow-indigo-950/30"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform text-indigo-400" />
+            <span>Voltar ao Studio DAW</span>
+          </button>
 
-        <div className="flex items-center gap-2">
-          <Disc3 className="w-5 h-5 text-indigo-400 animate-spin-slow" />
-          <h2 className="text-xs font-black tracking-widest uppercase bg-gradient-to-r from-zinc-200 via-indigo-300 to-zinc-400 bg-clip-text text-transparent">
-            Sonority Studio • Painel do Produtor
-          </h2>
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-zinc-900/60 border border-zinc-800/70 shadow-inner">
+            <Disc3 className="w-4 h-4 text-indigo-400 animate-spin-slow" />
+            <h2 className="text-[11px] font-black tracking-widest uppercase bg-gradient-to-r from-zinc-200 via-indigo-300 to-zinc-300 bg-clip-text text-transparent">
+              Sonority Studio • Painel do Produtor
+            </h2>
+          </div>
+
+          <button
+            onClick={onLogout}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-rose-400 hover:text-rose-300 bg-rose-950/25 hover:bg-rose-950/50 border border-rose-900/40 hover:border-rose-800/60 transition-all cursor-pointer shadow-sm hover:shadow-rose-950/40"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sair</span>
+          </button>
         </div>
-
-        <button
-          onClick={onLogout}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-950/30 hover:bg-rose-950/60 border border-rose-900/40 transition-all cursor-pointer"
-        >
-          <LogOut className="w-4 h-4" />
-          <span>Sair</span>
-        </button>
       </header>
 
       {/* Toast Alert Notification */}
@@ -316,7 +373,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       )}
 
       {/* Main Container */}
-      <main className="max-w-6xl w-full mx-auto px-4 md:px-8 py-8 space-y-8 flex-1">
+      <main className="max-w-6xl w-full mx-auto px-4 md:px-8 py-8 space-y-8 flex-1 pb-16">
         {/* Profile Identity Card */}
         <div className="relative rounded-3xl p-6 md:p-8 bg-gradient-to-b from-zinc-900/90 via-zinc-900/60 to-zinc-950/90 border border-zinc-800 shadow-2xl overflow-hidden backdrop-blur-md">
           {/* Subtle Ambient Glow */}
@@ -341,16 +398,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
                   )}
 
+                  {/* Loading overlay during upload */}
+                  {isUploadingAvatar && (
+                    <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-2">
+                      <div className="w-6 h-6 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+                      <span className="text-[10px] font-bold text-indigo-300">Enviando...</span>
+                    </div>
+                  )}
+
                   {/* Hover Overlay Button to Upload Photo */}
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-white"
-                    title="Clique para enviar nova foto de perfil"
-                  >
-                    <Camera className="w-6 h-6 text-indigo-300" />
-                    <span className="text-[10px] font-bold tracking-tight">Alterar Foto</span>
-                  </button>
+                  {!isUploadingAvatar && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-white"
+                      title="Clique para enviar nova foto de perfil"
+                    >
+                      <Camera className="w-6 h-6 text-indigo-300" />
+                      <span className="text-[10px] font-bold tracking-tight">Alterar Foto</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -358,14 +425,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="flex items-center justify-center gap-2 mt-2.5">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1 rounded-lg bg-zinc-800/80 hover:bg-indigo-600 border border-zinc-700/60 hover:border-indigo-500 text-[10px] font-semibold text-zinc-300 hover:text-white transition-all flex items-center gap-1 cursor-pointer"
+                  onClick={() => !isUploadingAvatar && fileInputRef.current?.click()}
+                  disabled={isUploadingAvatar}
+                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-semibold transition-all flex items-center gap-1 cursor-pointer ${
+                    isUploadingAvatar
+                      ? 'bg-zinc-800/50 border-zinc-700/40 text-zinc-500 cursor-not-allowed'
+                      : 'bg-zinc-800/80 hover:bg-indigo-600 border-zinc-700/60 hover:border-indigo-500 text-zinc-300 hover:text-white'
+                  }`}
                   title="Upload de foto de perfil"
                 >
-                  <Upload className="w-3 h-3" />
-                  <span>Foto</span>
+                  {isUploadingAvatar ? (
+                    <div className="w-3 h-3 border border-zinc-400 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Upload className="w-3 h-3" />
+                  )}
+                  <span>{isUploadingAvatar ? 'Enviando...' : 'Foto'}</span>
                 </button>
-                {avatarUrl && (
+                {avatarUrl && !isUploadingAvatar && (
                   <button
                     type="button"
                     onClick={handleRemoveAvatar}

@@ -33,18 +33,30 @@ export function useMIDIDevices() {
   const [isEnabled, setIsEnabled] = useState<boolean>(() => midiService.isMidiEnabled());
 
   useEffect(() => {
-    midiService.init().then((ok) => {
-      setIsEnabled(ok && midiService.isMidiEnabled());
-      setDevices(midiService.getInputs());
-    });
-
-    const unsubscribe = midiService.onDevicesChange((updatedList) => {
+    let cancelled = false;
+    const applyList = (updatedList: MIDIDeviceInfo[]) => {
+      if (cancelled) return;
       setDevices(updatedList);
       setIsEnabled(midiService.isMidiEnabled());
+    };
+
+    midiService.init().then((ok) => {
+      if (cancelled) return;
+      setIsEnabled(ok && midiService.isMidiEnabled());
+      applyList(midiService.refreshInputs());
+      window.setTimeout(() => {
+        if (!cancelled) applyList(midiService.refreshInputs());
+      }, 250);
     });
 
+    const unsubscribe = midiService.onDevicesChange(applyList);
+    const onFocus = () => applyList(midiService.refreshInputs());
+    window.addEventListener('focus', onFocus);
+
     return () => {
+      cancelled = true;
       unsubscribe();
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
 
