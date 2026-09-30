@@ -416,7 +416,7 @@ export const Mixer: React.FC<MixerProps> = ({
               return (
                 <div key={track.id}
                   onClick={() => onSelectTrack(track.id)}
-                  className="flex flex-col flex-shrink-0 cursor-pointer transition-all"
+                  className="flex flex-col flex-shrink-0 cursor-pointer transition-all h-full max-h-full min-h-0"
                   style={{
                     width: 78,
                     background: isSelected ? REAPER_COLORS.channelSelected : REAPER_COLORS.channelBg,
@@ -562,7 +562,7 @@ export const Mixer: React.FC<MixerProps> = ({
         </div>
 
         {/* Right: Pinned Master Channel Strip on the opposite side of the console */}
-        <div className="flex-shrink-0 p-1.5 flex items-stretch border-l shadow-2xl"
+        <div className="flex-shrink-0 p-1.5 flex items-stretch h-full max-h-full min-h-0 overflow-hidden border-l shadow-2xl"
           style={{ borderColor: '#1e1f28', background: '#0e0f14' }}>
           <MasterStrip
             masterVolume={masterVolume}
@@ -594,7 +594,7 @@ const MetronomeStrip: React.FC = () => {
   const volDb = isMuted || vol === 0 ? '-∞' : (20 * Math.log10(vol || 0.0001)).toFixed(1);
 
   return (
-    <div className="flex flex-col flex-shrink-0 cursor-pointer"
+    <div className="flex flex-col flex-shrink-0 cursor-pointer h-full max-h-full min-h-0"
       style={{ width: 78, background: '#101412', border: '1px solid #1a261e', borderRadius: 3 }}>
       {/* M S buttons */}
       <div className="flex-shrink-0 flex items-center px-1.5 pt-1.5 pb-0.5 gap-1">
@@ -690,9 +690,9 @@ const MasterStrip: React.FC<MasterStripProps> = ({
 
   return (
     <div
-      className="flex flex-col flex-shrink-0 transition-all duration-150"
+      className="flex flex-col flex-shrink-0 h-full max-h-full min-h-0 overflow-hidden transition-all duration-150"
       style={{
-        width: masterLinked ? 96 : 124,
+        width: masterLinked ? 96 : 136,
         background: '#121520',
         border: '1px solid #1e2438',
         borderRadius: 3
@@ -727,16 +727,16 @@ const MasterStrip: React.FC<MasterStripProps> = ({
       </div>
 
       {/* Fader(s) + Dual VU Meters */}
-      <div className="flex-1 min-h-0 flex items-stretch gap-1 px-1.5 pb-1">
+      <div className="flex-1 min-h-0 flex items-stretch gap-1 px-1.5 pb-1 overflow-hidden">
         {/* dB scale */}
-        <div className="flex flex-col justify-between text-[6px] font-mono py-0.5 flex-shrink-0" style={{ color: '#444' }}>
+        <div className="flex flex-col justify-between text-[6px] font-mono py-0.5 flex-shrink-0 select-none" style={{ color: '#444' }}>
           {['+6', '0', '-6', '-12', '-24', '-∞'].map(l => <span key={l}>{l}</span>)}
         </div>
 
         {/* Fader(s): Linked Single or Split Dual */}
         {masterLinked ? (
           <div
-            className="relative flex-1 flex items-center justify-center cursor-pointer"
+            className="relative flex-1 min-h-0 flex items-center justify-center cursor-pointer"
             onDoubleClick={() => onMasterVolumeChange(1.0)}
             title="Master Volume Stereo (Duplo clique para 0 dB)"
           >
@@ -753,17 +753,17 @@ const MasterStrip: React.FC<MasterStripProps> = ({
               value={masterVolume}
               onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
               onDoubleClick={(e) => { e.stopPropagation(); onMasterVolumeChange(1.0); }}
-              className="studio-fader cursor-pointer h-full"
+              className="studio-fader cursor-pointer h-full min-h-0 max-h-full"
               style={{ accentColor: '#4a6ea8' }}
             />
           </div>
         ) : (
-          <div className="flex-1 flex items-stretch gap-1">
+          <div className="flex-1 min-h-0 flex items-stretch gap-1 overflow-hidden">
             {/* L Fader */}
-            <div className="flex-1 flex flex-col items-center">
-              <span className="text-[6.5px] font-bold pb-0.5" style={{ color: '#e05050' }}>L</span>
+            <div className="flex-1 min-h-0 flex flex-col items-center">
+              <span className="text-[6.5px] font-bold pb-0.5 leading-none flex-shrink-0" style={{ color: '#e05050' }}>L</span>
               <div
-                className="relative flex-1 w-full flex items-center justify-center cursor-pointer"
+                className="relative flex-1 min-h-0 w-full flex items-center justify-center cursor-pointer"
                 onDoubleClick={() => onMasterLChange(1.0)}
                 title="Canal Esquerdo L (Duplo clique para 0 dB)"
               >
@@ -780,17 +780,17 @@ const MasterStrip: React.FC<MasterStripProps> = ({
                   value={masterL}
                   onChange={(e) => onMasterLChange(parseFloat(e.target.value))}
                   onDoubleClick={(e) => { e.stopPropagation(); onMasterLChange(1.0); }}
-                  className="studio-fader cursor-pointer h-full"
+                  className="studio-fader cursor-pointer h-full min-h-0 max-h-full"
                   style={{ accentColor: '#e05050' }}
                 />
               </div>
             </div>
 
             {/* R Fader */}
-            <div className="flex-1 flex flex-col items-center">
-              <span className="text-[6.5px] font-bold pb-0.5" style={{ color: '#4090e0' }}>R</span>
+            <div className="flex-1 min-h-0 flex flex-col items-center">
+              <span className="text-[6.5px] font-bold pb-0.5 leading-none flex-shrink-0" style={{ color: '#4090e0' }}>R</span>
               <div
-                className="relative flex-1 w-full flex items-center justify-center cursor-pointer"
+                className="relative flex-1 min-h-0 w-full flex items-center justify-center cursor-pointer"
                 onDoubleClick={() => onMasterRChange(1.0)}
                 title="Canal Direito R (Duplo clique para 0 dB)"
               >
@@ -807,7 +807,7 @@ const MasterStrip: React.FC<MasterStripProps> = ({
                   value={masterR}
                   onChange={(e) => onMasterRChange(parseFloat(e.target.value))}
                   onDoubleClick={(e) => { e.stopPropagation(); onMasterRChange(1.0); }}
-                  className="studio-fader cursor-pointer h-full"
+                  className="studio-fader cursor-pointer h-full min-h-0 max-h-full"
                   style={{ accentColor: '#4090e0' }}
                 />
               </div>
@@ -816,16 +816,16 @@ const MasterStrip: React.FC<MasterStripProps> = ({
         )}
 
         {/* Dual VU: L and R canvases */}
-        <div className="flex gap-0.5 self-stretch flex-shrink-0 items-center">
+        <div className="flex gap-0.5 self-stretch flex-shrink-0 min-h-0 items-center">
           {['L', 'R'].map(ch => (
-            <div key={ch} className="flex flex-col items-center h-full gap-0.5">
-              <span className="text-[6px] font-bold" style={{ color: ch === 'L' ? '#c04040' : '#4080c0' }}>{ch}</span>
+            <div key={ch} className="flex flex-col items-center h-full min-h-0 gap-0.5">
+              <span className="text-[6px] font-bold leading-none flex-shrink-0" style={{ color: ch === 'L' ? '#c04040' : '#4080c0' }}>{ch}</span>
               <canvas
                 data-master-channel={ch}
                 width={7}
                 height={80}
-                className="rounded-sm flex-1"
-                style={{ minHeight: 40, background: '#060608', border: '1px solid #1e2438' }}
+                className="rounded-sm flex-1 min-h-0 w-full"
+                style={{ background: '#060608', border: '1px solid #1e2438' }}
               />
             </div>
           ))}
@@ -834,18 +834,18 @@ const MasterStrip: React.FC<MasterStripProps> = ({
 
       {/* dB readout */}
       {masterLinked ? (
-        <div className="flex-shrink-0 text-center font-mono text-[8.5px] font-bold pb-0.5" style={{ color: '#80aadd' }}>
+        <div className="flex-shrink-0 text-center font-mono text-[8.5px] font-bold pb-0.5 select-none" style={{ color: '#80aadd' }}>
           {fmtDb(masterVolume)} dB
         </div>
       ) : (
-        <div className="flex-shrink-0 flex items-center justify-center gap-1 font-mono text-[7px] font-bold pb-0.5">
+        <div className="flex-shrink-0 flex items-center justify-center gap-1 font-mono text-[7px] font-bold pb-0.5 select-none">
           <span style={{ color: '#e05050' }}>L:{fmtDb(masterL)}</span>
           <span style={{ color: '#4090e0' }}>R:{fmtDb(masterR)}</span>
         </div>
       )}
 
       {/* Name */}
-      <div className="flex-shrink-0 flex items-center justify-center gap-1 px-1 pb-1 border-t" style={{ borderColor: '#2a3048' }}>
+      <div className="flex-shrink-0 flex items-center justify-center gap-1 px-1 pb-1 border-t select-none" style={{ borderColor: '#2a3048' }}>
         <Volume2 className="w-2.5 h-2.5 flex-shrink-0" style={{ color: '#4caf50' }} />
         <span className="text-[8px] font-black uppercase tracking-wider" style={{ color: '#80aadd' }}>
           {masterLinked ? 'MASTER' : 'MST SPLIT'}

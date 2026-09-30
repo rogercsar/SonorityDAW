@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
-import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject } from './services/projectService';
+import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
 import { convertVSProjectToDAW } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
@@ -23,8 +23,10 @@ import { AudioSettingsModal } from './components/settings/AudioSettingsModal';
 import { MedusaRouterModal } from './components/daw/MedusaRouterModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { CountInOverlay } from './components/daw/CountInOverlay';
+import { KeyboardShortcutsModal } from './components/daw/KeyboardShortcutsModal';
 import { ProfileView } from './components/profile/ProfileView';
 import { useMIDI } from './hooks/useMIDI';
+import { useEscapeKey } from './hooks/useEscapeKey';
 import { useDialog } from './context/DialogContext';
 import { virtualInstrumentEngine, VI_PRESETS, convertUserInstrumentToPreset } from './services/virtualInstrumentEngine';
 import { userInstrumentsService } from './services/userInstrumentsService';
@@ -37,6 +39,56 @@ import { TelaoView } from './components/daw/TelaoView';
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile' | 'telao';
+const LAST_ACTIVE_PROJECT_KEY = 'sonority_last_project_id';
+
+function getAudioTrackChanges(current: AudioTrack, updated: AudioTrack): Partial<AudioTrack> {
+  return Object.fromEntries(
+    Object.entries(updated).filter(([key, value]) => !Object.is(current[key as keyof AudioTrack], value))
+  ) as Partial<AudioTrack>;
+}
+
+function getMostRecentProject(projects: ProjectData[]): ProjectData | undefined {
+  const activeId = localStorage.getItem(LAST_ACTIVE_PROJECT_KEY);
+  return projects.find((saved) => saved.id === activeId) ||
+    [...projects].sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))[0];
+}
+
+function getInitialProject(): ProjectData {
+  try {
+    const projects = getStoredLocalProjects();
+    return getMostRecentProject(projects) || getDefaultDemoProject();
+  } catch {
+    return getDefaultDemoProject();
+  }
+}
+
+async function restoreProjectAudioBuffers(project: ProjectData): Promise<ProjectData> {
+  const demo = project.id === 'demo-project-01' ? getDefaultDemoProject() : null;
+  const tracks = await Promise.all((project.tracks || []).map(async (track, trackIndex) => {
+    const restoreClips = async (clips: AudioClip[], fallbackClips: AudioClip[] = []) => Promise.all(clips.map(async (clip, clipIndex) => {
+      let audioBuffer = clip.audioBuffer;
+      if (!audioBuffer && clip.audioUrl) {
+        try {
+          const blob = await loadAudioFromStorage(clip.audioUrl);
+          if (blob) audioBuffer = await audioEngine.getAudioContext().decodeAudioData(await blob.arrayBuffer());
+        } catch (err) {
+          console.warn(`[Project] Falha ao carregar áudio do clip "${clip.name}":`, err);
+        }
+      }
+      return {
+        ...clip,
+        audioBuffer: audioBuffer || fallbackClips[clipIndex]?.audioBuffer,
+        peaks: clip.peaks || fallbackClips[clipIndex]?.peaks || [],
+      };
+    }));
+    const clips = await restoreClips(track.clips || [], demo?.tracks[trackIndex]?.clips || []);
+    const takes = track.takes
+      ? await Promise.all(track.takes.map((take) => restoreClips(take)))
+      : undefined;
+    return { ...track, isArmed: false, clips, takes };
+  }));
+  return { ...project, tracks };
+}
 
 export const isDesktopApp = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -49,7 +101,7 @@ export const isDesktopApp = (): boolean => {
 };
 
 export function App() {
-  const { showAlert } = useDialog();
+  const { showAlert, showConfirm, showPrompt } = useDialog();
   const [isCompanionScannerOpen, setIsCompanionScannerOpen] = useState(false);
 
   // ─── Startup Plugin Pre-scan ──────────────────────────────────────────────────
@@ -220,7 +272,7 @@ export function App() {
   }, []);
 
   // ─── Project State ───────────────────────────────────────────────────────────
-  const [project, setProject] = useState<ProjectData>(() => getDefaultDemoProject());
+  const [project, setProject] = useState<ProjectData>(() => getInitialProject());
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
 
   // ─── DAW Playback ─────────────────────────────────────────────────────────────
@@ -238,7 +290,7 @@ export function App() {
   const isCountingInRef = useRef(false);
 
   // ─── Selection ───────────────────────────────────────────────────────────────
-  const [selectedTrackId, setSelectedTrackId] = useState<string | null>('track-1');
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(() => project.tracks[0]?.id || null);
   const [activePluginTrack, setActivePluginTrack] = useState<AudioTrack | null>(null);
   const [activeVITrack, setActiveVITrack] = useState<AudioTrack | null>(null);
   const [aiTargetTrack, setAiTargetTrack] = useState<AudioTrack | null>(null);
@@ -301,6 +353,7 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMixerOpen, setIsMixerOpen] = useState(true);
   const [isMedusaRouterOpen, setIsMedusaRouterOpen] = useState(false);
+  const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isGridVisible, setIsGridVisible] = useState(true);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('standard');
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>(() => {
@@ -313,30 +366,69 @@ export function App() {
     };
   });
 
+  const hasOpenAppOverlay = Boolean(
+    authModalConfig.isOpen || isCompanionScannerOpen || isMedusaRouterOpen ||
+    isSettingsOpen || isExportOpen || isAIMasterOpen || isKeyboardShortcutsOpen || activePluginTrack || activeVITrack
+  );
+  const closeTopAppOverlay = useCallback(() => {
+    if (isKeyboardShortcutsOpen) setIsKeyboardShortcutsOpen(false);
+    else if (authModalConfig.isOpen) setAuthModalConfig({ isOpen: false, mode: 'login' });
+    else if (isCompanionScannerOpen) setIsCompanionScannerOpen(false);
+    else if (isMedusaRouterOpen) setIsMedusaRouterOpen(false);
+    else if (isSettingsOpen) setIsSettingsOpen(false);
+    else if (isExportOpen) setIsExportOpen(false);
+    else if (isAIMasterOpen) {
+      setIsAIMasterOpen(false);
+      setAiTargetTrack(null);
+    } else if (activePluginTrack) setActivePluginTrack(null);
+    else if (activeVITrack) setActiveVITrack(null);
+  }, [isKeyboardShortcutsOpen, authModalConfig.isOpen, isCompanionScannerOpen, isMedusaRouterOpen, isSettingsOpen, isExportOpen, isAIMasterOpen, activePluginTrack, activeVITrack]);
+  useEscapeKey(closeTopAppOverlay, hasOpenAppOverlay);
+
   // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
   const handleMidiNoteOn = useCallback(
     async (note: number, velocity: number, deviceId?: string) => {
       try {
+        audioEngine.init();
         audioEngine.resume();
+        audioEngine.resumeContext().catch(() => {});
         virtualInstrumentEngine.ensureStarted();
       } catch {}
 
-      const armedTracks = project.tracks.filter((t) => t.isArmed);
-      const anyTrackArmed = armedTracks.length > 0;
+      // 1. Se a janela de Instrumento Virtual estiver aberta, direciona imediatamente para ela
+      // 2. Senão, se houver pistas armadas para gravação, toca em todas as armadas
+      // 3. Senão, toca na pista selecionada na timeline
+      // 4. Se a pista selecionada não tiver instrumento, busca a primeira pista com instrumento
+      let targetTracks: AudioTrack[] = [];
+      if (activeVITrack) {
+        const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
+        targetTracks = [found];
+      } else {
+        const armed = project.tracks.filter(
+          (t) => t.isArmed && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+        );
+        if (armed.length > 0) {
+          targetTracks = armed;
+        } else if (selectedTrackId) {
+          const selected = project.tracks.find((t) => t.id === selectedTrackId);
+          if (selected) {
+            targetTracks = [selected];
+          }
+        }
+      }
 
-      // Trilha ativa para receber MIDI:
-      // Se houver faixas armadas, apenas as faixas armadas recebem MIDI.
-      // Se nenhuma estiver armada, a faixa atualmente selecionada (se for de instrumento) ou com o rack VI aberto recebe.
-      const targetTracks = anyTrackArmed
-        ? armedTracks
-        : project.tracks.filter((t) => (t.id === selectedTrackId || t.id === activeVITrack?.id) && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+      if (targetTracks.length === 0) {
+        const firstInst = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+        if (firstInst) targetTracks = [firstInst];
+        else if (project.tracks[0]) targetTracks = [project.tracks[0]];
+      }
 
       if (targetTracks.length === 0) {
         return;
       }
 
       targetTracks.forEach(async (track) => {
-        // 1. Verificação estrita de correspondência de dispositivo MIDI
+        // 1. Verificação de correspondência de dispositivo MIDI
         const targetDevice = track.midiInputDeviceId || 'all';
         const isDeviceMatch =
           targetDevice === 'all'
@@ -344,10 +436,6 @@ export function App() {
             : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
 
         if (!isDeviceMatch) return;
-
-        // Se a faixa não tiver instrumento virtual ou preset configurado (ex: faixa pura de áudio), não toca sons
-        const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
-        if (!hasInstrument) return;
 
         // Se a faixa estiver mutada, silêncio absoluto
         if (track.isMuted) return;
@@ -356,7 +444,7 @@ export function App() {
         const anySoloed = project.tracks.some((t) => t.isSoloed);
         if (anySoloed && !track.isSoloed) return;
 
-        // Garante nós de áudio apenas se ainda não existirem (NUNCA reinicia setupTrack durante playback de notas!)
+        // Garante nós de áudio apenas se ainda não existirem
         if (!audioEngine.getTrackNodes(track.id)) {
           audioEngine.setupTrack(track, project.tracks);
         }
@@ -364,54 +452,18 @@ export function App() {
         // 1. Envia nota diretamente para o motor nativo de hardware (ASIO/CoreAudio)
         companionService.sendNativeMidiNoteOn(note, velocity, track.id);
 
-        // Se o VirtualInstrumentEngine já possui um instrumento ativo carregado nesta faixa, aciona diretamente
+        // Se o preset estiver pronto no virtualInstrumentEngine, dispara por ele
         if (virtualInstrumentEngine.hasInstrument(track.id)) {
           virtualInstrumentEngine.triggerMidiNoteOn(track.id, note, velocity);
           return;
         }
 
-        // Mapeia instrumento para o preset adequado do VirtualInstrumentEngine
-        let presetId = track.viPresetId;
-        if (!presetId && track.instrument) {
-          const mapping: Record<string, string> = {
-            synth: 'moog-lead',
-            piano: 'dx7-e-piano',
-            bass: 'sub-bass',
-            pad: 'warm-pad',
-            organ: 'am-organ',
-            strings: 'wavetable-strings',
-            guitar: 'guitar-pluck',
-            drums: 'snare-808',
-          };
-          presetId = mapping[track.instrument];
-        }
-
-        if (presetId) {
-          let vi = virtualInstrumentEngine.getActiveVI(track.id);
-          if (!vi || vi.preset.id !== presetId) {
-            // Procura nos presets nativos ou no cache de instrumentos escaneados do usuário
-            let preset = VI_PRESETS.find((p) => p.id === presetId);
-            if (!preset) {
-              const userInst = userInstrumentsService.getLocalCache().find((i) => i.id === presetId);
-              if (userInst) {
-                preset = convertUserInstrumentToPreset(userInst);
-              }
-            }
-            if (!preset) {
-              preset = VI_PRESETS[0];
-            }
-            vi = await virtualInstrumentEngine.loadInstrument(track.id, preset);
-          }
-
-          // Envia a nota UNICAMENTE para a medusa e synth daquela track específica
-          virtualInstrumentEngine.triggerMidiNoteOn(track.id, note, velocity);
-          return;
-        }
-
-        // Apenas toca se a faixa tiver um instrumento explicitamente configurado (sem fallback automático para piano em pistas puras de áudio)
-        if (track.instrument) {
-          audioEngine.playMidiNoteOn(note, velocity, track.id, track.instrument);
-        }
+        // Fallback imediato via sintetizador polifônico do AudioEngine
+        const presetId = (track.viPresetId || '').toLowerCase();
+        const fallbackInstrument = track.instrument ||
+          (presetId.includes('bass') ? 'bass' : presetId.includes('piano') ? 'piano' :
+            presetId.includes('drum') ? 'drums' : presetId.includes('pad') ? 'pad' : 'synth');
+        audioEngine.playMidiNoteOn(note, velocity, track.id, fallbackInstrument);
       });
     },
     [project.tracks, activeVITrack, selectedTrackId]
@@ -419,18 +471,35 @@ export function App() {
 
   const handleMidiNoteOff = useCallback(
     (note: number, deviceId?: string) => {
-      const armedTracks = project.tracks.filter((t) => t.isArmed);
-      const anyTrackArmed = armedTracks.length > 0;
+      let targetTracks: AudioTrack[] = [];
+      if (activeVITrack) {
+        const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
+        targetTracks = [found];
+      } else {
+        const armed = project.tracks.filter(
+          (t) => t.isArmed && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+        );
+        if (armed.length > 0) {
+          targetTracks = armed;
+        } else if (selectedTrackId) {
+          const selected = project.tracks.find((t) => t.id === selectedTrackId);
+          if (selected) {
+            targetTracks = [selected];
+          }
+        }
+      }
 
-      const targetTracks = anyTrackArmed
-        ? armedTracks
-        : project.tracks.filter((t) => (t.id === selectedTrackId || t.id === activeVITrack?.id) && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+      if (targetTracks.length === 0) {
+        const firstInst = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
+        if (firstInst) targetTracks = [firstInst];
+        else if (project.tracks[0]) targetTracks = [project.tracks[0]];
+      }
 
       if (targetTracks.length === 0) {
         return;
       }
 
-      project.tracks.forEach((track) => {
+      targetTracks.forEach((track) => {
         const targetDevice = track.midiInputDeviceId || 'all';
         const isDeviceMatch =
           targetDevice === 'all'
@@ -439,18 +508,12 @@ export function App() {
 
         if (!isDeviceMatch) return;
 
-        const hasInstrument = Boolean(track.viPresetId || track.instrument || virtualInstrumentEngine.hasInstrument(track.id));
-        if (!hasInstrument) return;
-
         // Finaliza nota no motor nativo de hardware
         companionService.sendNativeMidiNoteOff(note, track.id);
 
-        const hasVI = Boolean(track.viPresetId || virtualInstrumentEngine.hasInstrument(track.id));
-        if (hasVI) {
+        if (virtualInstrumentEngine.hasInstrument(track.id)) {
           virtualInstrumentEngine.triggerMidiNoteOff(track.id, note);
-          return;
-        }
-        if (track.instrument) {
+        } else {
           audioEngine.playMidiNoteOff(note, track.id);
         }
       });
@@ -460,10 +523,21 @@ export function App() {
 
   const handleMidiPitchBend = useCallback(
     (bendValue: number, deviceId?: string) => {
-      const armedTracks = project.tracks.filter((t) => t.isArmed);
-      const anyTrackArmed = armedTracks.length > 0;
+      let targetTracks: AudioTrack[] = [];
+      if (activeVITrack) {
+        const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
+        targetTracks = [found];
+      } else {
+        const armed = project.tracks.filter((t) => t.isArmed);
+        if (armed.length > 0) {
+          targetTracks = armed;
+        } else if (selectedTrackId) {
+          const selected = project.tracks.find((t) => t.id === selectedTrackId);
+          if (selected) targetTracks = [selected];
+        }
+      }
 
-      project.tracks.forEach((track) => {
+      targetTracks.forEach((track) => {
         const targetDevice = track.midiInputDeviceId || 'all';
         const isDeviceMatch =
           targetDevice === 'all'
@@ -472,18 +546,12 @@ export function App() {
 
         if (!isDeviceMatch) return;
 
-        const isTrackActiveForInput = anyTrackArmed
-          ? track.isArmed
-          : track.id === selectedTrackId;
-
-        if (!isTrackActiveForInput) return;
-
         companionService.sendNativePitchBend(bendValue, track.id);
         virtualInstrumentEngine.setPitchBend(track.id, bendValue);
         audioEngine.setPitchBend(track.id, bendValue);
       });
     },
-    [project.tracks, selectedTrackId]
+    [project.tracks, activeVITrack, selectedTrackId]
   );
 
   const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff, selectedTrackId, project.tracks, handleMidiPitchBend);
@@ -540,7 +608,7 @@ export function App() {
       });
       audioEngine.updateSoloMuteRouting(project.tracks, true);
     }
-  }, [project.id]);
+  }, [project.id, project.tracks.map((track) => `${track.id}:${track.viPresetId || track.instrument || ''}`).join('|')]);
 
   // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────
   useEffect(() => {
@@ -599,13 +667,22 @@ export function App() {
     }
   }, []);
 
-  // Inicialização única de projetos para modo offline ou fallback
+  // Restaurar o último projeto aberto quando a DAW for recarregada.
   useEffect(() => {
-    loadUserProjects().then((list) => {
-      if (list && list.length > 0) {
-        setSavedProjectsList(list);
-      }
-    });
+    let cancelled = false;
+    loadUserProjects().then(async (list) => {
+      if (cancelled) return;
+      if (list?.length) setSavedProjectsList(list);
+      if (currentView !== 'studio' || !list?.length) return;
+      const activeProject = getMostRecentProject(list);
+      if (!activeProject) return;
+      const restored = await restoreProjectAudioBuffers(activeProject);
+      if (cancelled) return;
+      localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, activeProject.id);
+      setProject(restored);
+      setSelectedTrackId(restored.tracks[0]?.id || null);
+    }).catch((err) => console.warn('[Project] Falha ao restaurar projeto ativo:', err));
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -668,55 +745,52 @@ export function App() {
       isRecordingRef.current = false;
       setRecordingStartTime(null);
       recordingStartTimeRef.current = null;
-      const targetTrack =
-        (recordingTrackIdRef.current ? project.tracks.find((t) => t.id === recordingTrackIdRef.current) : null) ||
-        project.tracks.find((t) => t.isArmed) ||
-        project.tracks[0];
+      const recordedTrackId = recordingTrackIdRef.current;
       recordingTrackIdRef.current = null;
-      if (targetTrack) {
+      if (recordedTrackId || project.tracks.length > 0) {
         const peaks = audioEngine.extractPeaks(buffer);
-        const takeIndex = ((targetTrack.takes?.length || 0) + 1).toString().padStart(2, '0');
+        const clipId = `clip-rec-${Date.now()}`;
+        const audioUrl = blob?.size
+          ? await uploadAudioToStorage(blob, `${clipId}.wav`)
+          : undefined;
         const now = new Date();
         const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
-        const clipTitle = targetTrack.instrument || targetTrack.viPresetId
-          ? `rec_${targetTrack.viPresetId || targetTrack.instrument}_take_${takeIndex}.wav`
-          : `audio_take_${takeIndex}_${timeTag}.wav`;
+        setProject((prev) => {
+          const targetTrack = prev.tracks.find((t) => t.id === recordedTrackId) ||
+            prev.tracks.find((t) => t.isArmed) || prev.tracks[0];
+          if (!targetTrack) return prev;
 
-        const newClip: AudioClip = {
-          id: `clip-rec-${Date.now()}`,
-          trackId: targetTrack.id,
-          name: clipTitle.toLowerCase(),
-          startTime: recStart,
-          duration: buffer.duration,
-          offset: 0,
-          audioBuffer: buffer,
-          audioUrl: blob ? URL.createObjectURL(blob) : undefined,
-          peaks,
-        };
+          const takeIndex = ((targetTrack.takes?.length || 0) + 1).toString().padStart(2, '0');
+          const clipTitle = targetTrack.instrument || targetTrack.viPresetId
+            ? `rec_${targetTrack.viPresetId || targetTrack.instrument}_take_${takeIndex}.wav`
+            : `audio_take_${takeIndex}_${timeTag}.wav`;
+          const newClip: AudioClip = {
+            id: clipId,
+            trackId: targetTrack.id,
+            name: clipTitle.toLowerCase(),
+            startTime: recStart,
+            duration: buffer.duration,
+            offset: 0,
+            audioBuffer: buffer,
+            audioUrl: audioUrl || undefined,
+            peaks,
+          };
+          const recEnd = recStart + buffer.duration;
+          const overlappingClips = targetTrack.clips.filter((clip) =>
+            clip.startTime < recEnd && clip.startTime + clip.duration > recStart
+          );
+          const updatedTakes = [...(targetTrack.takes || [])];
+          if (overlappingClips.length > 0) updatedTakes.push(overlappingClips);
+          const nonOverlapping = targetTrack.clips.filter((clip) => !overlappingClips.includes(clip));
+          const updatedClips = [...nonOverlapping, newClip].sort((a, b) => a.startTime - b.startTime);
 
-        const recEnd = recStart + buffer.duration;
-        // Identificar blocos que colidem/sobrepõem a nova gravação na raia principal
-        const overlappingClips = targetTrack.clips.filter((c) => {
-          const cEnd = c.startTime + c.duration;
-          return c.startTime < recEnd && cEnd > recStart;
+          return {
+            ...prev,
+            tracks: prev.tracks.map((track) => track.id === targetTrack.id
+              ? { ...track, clips: updatedClips, takes: updatedTakes }
+              : track),
+          };
         });
-
-        let updatedClips = [...targetTrack.clips];
-        let updatedTakes = targetTrack.takes ? [...targetTrack.takes] : [];
-
-        if (overlappingClips.length > 0) {
-          // Empurra os clipes antigos colidentes para uma nova sub-raia (Take 1, Take 2...)
-          updatedTakes.push(overlappingClips);
-          const nonOverlapping = targetTrack.clips.filter((c) => !overlappingClips.includes(c));
-          updatedClips = [...nonOverlapping, newClip].sort((a, b) => a.startTime - b.startTime);
-        } else {
-          updatedClips = [...targetTrack.clips, newClip].sort((a, b) => a.startTime - b.startTime);
-        }
-
-        const updatedTracks = project.tracks.map((t) =>
-          t.id === targetTrack.id ? { ...t, clips: updatedClips, takes: updatedTakes } : t
-        );
-        setProject((prev) => ({ ...prev, tracks: updatedTracks }));
       }
     } catch (err: any) {
       console.error(`Erro ao salvar gravação: ${err.message || err}`);
@@ -919,8 +993,14 @@ export function App() {
 
   // ─── Track Management ─────────────────────────────────────────────────────────
   const handleUpdateTrack = useCallback((updated: AudioTrack) => {
-    const updatedTracks = project.tracks.map((t) => (t.id === updated.id ? updated : t));
-    setProject((prev) => ({ ...prev, tracks: updatedTracks }));
+    const currentTrack = project.tracks.find((track) => track.id === updated.id);
+    if (!currentTrack) return;
+    const changes = getAudioTrackChanges(currentTrack, updated);
+    const applyChanges = (tracks: AudioTrack[]) => tracks.map((track) =>
+      track.id === updated.id ? { ...track, ...changes } : track
+    );
+    const updatedTracks = applyChanges(project.tracks);
+    setProject((prev) => ({ ...prev, tracks: applyChanges(prev.tracks) }));
     audioEngine.updateTrackParams(updated, updatedTracks);
     audioEngine.updateSoloMuteRouting(updatedTracks, true);
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
@@ -955,8 +1035,15 @@ export function App() {
 
   const handleUpdateTracks = useCallback((updatedList: AudioTrack[]) => {
     if (!updatedList || updatedList.length === 0) return;
-    const updatedMap = new Map(updatedList.map((t) => [t.id, t]));
-    const nextTracks = project.tracks.map((t) => updatedMap.get(t.id) || t);
+    const updatedMap = new Map(updatedList.flatMap((updated) => {
+      const current = project.tracks.find((track) => track.id === updated.id);
+      return current ? [[updated.id, getAudioTrackChanges(current, updated)] as const] : [];
+    }));
+    const applyChanges = (tracks: AudioTrack[]) => tracks.map((track) => {
+      const changes = updatedMap.get(track.id);
+      return changes ? { ...track, ...changes } : track;
+    });
+    const nextTracks = applyChanges(project.tracks);
     const anySoloed = nextTracks.some((t) => t.isSoloed);
     nextTracks.forEach((t) => {
       const isMuted = t.isMuted || (anySoloed && !t.isSoloed);
@@ -964,7 +1051,7 @@ export function App() {
       virtualInstrumentEngine.setChannelVolume(t.id, db);
       virtualInstrumentEngine.setChannelPan(t.id, t.pan);
     });
-    setProject((prev) => ({ ...prev, tracks: nextTracks }));
+    setProject((prev) => ({ ...prev, tracks: applyChanges(prev.tracks) }));
     updatedList.forEach((updated) => {
       audioEngine.updateTrackParams(updated, nextTracks);
     });
@@ -1053,6 +1140,11 @@ export function App() {
     setSelectedTrackId(trackId);
   }, []);
 
+  const handleOpenInstrumentRack = useCallback((track: AudioTrack) => {
+    setSelectedTrackId(track.id);
+    setActiveVITrack(track);
+  }, []);
+
   const handleDuplicateTrack = (track: AudioTrack) => {
     commitToHistory();
     const dupe: AudioTrack = {
@@ -1101,6 +1193,7 @@ export function App() {
 
   // ─── Project Save/Load ────────────────────────────────────────────────────────
   const handleSaveProject = useCallback(async () => {
+    localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, project.id);
     const res = await saveProject(project);
     if (res.error) {
       console.warn('[Save] Aviso ao salvar:', res.error);
@@ -1222,22 +1315,12 @@ export function App() {
     handleUpdateTrack,
   ]);
 
-  const handleOpenProjectFromList = (p: ProjectData) => {
+  const handleOpenProjectFromList = async (p: ProjectData) => {
     handleStop();
-    const demo = getDefaultDemoProject();
-    const tracksWithBuffers = p.tracks.map((t, idx) => {
-      const demoTrack = demo.tracks[idx];
-      return {
-        ...t,
-        isArmed: false,
-        clips: t.clips.map((c, cIdx) => ({
-          ...c,
-          audioBuffer: c.audioBuffer || demoTrack?.clips[cIdx]?.audioBuffer,
-          peaks: c.peaks || demoTrack?.clips[cIdx]?.peaks || [],
-        })),
-      };
-    });
-    setProject({ ...p, tracks: tracksWithBuffers });
+    const restored = await restoreProjectAudioBuffers(p);
+    localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, p.id);
+    setProject(restored);
+    setSelectedTrackId(restored.tracks[0]?.id || null);
     setCurrentView('studio');
   };
 
@@ -1587,6 +1670,20 @@ export function App() {
             await saveUserProfile(user.id, newName);
           }
         }}
+        onUpdateAvatar={async (newAvatarUrl) => {
+          setUser((prev: any) => {
+            if (!prev) return prev;
+            const updated = {
+              ...prev,
+              user_metadata: {
+                ...(prev.user_metadata || {}),
+                avatar_url: newAvatarUrl,
+              },
+            };
+            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
+            return updated;
+          });
+        }}
       />
     );
   }
@@ -1632,11 +1729,80 @@ export function App() {
       {/* ── REAPER-style Menu Bar ─────────────────────────────────────────────── */}
       <MenuBar
         projectName={project.name}
+        selectedTrackName={selectedTrack?.name}
         onSaveProject={handleSaveProject}
+        onSaveAsProject={() => {
+          showPrompt(
+            'Salvar Como',
+            'Digite o nome da cópia do projeto:',
+            `${project.name} (Cópia)`,
+            async (newName) => {
+              if (newName && newName.trim()) {
+                const newProj: ProjectData = {
+                  ...project,
+                  id: `proj-${Date.now()}`,
+                  name: newName.trim(),
+                };
+                setProject(newProj);
+                localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, newProj.id);
+                await saveProject(newProj);
+                const updated = await loadUserProjects();
+                setSavedProjectsList(updated.length > 0 ? updated : [newProj]);
+                showAlert('Projeto Salvo', `Projeto salvo com sucesso como "${newName.trim()}".`);
+              }
+            }
+          );
+        }}
+        onNewProject={() => {
+          showConfirm(
+            'Novo Projeto',
+            'Deseja criar um novo projeto vazio? Alterações não salvas serão descartadas.',
+            () => {
+              setProject(getDefaultDemoProject());
+              setSelectedTrackId(null);
+            }
+          );
+        }}
+        onOpenProject={() => navigateTo('dashboard')}
         onOpenExport={() => setIsExportOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => navigateTo('profile')}
         onGoHome={() => navigateTo('dashboard')}
+        onAddTrack={() => handleAddTrack()}
+        onAddMidiTrack={() => handleAddTrack({ name: 'Sintetizador', type: 'midi', color: '#8b5cf6' })}
+        onAddDrumTrack={() => handleAddTrack({ name: 'Bateria', type: 'drums', color: '#f59e0b' })}
+        onAddBassTrack={() => handleAddTrack({ name: 'Baixo', type: 'bass', color: '#10b981' })}
+        onDeleteSelectedTrack={() => {
+          if (selectedTrack) {
+            showConfirm(
+              'Excluir Faixa',
+              `Remover a faixa "${selectedTrack.name}"?`,
+              () => handleDeleteTrack(selectedTrack.id)
+            );
+          }
+        }}
+        onDuplicateSelectedTrack={() => {
+          if (selectedTrack) handleDuplicateTrack(selectedTrack);
+        }}
+        onMuteSelectedTrack={() => {
+          if (selectedTrack) handleUpdateTrack({ ...selectedTrack, isMuted: !selectedTrack.isMuted });
+        }}
+        onSoloSelectedTrack={() => {
+          if (selectedTrack) handleUpdateTrack({ ...selectedTrack, isSoloed: !selectedTrack.isSoloed });
+        }}
+        onArmSelectedTrack={() => {
+          if (selectedTrack) handleUpdateTrack({ ...selectedTrack, isArmed: !selectedTrack.isArmed });
+        }}
+        onOpenFXSelectedTrack={() => {
+          if (selectedTrack) setActivePluginTrack(selectedTrack);
+        }}
+        onOpenVISelectedTrack={() => {
+          if (selectedTrack) handleOpenInstrumentRack(selectedTrack);
+        }}
+        onSelectAll={() => {
+          window.dispatchEvent(new Event('sonority:select-all-tracks'));
+        }}
+        onSelectNone={() => window.dispatchEvent(new Event('sonority:deselect-all'))}
         onUndo={handleUndo}
         onRedo={handleRedo}
         canUndo={undoStack.length > 0}
@@ -1646,11 +1812,28 @@ export function App() {
         onOpenAIMaster={() => setIsAIMasterOpen(true)}
         onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
         onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
+        onCreateGroup={() => window.dispatchEvent(new Event('sonority:create-track-group'))}
+        onOpenImportVideo={() => window.dispatchEvent(new Event('sonority:open-video-import'))}
+        onOpenVideoSync={() => window.dispatchEvent(new Event('sonority:open-video-monitor'))}
         midiDeviceCount={midiDevices.length}
         layoutMode={layoutMode}
         onChangeLayout={setLayoutMode}
         isMixerOpen={isMixerOpen}
         onToggleMixer={() => setIsMixerOpen((v) => !v)}
+        onPlayPause={() => {
+          if (isPlaying) handleStop();
+          else handlePlay();
+        }}
+        onStop={handleStop}
+        onPanic={() => audioEngine.panic()}
+        onShowAbout={() => {
+          showAlert(
+            'Sobre o SonorityDAW',
+            'SonorityDAW v2.0 - Digital Audio Workstation no Navegador.\nSuporte Multi-faixa, VST via Companion, MIDI e Sintetizadores Nativos.',
+            'info'
+          );
+        }}
+        onToggleShortcuts={() => setIsKeyboardShortcutsOpen((open) => !open)}
       />
 
       {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
@@ -1687,12 +1870,12 @@ export function App() {
           onReorderTracks={handleReorderTracks}
           onSeek={handleSeek}
           onOpenPlugins={(track) => setActivePluginTrack(track)}
-          onOpenVI={(track) => setActiveVITrack(track)}
+          onOpenVI={handleOpenInstrumentRack}
+          onToggleShortcuts={() => setIsKeyboardShortcutsOpen((open) => !open)}
           onUndo={handleUndo}
           onRedo={handleRedo}
           canUndo={undoStack.length > 0}
           canRedo={redoStack.length > 0}
-          onSave={handleSaveProject}
           onCommitHistory={commitToHistory}
           isPlaying={isPlaying}
           isRecording={isRecording}
@@ -1722,7 +1905,7 @@ export function App() {
                   onSelectTrack={handleSelectTrack}
                   onUpdateTrack={handleUpdateTrack}
                   onOpenPlugins={(track) => setActivePluginTrack(track)}
-                  onOpenVI={(track) => setActiveVITrack(track)}
+                  onOpenVI={handleOpenInstrumentRack}
                   onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
                   isMetronomeActive={isMetronomeActive}
                 />
@@ -1742,7 +1925,7 @@ export function App() {
                     onSelectTrack={handleSelectTrack}
                     onUpdateTrack={handleUpdateTrack}
                     onOpenPlugins={(track) => setActivePluginTrack(track)}
-                    onOpenVI={(track) => setActiveVITrack(track)}
+                    onOpenVI={handleOpenInstrumentRack}
                     onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
                     isMetronomeActive={isMetronomeActive}
                     masterOnly
@@ -1768,7 +1951,7 @@ export function App() {
             onSelectTrack={handleSelectTrack}
             onUpdateTrack={handleUpdateTrack}
             onOpenPlugins={(track) => setActivePluginTrack(track)}
-            onOpenVI={(track) => setActiveVITrack(track)}
+            onOpenVI={handleOpenInstrumentRack}
             onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
             isMetronomeActive={isMetronomeActive}
           />
@@ -1858,6 +2041,10 @@ export function App() {
           onCancel={cancelCountIn}
         />
       )}
+      <KeyboardShortcutsModal
+        isOpen={isKeyboardShortcutsOpen}
+        onClose={() => setIsKeyboardShortcutsOpen(false)}
+      />
     </div>
   );
 }

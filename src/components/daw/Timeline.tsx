@@ -45,9 +45,9 @@ import { audioEngine } from '../../services/audioEngine';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
-import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { Toolbar, LayoutMode } from './Toolbar';
 import { VideoSyncMonitor } from './VideoSyncMonitor';
 import { ImportVideoModal } from './ImportVideoModal';
@@ -91,11 +91,11 @@ interface TimelineProps {
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
   onOpenVI?: (track: AudioTrack) => void;
+  onToggleShortcuts?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
-  onSave?: () => void;
   onCommitHistory?: () => void;
   // Transport controls (unified toolbar)
   isPlaying?: boolean;
@@ -182,11 +182,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   onSeek,
   onOpenPlugins,
   onOpenVI,
+  onToggleShortcuts,
   onUndo,
   onRedo,
   canUndo,
   canRedo,
-  onSave,
   onCommitHistory,
   isPlaying = false,
   isRecording = false,
@@ -385,7 +385,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (8–350)
   const [defaultTrackHeight, setDefaultTrackHeight] = useState(84); // Altura vertical padrão da faixa (68–180px)
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
-  const [trackHeaderWidth, setTrackHeaderWidth] = useState(256); // Largura da coluna de faixas (180–480px)
+  const [trackHeaderWidth, setTrackHeaderWidth] = useState(290); // Largura da coluna de faixas (180–480px)
 
   // Metronome Mute & Solo state
   const [isMetronomeMuted, setIsMetronomeMuted] = useState(audioEngine.getIsMetronomeMuted());
@@ -773,6 +773,28 @@ export const Timeline: React.FC<TimelineProps> = ({
   selectedTrackIdsRef.current = selectedTrackIds;
   const lastSelectedTrackIdRef = useRef<string | null>(null); // âncora para Shift+Click
 
+  useEffect(() => {
+    const selectAllTracks = () => {
+      const ids = tracks.map((track) => track.id);
+      setSelectedTrackIds(new Set(ids));
+      lastSelectedTrackIdRef.current = ids[0] || null;
+      onSelectTrack(ids[0] || '');
+    };
+    const clearTrackSelection = () => {
+      setSelectedTrackIds(new Set());
+      lastSelectedTrackIdRef.current = null;
+      onSelectTrack('');
+      setSelectedClipId(null);
+      setSelectedClipIds(new Set());
+    };
+    window.addEventListener('sonority:select-all-tracks', selectAllTracks);
+    window.addEventListener('sonority:deselect-all', clearTrackSelection);
+    return () => {
+      window.removeEventListener('sonority:select-all-tracks', selectAllTracks);
+      window.removeEventListener('sonority:deselect-all', clearTrackSelection);
+    };
+  }, [tracks, onSelectTrack]);
+
   // Multi-track selection handler (Windows Explorer style: Click, Ctrl+Click, Shift+Click, Alt+Click)
   const handleTrackClick = (e: React.MouseEvent, clickedTrackId: string) => {
     const isModifier = e.ctrlKey || e.metaKey || e.altKey;
@@ -827,7 +849,6 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [clipboardClip, setClipboardClip] = useState<{ clip: AudioClip; trackId: string } | null>(null);
 
   // Keyboard shortcut overlay state
-  const [showShortcuts, setShowShortcuts] = useState(false);
 
   // Playhead Scrubbing State
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -866,17 +887,25 @@ export const Timeline: React.FC<TimelineProps> = ({
   const handleTrackDrop = (e: React.DragEvent, dropTargetId: string) => {
     e.preventDefault();
     const srcId = dragSrcIdRef.current;
-    if (!srcId || srcId === dropTargetId) {
+    if (!srcId) {
       setDragOverTrackId(null);
       return;
     }
     const ids = tracks.map((t) => t.id);
-    const srcIdx = ids.indexOf(srcId);
-    const dstIdx = ids.indexOf(dropTargetId);
-    if (srcIdx === -1 || dstIdx === -1) return;
-    const reordered = [...ids];
-    reordered.splice(srcIdx, 1);
-    reordered.splice(dstIdx, 0, srcId);
+    const movingIds = selectedTrackIdsRef.current.has(srcId) && selectedTrackIdsRef.current.size > 1
+      ? ids.filter((id) => selectedTrackIdsRef.current.has(id))
+      : [srcId];
+    if (movingIds.includes(dropTargetId)) {
+      setDragOverTrackId(null);
+      dragSrcIdRef.current = null;
+      return;
+    }
+
+    const remainingIds = ids.filter((id) => !movingIds.includes(id));
+    const targetIndex = remainingIds.indexOf(dropTargetId);
+    if (targetIndex === -1) return;
+    const reordered = [...remainingIds];
+    reordered.splice(targetIndex, 0, ...movingIds);
     onReorderTracks(reordered);
     setDragOverTrackId(null);
     dragSrcIdRef.current = null;
@@ -892,6 +921,18 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupColor, setEditGroupColor] = useState('#8b5cf6');
   const [groupToDelete, setGroupToDelete] = useState<GroupInfo | null>(null);
+
+  const hasOpenTimelineOverlay = Boolean(
+    isVideoModalOpen || isAddTrackOpen || contextMenuState || editingGroup || groupToDelete
+  );
+  const closeTopTimelineOverlay = useCallback(() => {
+    if (isVideoModalOpen) setIsVideoModalOpen(false);
+    else if (isAddTrackOpen) setIsAddTrackOpen(false);
+    else if (contextMenuState) setContextMenuState(null);
+    else if (editingGroup) setEditingGroup(null);
+    else if (groupToDelete) setGroupToDelete(null);
+  }, [isVideoModalOpen, isAddTrackOpen, contextMenuState, editingGroup, groupToDelete]);
+  useEscapeKey(closeTopTimelineOverlay, hasOpenTimelineOverlay);
 
   const PRESET_GROUP_COLORS = [
     '#8b5cf6', // Violeta
@@ -1056,6 +1097,23 @@ export const Timeline: React.FC<TimelineProps> = ({
     setAddTrackTargetGroupId(undefined);
     setIsAddTrackOpen(true);
   }, []);
+
+  useEffect(() => {
+    const openVideoImport = () => setIsVideoModalOpen(true);
+    const openVideoMonitor = () => {
+      if (videoTrack) onUpdateVideoTrack?.({ ...videoTrack, isVisible: true });
+      else setIsVideoModalOpen(true);
+    };
+    const createGroup = () => handleCreateGroup();
+    window.addEventListener('sonority:open-video-import', openVideoImport);
+    window.addEventListener('sonority:open-video-monitor', openVideoMonitor);
+    window.addEventListener('sonority:create-track-group', createGroup);
+    return () => {
+      window.removeEventListener('sonority:open-video-import', openVideoImport);
+      window.removeEventListener('sonority:open-video-monitor', openVideoMonitor);
+      window.removeEventListener('sonority:create-track-group', createGroup);
+    };
+  }, [handleCreateGroup, onUpdateVideoTrack, videoTrack]);
 
   // --- Synchronized Vertical Scrolling between Headers and Lanes ---
   const isSyncingScrollRef = useRef(false);
@@ -1947,7 +2005,7 @@ function sliceAudioBuffer(
         setSelectedTrackIds(new Set()); // limpar multi-seleção
       } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
-        setShowShortcuts((v) => !v);
+        onToggleShortcuts?.();
       }
     };
 
@@ -2072,17 +2130,9 @@ function sliceAudioBuffer(
       {/* ─── Unified Studio Top Bar ─── */}
       <Toolbar
         projectName={projectName}
-        midiDeviceCount={midiDeviceCount}
         projectMode={projectMode}
         onBackToVS={onBackToVS}
-        onOpenAIMaster={onOpenAIMaster}
-        onOpenExport={onOpenExport}
-        onOpenMedusaRouter={onOpenMedusaRouter}
-        onSaveProject={onSave}
-        onOpenSettings={onOpenSettings}
-        onOpenProfile={onOpenProfile}
         onGoHome={onGoHome}
-        onOpenCompanionScanner={onOpenCompanionScanner}
         layoutMode={layoutMode}
         onChangeLayout={onChangeLayout}
         currentTime={currentTime}
@@ -2136,8 +2186,6 @@ function sliceAudioBuffer(
           setAddTrackTargetGroupId(undefined);
           setIsAddTrackOpen(true);
         }}
-        showShortcuts={showShortcuts}
-        onToggleShortcuts={() => setShowShortcuts((v) => !v)}
         // Video Sync
         onOpenVideoSync={() => {
           if (videoTrack) {
@@ -2539,9 +2587,9 @@ function sliceAudioBuffer(
         {/* Track Column Width Resizer Divider */}
         <div
           onMouseDown={handleWidthResizeMouseDown}
-          onDoubleClick={() => setTrackHeaderWidth(256)}
+          onDoubleClick={() => setTrackHeaderWidth(290)}
           className="w-1 hover:w-1.5 bg-zinc-800 hover:bg-cyan-500/80 cursor-col-resize flex-shrink-0 transition-all z-20"
-          title="Arraste para ajustar largura da coluna de faixas (duplo clique para 256px)"
+          title="Arraste para ajustar largura da coluna de faixas (duplo clique para 290px)"
         />
 
         {/* Right: Scrollable Timeline Grid */}
@@ -3085,13 +3133,6 @@ function sliceAudioBuffer(
 
         {rightPanel}
       </div>
-
-      {/* Keyboard Shortcuts Overlay Panel */}
-      <KeyboardShortcutsModal
-        isOpen={showShortcuts}
-        onClose={() => setShowShortcuts(false)}
-        isFloating={true}
-      />
 
       {/* Right Click Track Context Menu */}
       {contextMenuState && (

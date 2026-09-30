@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { VideoTrackData } from '../../types/daw';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
-import { uploadAudioToStorage } from '../../services/projectService';
+import { uploadVideoToStorage } from '../../services/videoStorageService';
+import { isSupabaseConfigured } from '../../services/supabase';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export const YoutubeIcon: React.FC<{ size?: number; className?: string }> = ({ size = 16, className = '' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
@@ -46,7 +48,8 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
   const [localVideoUrl, setLocalVideoUrl] = useState<string>('');
   const [localVideoDuration, setLocalVideoDuration] = useState<number>(120);
   const [isUploadingToCloud, setIsUploadingToCloud] = useState(false);
-  const [saveToCloud, setSaveToCloud] = useState(false);
+  const [shareByLink, setShareByLink] = useState(true);
+  const [uploadProgress, setUploadProgress] = useState(0);
   
   // Settings
   const [videoName, setVideoName] = useState('Vídeo Guia / VS');
@@ -56,23 +59,31 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  useEscapeKey(onClose, isOpen && !isUploadingToCloud);
 
   // Sincroniza dados com o currentVideoTrack quando o modal é aberto
   useEffect(() => {
     if (isOpen) {
+      setSelectedFile(null);
+      setUploadProgress(0);
       if (currentVideoTrack) {
         setVideoName(currentVideoTrack.name || 'Vídeo Guia / VS');
         setTimelineOffset(currentVideoTrack.startTime || 0);
         setIsMuted(currentVideoTrack.isMuted ?? true);
         if (currentVideoTrack.sourceType === 'youtube') {
           setActiveTab('youtube');
+          setLocalVideoUrl('');
           setYoutubeUrl(currentVideoTrack.url || '');
           setParsedYtId(currentVideoTrack.youtubeId || videoSyncEngine.parseYouTubeId(currentVideoTrack.url));
         } else {
           setActiveTab('local');
           setLocalVideoUrl(currentVideoTrack.url || '');
           setLocalVideoDuration(currentVideoTrack.duration || 120);
+          setShareByLink(/^https?:\/\//i.test(currentVideoTrack.url || ''));
         }
+      } else {
+        setLocalVideoUrl('');
+        setShareByLink(true);
       }
       setErrorMsg(null);
     }
@@ -100,6 +111,7 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
       return;
     }
     setErrorMsg(null);
+    setUploadProgress(0);
     setSelectedFile(file);
     const blobUrl = URL.createObjectURL(file);
     setLocalVideoUrl(blobUrl);
@@ -157,19 +169,26 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
 
       let finalUrl = localVideoUrl;
 
-      // Upload opcional para o Supabase Storage se solicitado
-      if (saveToCloud && selectedFile) {
+      if (shareByLink && selectedFile) {
+        if (!isSupabaseConfigured) {
+          setErrorMsg('Configure o Supabase para publicar o vídeo por link. Desative o compartilhamento para usar apenas nesta sessão.');
+          return;
+        }
         setIsUploadingToCloud(true);
         try {
-          const cloudUrl = await uploadAudioToStorage(selectedFile, selectedFile.name);
-          if (cloudUrl) {
-            finalUrl = cloudUrl;
-          }
+          finalUrl = await uploadVideoToStorage(selectedFile, setUploadProgress);
         } catch (err) {
-          console.warn('[ImportVideoModal] Falha no upload para nuvem, usando URL local:', err);
+          console.error('[ImportVideoModal] Falha no upload do vídeo:', err);
+          setErrorMsg(err instanceof Error ? err.message : 'Falha no upload. Tente novamente.');
+          return;
         } finally {
           setIsUploadingToCloud(false);
         }
+      }
+
+      if (shareByLink && !/^https?:\/\//i.test(finalUrl)) {
+        setErrorMsg('Este vídeo ainda não tem um endereço público. Faça o upload antes de compartilhar.');
+        return;
       }
 
       const newTrack: VideoTrackData = {
@@ -216,7 +235,9 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            disabled={isUploadingToCloud}
             className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800/80 transition-colors"
           >
             <X size={16} />
@@ -372,17 +393,35 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
                 )}
               </div>
 
-              {/* Opção de Salvar na Nuvem */}
+              {/* Publicação por link */}
               {selectedFile && (
-                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 cursor-pointer text-xs text-zinc-300">
+                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 cursor-pointer text-xs text-zinc-300">
                   <input
                     type="checkbox"
-                    checked={saveToCloud}
-                    onChange={(e) => setSaveToCloud(e.target.checked)}
+                    checked={shareByLink}
+                    onChange={(e) => setShareByLink(e.target.checked)}
                     className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-0 focus:ring-offset-0"
                   />
-                  <span>Fazer upload no Supabase Storage para salvar junto ao projeto na nuvem</span>
+                  <span>
+                    Publicar e compartilhar por link
+                    <span className="block mt-1 text-[10px] text-zinc-500">
+                      {!shareByLink
+                        ? 'O vídeo fica apenas nesta sessão e não abre em outro dispositivo.'
+                        : isSupabaseConfigured
+                          ? 'O vídeo será enviado para abrir em outro dispositivo.'
+                          : 'Requer Supabase configurado e uma conta autenticada.'}
+                    </span>
+                  </span>
                 </label>
+              )}
+              {isUploadingToCloud && (
+                <div className="space-y-1.5" role="status" aria-live="polite">
+                  <div className="flex justify-between text-[10px] text-zinc-400">
+                    <span>Enviando vídeo</span>
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <progress className="w-full h-1.5 accent-indigo-500" value={uploadProgress} max={100} />
+                </div>
               )}
             </div>
           )}
@@ -437,6 +476,7 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isUploadingToCloud}
             className="px-4 py-2 text-xs font-medium text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl transition-colors"
           >
             Cancelar

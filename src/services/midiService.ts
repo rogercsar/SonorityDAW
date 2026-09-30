@@ -136,13 +136,21 @@ class MidiService {
       // 1. Note On
       input.addListener('noteon', (e: NoteMessageEvent) => {
         const note = e.note.number;
-        // Normaliza velocidade para o padrão MIDI (1 a 127)
-        const velocity = e.note.rawAttack !== undefined
+        // Normaliza velocidade para o padrão MIDI (0 a 127)
+        const rawVel = e.note.rawAttack !== undefined
           ? e.note.rawAttack
-          : Math.max(1, Math.min(127, Math.round((e.note.attack || 0.8) * 127)));
+          : (e.note.attack !== undefined ? Math.round(e.note.attack * 127) : 100);
+        const velocity = Math.max(0, Math.min(127, rawVel));
         const channel = (e.target as any)?.number || 1;
         const deviceId = input.id;
         const noteKey = `${deviceId}:${channel}:${note}`;
+
+        // No padrão MIDI 1.0, Note On com velocity = 0 é equivalente a Note Off
+        if (velocity === 0) {
+          this.activeNotes.delete(noteKey);
+          this.dispatchNoteOff(note, deviceId, channel);
+          return;
+        }
 
         // Prevenção de vozes duplicadas / empilhamento
         if (this.activeNotes.has(noteKey)) {

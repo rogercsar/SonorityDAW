@@ -128,6 +128,20 @@ export async function requestAIMixAnalysis(
   let bassHasLowBoost = false; // cross-track spectral coupling flag
 
   const trackSuggestions = tracks.map((track, index) => {
+    const trackBpm = Math.max(20, Math.min(300, track.bpm || bpm));
+    const quarterNoteSec = 60 / trackBpm;
+    const eighthNoteSec = quarterNoteSec / 2;
+    const barSec = quarterNoteSec * 4;
+    const vocalRelease = Math.min(0.40, Math.max(0.10, quarterNoteSec * 0.5));
+    const drumsRelease = Math.min(0.18, Math.max(0.04, quarterNoteSec * 0.25));
+    const bassRelease = Math.min(0.35, Math.max(0.12, quarterNoteSec * 0.55));
+    const keysRelease = Math.min(0.45, Math.max(0.15, quarterNoteSec * 0.60));
+    const vocalDelayTime = Math.min(0.50, eighthNoteSec);
+    const keysDelayTime = Math.min(0.60, quarterNoteSec * 0.75);
+    const vocalReverbDecay = Math.min(3.0, barSec * 0.55);
+    const keysReverbDecay = Math.min(4.0, barSec * 0.70);
+    const trackKey = track.musicalKey || detectedKey;
+    const trackScale = track.musicalScale || (detectedScale === 'major' ? 'major' : 'minor');
     const name = track.name.toLowerCase();
     const isVocal =
       name.includes('vox') ||
@@ -201,8 +215,8 @@ export async function requestAIMixAnalysis(
       // Auto-Key: link detected tonality to AutoTune
       autotuneSettings = {
         enabled: true,
-        key: detectedKey,
-        scale: detectedScale === 'major' ? 'major' : 'minor',
+        key: trackKey,
+        scale: trackScale,
         speed: 16,
         amount: 88,
         humanize: 35,
@@ -227,7 +241,7 @@ export async function requestAIMixAnalysis(
         delayReverb: reverbSettings,
       };
 
-      notes = `AutoTune Studio ativo — Tom detectado: ${detectedKey} ${detectedScale}. High-pass a 110Hz, presença em 3.2kHz, ar a 12kHz. Compressão óptica de ${compressorSettings.threshold.toFixed(1)}dB, release sincronizado ao BPM (${vocalRelease.toFixed(2)}s). Reverb de ${vocalReverbDecay.toFixed(1)}s com pré-delay de ${(vocalDelayTime * 1000).toFixed(0)}ms (colcheia @ ${bpm} BPM).`;
+      notes = `AutoTune Studio ativo — Referência tonal: ${trackKey} ${trackScale}${track.musicalKey ? ' (definida na faixa)' : ' (detectada na sessão)'}. High-pass a 110Hz, presença em 3.2kHz, ar a 12kHz. Compressão óptica de ${compressorSettings.threshold.toFixed(1)}dB, release sincronizado a ${trackBpm} BPM (${vocalRelease.toFixed(2)}s). Reverb de ${vocalReverbDecay.toFixed(1)}s com pré-delay de ${(vocalDelayTime * 1000).toFixed(0)}ms.`;
 
     // ── DRUMS ─────────────────────────────────────────────────────────────
     } else if (isDrums) {
@@ -261,7 +275,7 @@ export async function requestAIMixAnalysis(
         distortion: { enabled: true, drive: 35, tone: 3200, mode: 'soft' },
       };
 
-      notes = `Compressão punchy com ataque de 30ms para preservar transientes. Sub-grave em 60Hz (deslocado do Baixo). Atenuação em ${eqSettings.midFreq}Hz para abrir espaço espectral. Saturação analógica suave. Release sincronizado ao BPM (${drumsRelease.toFixed(2)}s).`;
+      notes = `Compressão punchy com ataque de 30ms para preservar transientes. Sub-grave em 60Hz (deslocado do Baixo). Atenuação em ${eqSettings.midFreq}Hz para abrir espaço espectral. Saturação analógica suave. Release sincronizado a ${trackBpm} BPM (${drumsRelease.toFixed(2)}s).`;
 
     // ── BASS ──────────────────────────────────────────────────────────────
     } else if (isBass) {
@@ -296,7 +310,7 @@ export async function requestAIMixAnalysis(
         limiter: { enabled: true, ceiling: -0.5, release: 0.08 },
       };
 
-      notes = `Fundação sólida em 85Hz, corte de lama em 600Hz. Contenção dinâmica firme com limiter a -0.5dB. Release de ${bassRelease.toFixed(2)}s sincronizado ao andamento de ${bpm} BPM.`;
+      notes = `Fundação sólida em 85Hz, corte de lama em 600Hz. Contenção dinâmica firme com limiter a -0.5dB. Release de ${bassRelease.toFixed(2)}s sincronizado ao andamento de ${trackBpm} BPM.`;
 
     // ── GUITAR / KEYS / SYNTHS ────────────────────────────────────────────
     } else if (isGuitarOrKeys) {
@@ -332,7 +346,7 @@ export async function requestAIMixAnalysis(
       };
 
       const side = recommendedPan < 0 ? `L${Math.round(Math.abs(recommendedPan) * 100)}` : `R${Math.round(recommendedPan * 100)}`;
-      notes = `Pan inteligente: ${side} (alternado por índice) para abertura estéreo — centro reservado para o vocal. Delay de ${(keysDelayTime * 1000).toFixed(0)}ms (proporcional ao BPM), reverb de ${keysReverbDecay.toFixed(1)}s. Modulação sutil com Flanger e clareza harmônica.`;
+      notes = `Pan inteligente: ${side} (alternado por índice) para abertura estéreo — centro reservado para o vocal. Delay de ${(keysDelayTime * 1000).toFixed(0)}ms (proporcional a ${trackBpm} BPM), reverb de ${keysReverbDecay.toFixed(1)}s. Modulação sutil com Flanger e clareza harmônica.`;
 
     // ── GENERIC / OTHER ───────────────────────────────────────────────────
     } else {
@@ -354,12 +368,15 @@ export async function requestAIMixAnalysis(
         eq: { enabled: true, ...eqSettings },
         compressor: { enabled: true, ...compressorSettings },
       };
-      notes = `Balanço harmônico geral, ganho otimizado. Threshold adaptativo ao RMS da sessão (${baseTargetThreshold.toFixed(1)} dBFS). Release de ${keysRelease.toFixed(2)}s sincronizado ao BPM.`;
+      notes = `Balanço harmônico geral, ganho otimizado. Threshold adaptativo ao RMS da sessão (${baseTargetThreshold.toFixed(1)} dBFS). Release de ${keysRelease.toFixed(2)}s sincronizado a ${trackBpm} BPM.`;
     }
 
     return {
       trackId: track.id,
       trackName: track.name,
+      musicalKey: trackKey,
+      musicalScale: trackScale,
+      bpm: trackBpm,
       gainAdjustmentDb,
       recommendedPan,
       recommendedPlugins,

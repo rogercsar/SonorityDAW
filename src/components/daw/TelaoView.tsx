@@ -12,6 +12,9 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
+  const syncReceivedAtRef = useRef(0);
+  const lastLocalSeekAtRef = useRef(0);
+  const lastYouTubeCorrectionAtRef = useRef(0);
 
 
   useEffect(() => {
@@ -47,6 +50,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     telaoSyncService.notifyTelaoJoined();
 
     const unsubscribe = telaoSyncService.subscribe((state) => {
+      syncReceivedAtRef.current = performance.now();
       setSyncState(state);
     });
 
@@ -121,25 +125,24 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
 
-    const targetTime = syncState.currentTime;
+    const elapsedSinceSync = syncState.isPlaying
+      ? Math.max(0, performance.now() - syncReceivedAtRef.current) / 1000
+      : 0;
+    const targetTime = syncState.currentTime + elapsedSinceSync * (syncState.speed || 1);
     const diff = Math.abs(videoEl.currentTime - targetTime);
+    const now = performance.now();
 
     if (syncState.isPlaying) {
       if (videoEl.paused) {
         videoEl.currentTime = targetTime;
         videoEl.playbackRate = 1.0;
         videoEl.play().catch(() => {});
-      } else if (diff > 0.75) {
-        // Desvio grande (seek do usuário na timeline): seek direto
+      } else if (diff > 0.75 && now - lastLocalSeekAtRef.current > 750) {
         videoEl.currentTime = targetTime;
         videoEl.playbackRate = 1.0;
+        lastLocalSeekAtRef.current = now;
       } else if (diff > 0.05) {
-        // Compensação suave de velocidade: acelera ou desacelera levemente sem pausar nem engasgar
-        if (videoEl.currentTime < targetTime) {
-          videoEl.playbackRate = 1.05; // acelera sutilmente para alcançar
-        } else {
-          videoEl.playbackRate = 0.95; // desacelera sutilmente
-        }
+        videoEl.playbackRate = videoEl.currentTime < targetTime ? 1.02 : 0.98;
       } else {
         // Alinhado (dentro de 50ms): velocidade normal
         if (videoEl.playbackRate !== 1.0) {
@@ -153,8 +156,9 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
       if (videoEl.playbackRate !== 1.0) {
         videoEl.playbackRate = 1.0;
       }
-      if (diff > 0.1) {
+      if (diff > 0.1 && now - lastLocalSeekAtRef.current > 300) {
         videoEl.currentTime = targetTime;
+        lastLocalSeekAtRef.current = now;
       }
     }
   }, [syncState]);
@@ -170,9 +174,13 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
       if (typeof player.getCurrentTime !== 'function') return;
 
       const ytTime = player.getCurrentTime() || 0;
-      const targetTime = syncState.currentTime;
+      const elapsedSinceSync = syncState.isPlaying
+        ? Math.max(0, performance.now() - syncReceivedAtRef.current) / 1000
+        : 0;
+      const targetTime = syncState.currentTime + elapsedSinceSync * (syncState.speed || 1);
       const diff = Math.abs(ytTime - targetTime);
       const playerState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
+      const now = performance.now();
 
       // Estados YT: -1=unstarted, 0=ended, 1=playing, 2=paused, 3=buffering, 5=cued
       // Nunca interromper enquanto está carregando (buffering) para não causar loop de seeks
@@ -180,23 +188,21 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
 
       if (syncState.isPlaying) {
         if (playerState !== 1) {
-          // Vídeo não está tocando: sync inicial — usa allowSeekAhead=true apenas aqui
+          if (now - lastYouTubeCorrectionAtRef.current < 1000) return;
           player.seekTo(targetTime, true);
           player.playVideo();
-        } else if (diff > 2.0) {
-          // Drift grande (>2s): corrige com seek de rede
+          lastYouTubeCorrectionAtRef.current = now;
+        } else if (diff > 1.5 && now - lastYouTubeCorrectionAtRef.current > 1200) {
           player.seekTo(targetTime, true);
-        } else if (diff > 0.5) {
-          // Drift médio (0.5–2s): corrige no buffer local sem nova requisição de rede
-          player.seekTo(targetTime, false);
+          lastYouTubeCorrectionAtRef.current = now;
         }
-        // Drift pequeno (<0.5s): não faz nada, o player se auto-corrige
       } else {
         if (playerState === 1) {
           player.pauseVideo();
         }
-        if (diff > 1.0) {
+        if (diff > 0.25 && now - lastYouTubeCorrectionAtRef.current > 500) {
           player.seekTo(targetTime, true);
+          lastYouTubeCorrectionAtRef.current = now;
         }
       }
     } catch {}

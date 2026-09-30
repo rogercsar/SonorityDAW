@@ -27,6 +27,8 @@ export class VideoSyncEngine {
   private ytReady: boolean = false;
   private isSeeking: boolean = false;
   private lastSeekTimestamp: number = 0;
+  private lastVideoCorrectionTimestamp = 0;
+  private lastYouTubeCorrectionTimestamp = 0;
 
   // Listeners de atualização de status
   private statusListeners: Set<(status: VideoSyncStatus) => void> = new Set();
@@ -109,13 +111,14 @@ export class VideoSyncEngine {
   // --- Configuração e Atribuição de Trilha ---
   public setVideoTrack(track: VideoTrackData | null) {
     this.videoTrack = track;
+    const dawTime = audioEngine.getCurrentTime();
     if (track) {
       this.applyVolumeAndMute();
     }
     telaoSyncService.broadcastState({
       videoTrack: track,
-      currentTime: audioEngine.getCurrentTime(),
-      isPlaying: audioEngine.getIsPlaying(),
+      currentTime: this.calculateTargetVideoTime(dawTime),
+      isPlaying: audioEngine.getIsPlaying() && this.isVideoActiveAt(dawTime),
       isLooping: Boolean(track?.isLooping),
       speed: 1.0,
     }, true);
@@ -139,10 +142,11 @@ export class VideoSyncEngine {
     this.ytPlayer = player;
     if (player && this.videoTrack) {
       this.applyVolumeAndMute();
-      const targetTime = this.calculateTargetVideoTime(audioEngine.getCurrentTime());
+      const dawTime = audioEngine.getCurrentTime();
+      const targetTime = this.calculateTargetVideoTime(dawTime);
       try {
         player.seekTo(targetTime, true);
-        if (audioEngine.getIsPlaying()) {
+        if (audioEngine.getIsPlaying() && this.isVideoActiveAt(dawTime)) {
           player.playVideo();
         } else {
           player.pauseVideo();
@@ -198,40 +202,57 @@ export class VideoSyncEngine {
     if (this.videoTrack.isLooping && duration > 0) {
       return videoTime % duration;
     }
-    return Math.max(0, videoTime);
+    return Math.max(0, duration > 0 ? Math.min(videoTime, duration) : videoTime);
+  }
+
+  private isVideoActiveAt(dawTime: number): boolean {
+    if (!this.videoTrack) return false;
+    const elapsed = dawTime - (this.videoTrack.startTime || 0);
+    if (elapsed < 0) return false;
+    const duration = this.videoTrack.duration || (this.videoElement?.duration ?? 0);
+    return Boolean(this.videoTrack.isLooping || !duration || elapsed < duration);
   }
 
   // --- Ações de Transporte da DAW ---
   public onDAWPlay(dawTime: number) {
     if (!this.videoTrack) return;
     const targetVideoTime = this.calculateTargetVideoTime(dawTime);
+    const shouldPlay = this.isVideoActiveAt(dawTime);
     this.isSeeking = false;
 
     // Notifica telões externos de reprodução imediata
     telaoSyncService.broadcastState({
       videoTrack: this.videoTrack,
       currentTime: targetVideoTime,
-      isPlaying: true,
+      isPlaying: shouldPlay,
       isLooping: Boolean(this.videoTrack?.isLooping),
       speed: 1.0,
     }, true);
 
     // Vídeo Local HTML5
-    if (this.videoElement) {
+    if (this.videoElement && shouldPlay) {
       this.videoElement.currentTime = targetVideoTime;
       this.videoElement.play().catch((err) => {
         console.warn('[VideoSync] Autoplay bloqueado ou aguardando interação:', err);
       });
+    } else if (this.videoElement) {
+      this.videoElement.pause();
+      this.videoElement.currentTime = targetVideoTime;
     }
 
     // YouTube Player
-    if (this.ytPlayer && typeof this.ytPlayer.playVideo === 'function') {
+    if (this.ytPlayer && shouldPlay && typeof this.ytPlayer.playVideo === 'function') {
       try {
         this.ytPlayer.seekTo(targetVideoTime, true);
         this.ytPlayer.playVideo();
       } catch (err) {
         console.warn('[VideoSync] Erro ao iniciar YouTube:', err);
       }
+    } else if (this.ytPlayer && !shouldPlay) {
+      try {
+        this.ytPlayer.pauseVideo();
+        this.ytPlayer.seekTo(targetVideoTime, true);
+      } catch {}
     }
   }
 
@@ -251,6 +272,7 @@ export class VideoSyncEngine {
     if (this.videoElement && !this.videoElement.paused) {
       this.videoElement.pause();
     }
+    if (this.videoElement) this.videoElement.playbackRate = 1;
     if (this.ytPlayer && typeof this.ytPlayer.pauseVideo === 'function') {
       try {
         this.ytPlayer.pauseVideo();
@@ -283,6 +305,7 @@ export class VideoSyncEngine {
   public onDAWSeek(dawTime: number, isPlaying: boolean) {
     if (!this.videoTrack) return;
     const targetVideoTime = this.calculateTargetVideoTime(dawTime);
+    const shouldPlay = isPlaying && this.isVideoActiveAt(dawTime);
     this.lastSeekTimestamp = Date.now();
     this.isSeeking = true;
 
@@ -290,7 +313,7 @@ export class VideoSyncEngine {
     telaoSyncService.broadcastState({
       videoTrack: this.videoTrack,
       currentTime: targetVideoTime,
-      isPlaying,
+      isPlaying: shouldPlay,
       isLooping: Boolean(this.videoTrack?.isLooping),
       speed: 1.0,
     }, true);
@@ -298,8 +321,10 @@ export class VideoSyncEngine {
     // HTML5 Video
     if (this.videoElement) {
       this.videoElement.currentTime = targetVideoTime;
-      if (isPlaying && this.videoElement.paused) {
+      if (shouldPlay && this.videoElement.paused) {
         this.videoElement.play().catch(() => {});
+      } else if (!shouldPlay && !this.videoElement.paused) {
+        this.videoElement.pause();
       }
     }
 
@@ -307,7 +332,7 @@ export class VideoSyncEngine {
     if (this.ytPlayer && typeof this.ytPlayer.seekTo === 'function') {
       try {
         this.ytPlayer.seekTo(targetVideoTime, true);
-        if (isPlaying) {
+        if (shouldPlay) {
           this.ytPlayer.playVideo();
         } else {
           this.ytPlayer.pauseVideo();
@@ -329,6 +354,7 @@ export class VideoSyncEngine {
     if (!this.videoTrack) return;
 
     const isDawPlaying = isPlayingOverride !== undefined ? isPlayingOverride : audioEngine.getIsPlaying();
+    const shouldPlay = isDawPlaying && this.isVideoActiveAt(dawTime);
     const targetVideoTime = this.calculateTargetVideoTime(dawTime);
     let currentVideoTime = 0;
     let drift = 0;
@@ -345,23 +371,32 @@ export class VideoSyncEngine {
         currentVideoTime = this.videoElement.currentTime;
         drift = currentVideoTime - targetVideoTime;
 
-        if (isDawPlaying) {
+        if (shouldPlay) {
           // Garante que o vídeo está tocando
           if (this.videoElement.paused && isReady) {
             this.videoElement.play().catch(() => {});
           }
 
-          // Se a diferença for superior a 80ms (aprox. 2.4 frames em 30fps), corrige imediatamente
-          if (canCorrect && Math.abs(drift) > 0.08) {
+          const now = Date.now();
+          if (canCorrect && Math.abs(drift) > 0.5 && now - this.lastVideoCorrectionTimestamp > 500) {
             this.videoElement.currentTime = targetVideoTime;
+            this.videoElement.playbackRate = 1;
+            this.lastVideoCorrectionTimestamp = now;
+          } else if (canCorrect) {
+            const correctedRate = Math.max(0.97, Math.min(1.03, 1 - drift * 0.04));
+            if (Math.abs(this.videoElement.playbackRate - correctedRate) > 0.005) {
+              this.videoElement.playbackRate = correctedRate;
+            }
           }
         } else {
           // Se a DAW está pausada e o vídeo ainda está tocando ou fora de posição
           if (!this.videoElement.paused) {
             this.videoElement.pause();
           }
-          if (canCorrect && Math.abs(drift) > 0.04) {
+          this.videoElement.playbackRate = 1;
+          if (canCorrect && Math.abs(drift) > 0.04 && Date.now() - this.lastVideoCorrectionTimestamp > 500) {
             this.videoElement.currentTime = targetVideoTime;
+            this.lastVideoCorrectionTimestamp = Date.now();
           }
         }
       }
@@ -376,22 +411,25 @@ export class VideoSyncEngine {
           const playerState = typeof this.ytPlayer.getPlayerState === 'function' ? this.ytPlayer.getPlayerState() : -1;
           isReady = playerState !== -1;
 
-          if (isDawPlaying) {
+          if (shouldPlay) {
             // Player state 1 = PLAYING
-            if (playerState !== 1 && playerState !== 3) { // 3 = BUFFERING
+            const now = Date.now();
+            if (playerState !== 1 && playerState !== 3 && now - this.lastYouTubeCorrectionTimestamp > 1000) { // 3 = BUFFERING
               this.ytPlayer.playVideo();
+              this.lastYouTubeCorrectionTimestamp = now;
             }
 
-            // Drift correction para YouTube: limiar de 120ms para estabilidade de streaming
-            if (canCorrect && Math.abs(drift) > 0.12) {
+            if (canCorrect && Math.abs(drift) > 1.0 && now - this.lastYouTubeCorrectionTimestamp > 1000) {
               this.ytPlayer.seekTo(targetVideoTime, true);
+              this.lastYouTubeCorrectionTimestamp = now;
             }
           } else {
             if (playerState === 1) {
               this.ytPlayer.pauseVideo();
             }
-            if (canCorrect && Math.abs(drift) > 0.06) {
+            if (canCorrect && Math.abs(drift) > 0.25 && Date.now() - this.lastYouTubeCorrectionTimestamp > 1000) {
               this.ytPlayer.seekTo(targetVideoTime, true);
+              this.lastYouTubeCorrectionTimestamp = Date.now();
             }
           }
         }
@@ -416,8 +454,8 @@ export class VideoSyncEngine {
     // Atualiza telões com controle de taxa integrado
     telaoSyncService.broadcastState({
       videoTrack: this.videoTrack,
-      currentTime: currentVideoTime,
-      isPlaying: isDawPlaying,
+      currentTime: targetVideoTime,
+      isPlaying: shouldPlay,
       isLooping: Boolean(this.videoTrack?.isLooping),
       speed: 1.0,
     });

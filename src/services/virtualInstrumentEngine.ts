@@ -273,6 +273,22 @@ export const VI_PRESETS: VIPreset[] = [
     },
     sampleMap: SALAMANDER_PIANO_SAMPLES,
   },
+  {
+    id: 'kick-808',
+    name: '808 Analog Drum Kit',
+    icon: '🥁',
+    category: 'Percussão',
+    description: 'Kit clássico 808 mapeado em teclas MIDI (Kick, Snare, Hi-Hat, Toms)',
+    type: 'sampler',
+    color: '#f59e0b',
+    params: {
+      cutoff: 18000,
+      resonance: 1.0,
+      attack: 0.001,
+      release: 0.35,
+    },
+    sampleMap: SALAMANDER_PIANO_SAMPLES,
+  },
 ];
 
 // ─── Definição de Parâmetros Expostos ─────────────────────────────────────────
@@ -417,6 +433,7 @@ function createPadSynth(params: Record<string, any>) {
 
 class VirtualInstrumentEngine {
   private activeInstruments: Map<string, ActiveVI> = new Map();
+  private instrumentLoads = new Map<string, { presetId: string; promise: Promise<ActiveVI> }>();
   private isStarted = false;
   private noteListeners: Set<(trackId: string, note: number, isNoteOn: boolean) => void> = new Set();
 
@@ -453,17 +470,7 @@ class VirtualInstrumentEngine {
         }
         await Tone.start();
         await Tone.context.resume();
-        // Desconecta e silencia Tone.Destination para matar conexões fantasmas globais
-        try {
-          Tone.getDestination().disconnect();
-          Tone.getDestination().volume.value = -Infinity;
-          Tone.getDestination().mute = true;
-          if ((Tone.getDestination() as any).output) {
-            try { (Tone.getDestination() as any).output.disconnect(); } catch {}
-          }
-        } catch (e) {
-          // destination muted
-        }
+        await audioEngine.resume();
       } catch {}
       this.isStarted = true;
     }
@@ -477,6 +484,32 @@ class VirtualInstrumentEngine {
     preset: VIPreset,
     params?: Record<string, number | string | boolean>
   ): Promise<ActiveVI> {
+    const active = this.activeInstruments.get(trackId);
+    if (active?.preset.id === preset.id) return active;
+
+    const pending = this.instrumentLoads.get(trackId);
+    if (pending?.presetId === preset.id) return pending.promise;
+    if (pending) await pending.promise.catch(() => undefined);
+
+    const loaded = this.activeInstruments.get(trackId);
+    if (loaded?.preset.id === preset.id) return loaded;
+
+    const promise = this.createInstrument(trackId, preset, params);
+    this.instrumentLoads.set(trackId, { presetId: preset.id, promise });
+    try {
+      return await promise;
+    } finally {
+      if (this.instrumentLoads.get(trackId)?.promise === promise) {
+        this.instrumentLoads.delete(trackId);
+      }
+    }
+  }
+
+  private async createInstrument(
+    trackId: string,
+    preset: VIPreset,
+    params?: Record<string, number | string | boolean>
+  ): Promise<ActiveVI> {
     await this.ensureStarted();
 
     // Libera instrumento anterior na faixa
@@ -484,8 +517,13 @@ class VirtualInstrumentEngine {
 
     const mergedParams = { ...preset.params, ...params };
 
-    // Canal isolado por trilha
+    // Canal isolado por trilha — criado SEM conexão automática ao Tone.Destination
+    // para garantir roteamento exclusivo pela cadeia de áudio da DAW
     const channel = new Tone.Channel({ volume: 0, pan: 0 });
+
+    // Desconecta do Tone.Destination (conexão padrão automática do Tone.Channel)
+    // para que o áudio flua SOMENTE pela cadeia de efeitos/mixagem da DAW
+    try { channel.disconnect(); } catch {}
 
     // Analisador Web Audio nativo para medição instantânea de 60fps idêntica aos canais de áudio
     let analyserNode: AnalyserNode | undefined;
@@ -495,9 +533,9 @@ class VirtualInstrumentEngine {
         analyserNode = rawCtx.createAnalyser();
         analyserNode.fftSize = 64;
         try {
-          Tone.connect(channel, analyserNode);
+          channel.connect(analyserNode);
         } catch {
-          try { (channel as any).connect(analyserNode); } catch {}
+          try { Tone.connect(channel, analyserNode); } catch {}
         }
       }
     } catch {}
@@ -509,21 +547,32 @@ class VirtualInstrumentEngine {
       try { Tone.connect(channel, meter); } catch {}
     }
 
-    // Conexão limpa única com o nó de entrada da faixa (inputNode alimenta a Medusa e a cadeia de efeitos)
-    const inputNode = audioEngine.getTrackInputNode(trackId);
+    // Conexão limpa com o nó de entrada da faixa (inputNode alimenta a Medusa e a cadeia de efeitos)
+    // Garante que setupTrack seja chamado antes se a trilha ainda não tiver nós de áudio
+    let inputNode = audioEngine.getTrackInputNode(trackId);
+    if (!inputNode) {
+      try {
+        audioEngine.setupTrack({ id: trackId, volume: 1.0, pan: 0, isMuted: false, isSoloed: false, clips: [] } as any);
+        inputNode = audioEngine.getTrackInputNode(trackId);
+      } catch {}
+    }
+
     if (inputNode && channel) {
       try {
-        if ((channel as any).output && typeof (channel as any).output.connect === 'function') {
-          (channel as any).output.connect(inputNode);
-        } else if (typeof (channel as any).connect === 'function') {
-          (channel as any).connect(inputNode);
-        } else {
-          Tone.connect(channel, inputNode);
-        }
+        channel.connect(inputNode);
       } catch {
         try {
           Tone.connect(channel, inputNode);
         } catch {}
+      }
+    } else {
+      // Fallback: conecta diretamente ao masterGain da DAW se inputNode não disponível
+      const masterNode = audioEngine.getMasterGainNode();
+      if (masterNode) {
+        try { channel.connect(masterNode); } catch {}
+      } else {
+        // Último fallback: permite conexão ao Tone.Destination
+        try { channel.toDestination(); } catch {}
       }
     }
 
@@ -533,12 +582,6 @@ class VirtualInstrumentEngine {
       type: 'lowpass',
       Q: Number(mergedParams.resonance || mergedParams.filter_Q) || 1.0,
     });
-    try {
-      externalFilter.disconnect();
-      if ((externalFilter as any).output) {
-        try { (externalFilter as any).output.disconnect(); } catch {}
-      }
-    } catch {}
     externalFilter.connect(channel);
 
     // Instanciação sonora avançada (Sintetizadores Analógicos, Drum Machines ou Samplers)
@@ -569,12 +612,6 @@ class VirtualInstrumentEngine {
       });
     }
 
-    try {
-      synth.disconnect();
-      if ((synth as any).output) {
-        try { (synth as any).output.disconnect(); } catch {}
-      }
-    } catch {}
     synth.connect(externalFilter);
 
     const activeVI: ActiveVI = {
@@ -595,7 +632,7 @@ class VirtualInstrumentEngine {
 
   /**
    * Gatilho de Nota MIDI On:
-   * Sem reconexão nem desconexão gráfica. Apenas dispara a nota no Sampler carregado.
+   * Dispara a nota no sintetizador/sampler carregado com fallback sonoro imediato.
    */
   triggerMidiNoteOn(trackId: string, note: number, velocity = 100): void {
     this.noteOn(trackId, note, velocity);
@@ -604,6 +641,7 @@ class VirtualInstrumentEngine {
   noteOn(trackId: string, midiNote: number, velocity = 100): void {
     if (!trackId) return;
 
+    audioEngine.resume();
     if (Tone.context.state !== 'running') {
       Tone.start().catch(() => {});
       Tone.context.resume().catch(() => {});
@@ -611,19 +649,10 @@ class VirtualInstrumentEngine {
 
     const activeVI = this.activeInstruments.get(trackId);
     if (!activeVI || !activeVI.synth || activeVI.trackId !== trackId) {
+      // Disparo imediato via sintetizador nativo de alta fidelidade
+      audioEngine.playMidiNoteOn(midiNote, velocity, trackId, 'synth');
+      this.notifyNoteEvent(trackId, midiNote, true);
       return;
-    }
-
-    // Garante conexão do channel do instrumento virtual ao inputNode da faixa
-    const inputNode = audioEngine.getTrackInputNode(trackId);
-    if (inputNode && activeVI.channel) {
-      try {
-        if ((activeVI.channel as any).output && typeof (activeVI.channel as any).output.connect === 'function') {
-          (activeVI.channel as any).output.connect(inputNode);
-        } else {
-          Tone.connect(activeVI.channel, inputNode);
-        }
-      } catch {}
     }
 
     // Registra tecla mantida fisicamente
@@ -678,7 +707,13 @@ class VirtualInstrumentEngine {
   noteOff(trackId: string, midiNote: number): void {
     if (!trackId) return;
     const activeVI = this.activeInstruments.get(trackId);
-    if (!activeVI || activeVI.trackId !== trackId || !activeVI.synth) return;
+    if (!activeVI || activeVI.trackId !== trackId || !activeVI.synth) {
+      this.physicallyHeldKeys.get(trackId)?.delete(midiNote);
+      this.pendingReleaseMap.get(trackId)?.delete(midiNote);
+      this.notifyNoteEvent(trackId, midiNote, false);
+      audioEngine.playMidiNoteOff(midiNote, trackId);
+      return;
+    }
 
     // Remove do conjunto de teclas fisicamente pressionadas
     this.physicallyHeldKeys.get(trackId)?.delete(midiNote);
@@ -936,13 +971,7 @@ class VirtualInstrumentEngine {
     const vi = this.activeInstruments.get(trackId);
     if (!vi || !vi.channel || !destination) return;
     try {
-      if ((vi.channel as any).output && typeof (vi.channel as any).output.connect === 'function') {
-        (vi.channel as any).output.connect(destination);
-      } else if (typeof (vi.channel as any).connect === 'function') {
-        (vi.channel as any).connect(destination);
-      } else {
-        Tone.connect(vi.channel, destination);
-      }
+      vi.channel.connect(destination);
     } catch {
       try {
         Tone.connect(vi.channel, destination);

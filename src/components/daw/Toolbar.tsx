@@ -1,18 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import ReactDOM from 'react-dom';
 import {
   Volume2,
-  Sparkles,
-  Download,
-  Save,
-  Sliders,
-  User,
-  Piano,
-  Menu,
-  ChevronDown,
-  Home,
-  Cpu,
-  Layers,
   Layout,
   Play,
   Pause,
@@ -33,7 +21,6 @@ import {
   Clipboard,
   FolderPlus,
   Plus,
-  Keyboard,
   Timer,
   Film,
 } from 'lucide-react';
@@ -44,17 +31,9 @@ export type LayoutMode = 'standard' | 'split-wings' | 'vertical-console';
 
 export interface ToolbarProps {
   projectName?: string;
-  midiDeviceCount?: number;
-  onOpenAIMaster?: () => void;
-  onOpenExport?: () => void;
-  onSaveProject?: () => void;
-  onOpenMedusaRouter?: () => void;
   projectMode?: 'vs' | 'recording';
   onBackToVS?: () => void;
-  onOpenSettings?: () => void;
-  onOpenProfile?: () => void;
   onGoHome?: () => void;
-  onOpenCompanionScanner?: () => void;
   /** Active workspace layout */
   layoutMode?: LayoutMode;
   /** Called when the user switches the workspace layout */
@@ -108,8 +87,6 @@ export interface ToolbarProps {
   clipboardClip?: { clip: { name: string }; trackId?: string } | null;
   onCreateGroup?: () => void;
   onAddTrack?: () => void;
-  showShortcuts?: boolean;
-  onToggleShortcuts?: () => void;
   // ── Video Sync Props ──
   onOpenVideoSync?: () => void;
   onOpenImportVideo?: () => void;
@@ -138,17 +115,9 @@ const MetronomeIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-
 );
 
 export const Toolbar: React.FC<ToolbarProps> = ({
-  midiDeviceCount = 0,
-  onOpenAIMaster,
-  onOpenExport,
-  onSaveProject,
-  onOpenMedusaRouter,
   projectMode,
   onBackToVS,
-  onOpenSettings,
-  onOpenProfile,
   onGoHome,
-  onOpenCompanionScanner,
   layoutMode = 'standard',
   onChangeLayout,
   // Transport Controls
@@ -196,31 +165,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   clipboardClip = null,
   onCreateGroup,
   onAddTrack,
-  showShortcuts = false,
-  onToggleShortcuts,
   onOpenVideoSync,
   onOpenImportVideo,
   hasVideoTrack = false,
   isVideoMonitorVisible = false,
 }: ToolbarProps) => {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuBtnRef = useRef<HTMLButtonElement>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
   const timeDisplayRef = useRef<HTMLDivElement>(null);
-
-  // Close menu on outside click
-  useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsMenuOpen(false);
-      }
-    };
-    if (isMenuOpen) {
-      document.addEventListener('mousedown', handleOutsideClick);
-    }
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isMenuOpen]);
 
   // Smooth live RAF loop for playhead time display
   useEffect(() => {
@@ -621,209 +571,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </button>
       )}
 
-      {/* Right-aligned Actions Container — pinned and sticky to ALWAYS remain visible and never get cut off */}
-      <div className="ml-auto flex items-center gap-1 flex-shrink-0 sticky right-0 bg-zinc-950/95 pl-1.5 z-10">
-        <div className="h-4 w-px bg-zinc-800 mx-0.5 flex-shrink-0" />
-
-        {/* Quick Save */}
-        <button
-          onClick={onSaveProject}
-          className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center justify-center text-[11px] font-medium cursor-pointer flex-shrink-0 shadow-xs"
-          title="Salvar Projeto (Ctrl+S)"
-        >
-          <Save className="w-3.5 h-3.5 text-indigo-400" />
-        </button>
-
-        {/* Medusa Routing Matrix */}
-        <button
-          onClick={onOpenMedusaRouter}
-          className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 transition-all flex items-center justify-center text-[11px] font-medium flex-shrink-0 shadow-xs cursor-pointer"
-          title="Abrir Matriz de Roteamento (Medusa)"
-        >
-          <Layers className="w-3.5 h-3.5 text-indigo-400" />
-        </button>
-
-        {/* Keyboard Shortcuts Button */}
-        {onToggleShortcuts && (
-          <button
-            onClick={onToggleShortcuts}
-            className={`p-1 rounded border text-[11px] transition-colors cursor-pointer flex-shrink-0 bg-zinc-900 hover:bg-zinc-800 ${
-              showShortcuts
-                ? 'text-indigo-400 border-indigo-500/50 shadow-xs'
-                : 'text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-white'
-            }`}
-            title="Atalhos de teclado (?)"
-          >
-            <Keyboard className="w-3 h-3" />
-          </button>
-        )}
-
-        {/* Minimalist Dropdown Menu Toggle */}
-        <div className="relative flex-shrink-0" ref={menuRef}>
-          <button
-            ref={menuBtnRef}
-            onClick={() => {
-              if (!isMenuOpen && menuBtnRef.current) {
-                const rect = menuBtnRef.current.getBoundingClientRect();
-                setMenuPos({ top: rect.bottom + 6, right: window.innerWidth - rect.right });
-              }
-              setIsMenuOpen(prev => !prev);
-            }}
-            className={`px-2 py-0.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-all cursor-pointer bg-zinc-900 hover:bg-zinc-800 border-zinc-800 hover:border-zinc-700 ${
-              isMenuOpen
-                ? 'text-white border-zinc-700 shadow-sm'
-                : 'text-zinc-300 hover:text-white'
-            }`}
-            title="Menu de Ferramentas e Configurações"
-          >
-            <Menu className="w-3 h-3 text-zinc-400" />
-            <span>Menu</span>
-            {midiDeviceCount > 0 && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400" />
-            )}
-            <ChevronDown className={`w-2.5 h-2.5 text-zinc-400 transition-transform duration-150 ${isMenuOpen ? 'rotate-180' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Minimalist Dropdown — rendered via portal to escape overflow:hidden */}
-      {isMenuOpen && menuPos && ReactDOM.createPortal(
-        <div
-          style={{ position: 'fixed', top: menuPos.top, right: menuPos.right, zIndex: 9999 }}
-          className="w-56 rounded-xl bg-zinc-950/95 backdrop-blur-md border border-zinc-800 shadow-2xl p-1 flex flex-col gap-0.5"
-          onMouseDown={e => e.stopPropagation()}
-        >
-          {/* Matriz Medusa */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenMedusaRouter?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors group text-left cursor-pointer"
-          >
-            <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white shrink-0 shadow-xs">
-              <Layers className="w-3 h-3" />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-medium text-zinc-200">Matriz de Roteamento</span>
-              <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Medusa / Patchbay DSP</span>
-            </div>
-          </button>
-
-          {/* IA Smart Mix */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenAIMaster?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors group text-left cursor-pointer"
-          >
-            <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-violet-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shrink-0 shadow-xs">
-              <Sparkles className="w-3 h-3" />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-medium text-zinc-200">IA Smart Mix</span>
-              <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Masterização Inteligente</span>
-            </div>
-          </button>
-
-          {/* VST Scanner & Companion Host */}
-          {onOpenCompanionScanner && (
-            <button
-              onClick={() => {
-                setIsMenuOpen(false);
-                onOpenCompanionScanner();
-              }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors group text-left cursor-pointer"
-            >
-              <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-500 to-purple-600 flex items-center justify-center text-white shrink-0 shadow-xs">
-                <Cpu className="w-3 h-3" />
-              </div>
-              <div className="flex flex-col">
-                <span className="font-medium text-zinc-200">Scanner VST & Host</span>
-                <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Importar DLLs e SoundFonts</span>
-              </div>
-            </button>
-          )}
-
-          {/* Export */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenExport?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors text-left cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-indigo-400 shrink-0 ml-1" />
-            <div className="flex flex-col ml-0.5">
-              <span className="font-medium text-zinc-200">Exportar Áudio</span>
-              <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Renderizar WAV / MP3</span>
-            </div>
-          </button>
-
-          <div className="h-px bg-zinc-800 my-0.5" />
-
-          {/* MIDI Status & Settings */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenSettings?.();
-            }}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5">
-              <Piano className="w-3.5 h-3.5 text-emerald-400 shrink-0 ml-1" />
-              <span className="text-zinc-200">Controlador MIDI</span>
-            </div>
-            <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
-              midiDeviceCount > 0
-                ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/60'
-                : 'bg-zinc-900 text-zinc-500'
-            }`}>
-              {midiDeviceCount > 0 ? `${midiDeviceCount} ON` : 'OFF'}
-            </span>
-          </button>
-
-          {/* Settings */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenSettings?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors text-left cursor-pointer"
-          >
-            <Sliders className="w-3.5 h-3.5 text-cyan-400 shrink-0 ml-1" />
-            <span className="text-zinc-200 ml-0.5">Configurações & Temas</span>
-          </button>
-
-          {/* Profile */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onOpenProfile?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200 transition-colors text-left cursor-pointer"
-          >
-            <User className="w-3.5 h-3.5 text-amber-400 shrink-0 ml-1" />
-            <span className="text-zinc-200 ml-0.5">Meu Perfil</span>
-          </button>
-
-          <div className="h-px bg-zinc-800 my-0.5" />
-
-          {/* Home Navigation */}
-          <button
-            onClick={() => {
-              setIsMenuOpen(false);
-              onGoHome?.();
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-400 hover:bg-zinc-900/60 hover:text-rose-400 transition-colors text-left cursor-pointer"
-          >
-            <Home className="w-3.5 h-3.5 shrink-0 ml-1" />
-            <span className="ml-0.5">Sair para o Início</span>
-          </button>
-        </div>,
-        document.body
-      )}
     </header>
   );
 };

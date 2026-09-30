@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback } from "react";
 import ReactDOM from "react-dom";
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export interface MenuBarProps {
   projectName?: string;
@@ -34,6 +35,7 @@ export interface MenuBarProps {
   onOpenMedusaRouter?: () => void;
   onOpenCompanionScanner?: () => void;
   onOpenImportVideo?: () => void;
+  onOpenVideoSync?: () => void;
   onCreateGroup?: () => void;
   onToggleShortcuts?: () => void;
   midiDeviceCount?: number;
@@ -119,6 +121,8 @@ const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label
     setIsOpen(false);
   }, []);
 
+  useEscapeKey(close, isOpen);
+
   return (
     <div className="relative">
       <button
@@ -187,6 +191,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenMedusaRouter,
   onOpenCompanionScanner,
   onOpenImportVideo,
+  onOpenVideoSync,
   onCreateGroup,
   onToggleShortcuts,
   midiDeviceCount = 0,
@@ -238,6 +243,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: "Layout: Vertical Console", checked: layoutMode === "vertical-console", action: () => onChangeLayout?.("vertical-console") },
         { separator: true },
         { label: "Routing Matrix (Medusa)", action: onOpenMedusaRouter },
+        { label: "Video Sync Monitor", action: onOpenVideoSync },
         { label: "Keyboard Shortcuts Guide", shortcut: "?", action: onToggleShortcuts },
       ],
     },

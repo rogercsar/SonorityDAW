@@ -71,7 +71,13 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
     );
   }, [allPresets, track.viPresetId]);
 
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(track.viPresetId || currentPreset.id);
+  const [presetSelection, setPresetSelection] = useState({
+    trackId: track.id,
+    presetId: track.viPresetId || currentPreset.id,
+  });
+  const selectedPresetId = presetSelection.trackId === track.id
+    ? presetSelection.presetId
+    : track.viPresetId || currentPreset.id;
 
   const activePreset = useMemo(() => {
     return allPresets.find((p) => p.id === selectedPresetId) || currentPreset;
@@ -174,18 +180,19 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
 
   // Garante que o viPresetId esteja salvo na faixa
   useEffect(() => {
-    if (track.viPresetId !== activePreset.id) {
+    const resolvedPreset = allPresets.find((preset) => preset.id === selectedPresetId);
+    if (resolvedPreset && track.viPresetId !== resolvedPreset.id) {
       onUpdateTrack({
         ...track,
-        viPresetId: activePreset.id,
+        viPresetId: resolvedPreset.id,
       });
     }
-  }, [track.viPresetId, activePreset.id]);
+  }, [track.id, track.viPresetId, selectedPresetId, allPresets]);
 
   // Quando o preset muda, atualiza a track pai com o viPresetId
   const handleSelectPreset = useCallback(
     (preset: VIPreset) => {
-      setSelectedPresetId(preset.id);
+      setPresetSelection({ trackId: track.id, presetId: preset.id });
       setParams(preset.params);
       virtualInstrumentEngine.loadInstrument(track.id, preset, preset.params);
       const isDrum = preset.category === 'Percussão' || preset.category === 'Baterias' || preset.category === 'drums';
@@ -210,20 +217,20 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
   // 1. Trava Estrita de Disparo na Trilha Selecionada
   const handleNoteOn = useCallback(
     (midiNote: number, velocity = 100) => {
-      const activeTrackId = selectedTrackId || track?.id;
+      const activeTrackId = track.id;
       if (!activeTrackId) return;
 
       setActiveNotes((prev) => new Set(prev).add(midiNote));
       // Envia a nota UNICAMENTE para a medusa e synth daquela track específica
       virtualInstrumentEngine.triggerMidiNoteOn(activeTrackId, midiNote, velocity);
     },
-    [selectedTrackId, track?.id]
+    [track.id]
   );
 
   // 2. Validação no Método de Desligamento (Note Off)
   const handleNoteOff = useCallback(
     (midiNote: number) => {
-      const activeTrackId = selectedTrackId || track?.id;
+      const activeTrackId = track.id;
       if (!activeTrackId) return;
 
       setActiveNotes((prev) => {
@@ -233,7 +240,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       });
       virtualInstrumentEngine.triggerMidiNoteOff(activeTrackId, midiNote);
     },
-    [selectedTrackId, track?.id]
+    [track.id]
   );
 
   const handlePanic = useCallback(() => {
@@ -730,7 +737,7 @@ export const VirtualInstrumentRack: React.FC<VirtualInstrumentRackProps> = ({
       {activeDynamicInstrument && (
         <DynamicInstrumentModal
           instrument={activeDynamicInstrument}
-          trackId={selectedTrackId || track.id}
+          trackId={track.id}
           onClose={() => setActiveDynamicInstrument(null)}
         />
       )}

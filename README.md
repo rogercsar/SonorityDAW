@@ -114,16 +114,17 @@ Acesse a aplicação em `http://localhost:3000`.
 1. Crie um projeto gratuito em [supabase.com](https://supabase.com).
 2. No painel do Supabase, acesse **SQL Editor** e execute o script contido em:
    - `supabase/schema.sql`
-3. Crie os buckets no **Storage**:
-   - `project-audio` (Público)
-   - `renders` (Público)
+  - Para projetos existentes, execute também `supabase/migration_add_project_videos.sql`.
+3. O schema cria os buckets `project-audio`, `project-videos` e `renders`. O bucket `project-videos` é público para reprodução pelo link do telão; somente usuários autenticados podem enviar arquivos, e cada usuário só grava na própria pasta.
 4. Copie suas credenciais em **Project Settings > API**:
    - Copie a **URL do Projeto** e a **chave pública anon**.
 5. Crie um arquivo `.env` na raiz do projeto com:
    ```env
    VITE_SUPABASE_URL=https://seu-projeto.supabase.co
    VITE_SUPABASE_ANON_KEY=sua-chave-anonima
+  VITE_PUBLIC_APP_URL=https://seu-dominio-publico
    ```
+  O upload de vídeos compartilháveis exige usuário autenticado. `VITE_PUBLIC_APP_URL` define a origem dos links públicos copiados para o telão.
 > *Nota: Caso execute sem configurar o `.env`, o aplicativo entra automaticamente no **Modo Studio Local (Offline Ready)**, persistindo seus projetos e presets no LocalStorage e memória.*
 
 ---
@@ -136,5 +137,5 @@ Acesse a aplicação em `http://localhost:3000`.
    - **Build Command**: `npm run build`
    - **Publish Directory**: `dist`
    - **Functions Directory**: `netlify/functions`
-4. Em **Site Configuration > Environment Variables**, adicione `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
+4. Em **Site Configuration > Environment Variables**, adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e `VITE_PUBLIC_APP_URL` com o domínio público do site.
 5. Clique em **Deploy Site**.

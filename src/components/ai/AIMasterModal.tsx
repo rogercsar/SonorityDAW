@@ -65,13 +65,26 @@ function PluginBadge({ type }: { type: PluginKey }) {
 }
 
 // ── Detail Panel ───────────────────────────────────────────────────────────────
-function TrackDetailPanel({ sug }: { sug: AIMixRecommendation['trackSuggestions'][0] }) {
+function TrackDetailPanel({ sug, bpm }: { sug: AIMixRecommendation['trackSuggestions'][0]; bpm: number }) {
   const hasAutotune = sug.recommendedPlugins.includes('autotune');
   const hasAutoKey  = hasAutotune && sug.autotuneSettings?.detectedKey;
   const activePlugins = sug.recommendedPlugins.filter((p): p is PluginKey => p in PLUGIN_BADGE);
 
   return (
     <div className="flex flex-col gap-4 h-full overflow-y-auto pr-0.5">
+
+      <div className="grid grid-cols-3 gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2.5">
+        {[
+          { label: 'Tonalidade', value: `${sug.musicalKey || '—'} ${sug.musicalScale || ''}`.trim() },
+          { label: 'BPM da faixa', value: String(sug.bpm || 120) },
+          { label: 'BPM do projeto', value: String(bpm) },
+        ].map(({ label, value }) => (
+          <div key={label} className="min-w-0 text-center">
+            <span className="block text-[9px] text-zinc-600 font-mono uppercase">{label}</span>
+            <span className="block text-xs font-semibold text-cyan-300 truncate">{value}</span>
+          </div>
+        ))}
+      </div>
 
       {/* Auto-Key Card ── only when vocal with detected key */}
       {hasAutoKey && sug.autotuneSettings && (
@@ -489,6 +502,8 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                           Pan {panLabel(selectedSug.recommendedPan)}
                           {' · '}
                           {selectedSug.recommendedPlugins.length} plugins
+                          {' · '}
+                          {selectedSug.bpm || bpm} BPM
                         </p>
                       </div>
                       {/* Plugin mini-badges in header */}
@@ -506,7 +521,7 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                   {showMaster ? (
                     <MasterDetailPanel master={recommendation.masterSuggestions} />
                   ) : selectedSug ? (
-                    <TrackDetailPanel sug={selectedSug} />
+                    <TrackDetailPanel sug={selectedSug} bpm={bpm} />
                   ) : (
                     <div className="h-full flex items-center justify-center">
                       <p className="text-xs text-zinc-600">Selecione um canal na lista à esquerda</p>

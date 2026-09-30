@@ -13,7 +13,7 @@ import {
   Sparkles,
   Info
 } from 'lucide-react';
-import { telaoSyncService } from '../../services/telaoSyncService';
+import { createTelaoRoomId, telaoSyncService } from '../../services/telaoSyncService';
 import { VideoTrackData } from '../../types/daw';
 
 interface TelaoModalProps {
@@ -35,7 +35,7 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
     try {
       const stored = localStorage.getItem('sonority_telao_room');
       if (stored) return stored;
-      const generated = `studio-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+      const generated = createTelaoRoomId();
       localStorage.setItem('sonority_telao_room', generated);
       return generated;
     } catch {
@@ -61,6 +61,7 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
   if (!isOpen) return null;
 
   const defaultProductionOrigin = 'https://sonoritydaw.netlify.app';
+  const configuredPublicOrigin = (import.meta.env as ImportMetaEnv & { VITE_PUBLIC_APP_URL?: string }).VITE_PUBLIC_APP_URL;
 
   // Detecta se está executando no aplicativo desktop (Tauri)
   const isDesktop = typeof window !== 'undefined' && Boolean(
@@ -71,18 +72,21 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
     window.location.protocol === 'tauri:'
   );
 
-  // Link PÚBLICO oficial: qualquer pessoa abre no navegador de qualquer dispositivo sem login
-  const telaoPublicUrl = `${defaultProductionOrigin}/?view=telao&room=${roomId}`;
+  const webOrigin = typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)
+    ? window.location.origin
+    : null;
+  const publicOrigin = (configuredPublicOrigin || defaultProductionOrigin).replace(/\/$/, '');
+  const canShareRemotely = videoTrack.sourceType === 'youtube' || /^https?:\/\//i.test(videoTrack.url);
+  const telaoPublicUrl = `${publicOrigin}/?view=telao&room=${encodeURIComponent(roomId)}`;
 
   // Link local: No app desktop Tauri, o origin 'tauri.localhost' é um esquema interno exclusivo do app e não resolve em navegadores externos.
   // Por isso, no desktop usamos o domínio oficial. Já em desenvolvimento web (ex: localhost:5173), mantemos window.location.origin.
-  const effectiveLocalOrigin = (typeof window !== 'undefined' && !isDesktop && !window.location.origin.includes('tauri.localhost'))
-    ? window.location.origin
-    : defaultProductionOrigin;
+  const effectiveLocalOrigin = !isDesktop && webOrigin ? webOrigin : publicOrigin;
 
-  const telaoLocalUrl = `${effectiveLocalOrigin}/?view=telao&room=${roomId}`;
+  const telaoLocalUrl = `${effectiveLocalOrigin}/?view=telao&room=${encodeURIComponent(roomId)}`;
 
   const handleCopyLink = async () => {
+    if (!canShareRemotely) return;
     try {
       await navigator.clipboard.writeText(telaoPublicUrl);
       setCopied(true);
@@ -201,6 +205,12 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
               Abra este link no navegador da outra máquina (computador, notebook, smart TV ou tablet) conectada ao telão. O vídeo rodará em tela cheia com sincronia frame-accurate automática com a DAW.
             </p>
 
+            {!canShareRemotely && (
+              <p className="text-xs text-amber-300" role="status">
+                Este vídeo está apenas nesta sessão. Publique-o no Storage para compartilhar com outro dispositivo.
+              </p>
+            )}
+
             <div className="flex items-center gap-2">
               <div className="flex-1 bg-black/80 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-300 truncate select-all">
                 {telaoPublicUrl}
@@ -208,6 +218,7 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
               <button
                 type="button"
                 onClick={handleCopyLink}
+                disabled={!canShareRemotely}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 shrink-0 active:scale-95 cursor-pointer"
                 title="Copiar link público para enviar ao telão"
               >
@@ -215,10 +226,11 @@ export const TelaoModal: React.FC<TelaoModalProps> = ({
                 <span>{copied ? 'Copiado!' : 'Copiar Link'}</span>
               </button>
               <a
-                href={telaoPublicUrl}
+                href={canShareRemotely ? telaoPublicUrl : undefined}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                aria-disabled={!canShareRemotely}
+                className={`p-2 rounded-xl bg-zinc-800 text-zinc-300 transition-colors ${canShareRemotely ? 'hover:bg-zinc-700 hover:text-white cursor-pointer' : 'opacity-40 cursor-not-allowed'}`}
                 title="Abrir página pública em nova aba para testar"
               >
                 <ExternalLink size={15} />

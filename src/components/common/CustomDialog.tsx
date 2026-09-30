@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AlertCircle, CheckCircle, Info, AlertTriangle, HelpCircle, Edit3, X } from 'lucide-react';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export type DialogType = 'info' | 'success' | 'warning' | 'error' | 'confirm' | 'prompt';
 
@@ -34,6 +35,11 @@ export const CustomDialog: React.FC<CustomDialogProps> = ({
       setPromptInput(options.defaultValue || '');
     }
   }, [options]);
+
+  useEscapeKey(() => {
+    options?.onCancel?.();
+    onClose();
+  }, isOpen && Boolean(options));
 
   if (!isOpen || !options) return null;
 

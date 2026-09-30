@@ -25,6 +25,9 @@ export interface AudioTrack {
   isArmed: boolean; // For recording
   instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
   viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
+  musicalKey?: string; // Tonalidade definida para a faixa
+  musicalScale?: 'major' | 'minor' | 'chromatic' | 'pentatonic';
+  bpm?: number; // Andamento usado pelas recomendações da faixa; clips continuam no relógio do projeto
   inputDeviceId?: string; // ID da interface de áudio ou microfone
   inputChannel?: number; // Canal físico da interface (0=Input 1, 1=Input 2, 2=Input 3, 3=Input 4)
   midiInputDeviceId?: string; // ID do dispositivo MIDI de entrada (ou 'all' para Omni)
@@ -227,6 +230,9 @@ export interface AIMixRecommendation {
   trackSuggestions: {
     trackId: string;
     trackName: string;
+    musicalKey?: string;
+    musicalScale?: string;
+    bpm?: number;
     gainAdjustmentDb: number;
     recommendedPan: number;
     recommendedPlugins: Array<'eq' | 'compressor' | 'autotune' | 'delay-reverb' | 'delay' | 'distortion' | 'flanger' | 'limiter' | 'vst-fx'>;

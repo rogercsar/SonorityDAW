@@ -1,8 +1,8 @@
 import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
 import { virtualInstrumentEngine } from './virtualInstrumentEngine';
 import { uploadAudioToStorage } from './projectService';
+import { isSupabaseConfigured } from './supabase';
 import * as Tone from 'tone';
-import RecordRTC, { StereoAudioRecorder } from 'recordrtc';
 
 export interface TrackAudioNodes {
   inputNode: GainNode;
@@ -106,13 +106,20 @@ export class AudioEngine {
   
   private isPlaying: boolean = false;
   private isRecording: boolean = false;
-  private recorder: RecordRTC | null = null;
+  private recordingWorklet: AudioWorkletNode | null = null;
+  private recordingWorkletSource: AudioNode | null = null;
+  private recordingSilentGain: GainNode | null = null;
+  private recordingWorkletModule: Promise<void> | null = null;
+  private recordedAudioChunks: Array<{ left: Float32Array; right: Float32Array }> = [];
+  private recordingSampleRate = 48000;
+  private recordingChunkSequence = 0;
+  private resolveRecordingFlush: (() => void) | null = null;
+  private recordingInputStream: MediaStream | null = null;
 
   // Gravação isolada de instrumento virtual (sem abrir microfone acústico)
   private isInstrumentRecording: boolean = false;
   private instrumentRecordingTrackId: string | null = null;
   private instrumentRecordingBus: GainNode | null = null;
-  private instrumentStreamDestination: MediaStreamAudioDestinationNode | null = null;
   private connectedTrackInputNode: AudioNode | null = null;
 
   public static readonly RECORDING_PEAK_INTERVAL = 0.05; // 50ms por amostra (20 amostras por segundo)
@@ -151,6 +158,21 @@ export class AudioEngine {
   private liveRecordingPeaks: number[] = [];
   private liveRecordingTimer: number | null = null;
   private onRecordingPeakCallback: ((peaks: number[], currentLevel: number) => void) | null = null;
+
+  private async ensureRecordingWorklet(ctx: AudioContext): Promise<void> {
+    if (!ctx.audioWorklet) {
+      throw new Error('Este navegador não oferece suporte a AudioWorklet para gravação.');
+    }
+    if (!this.recordingWorkletModule) {
+      this.recordingWorkletModule = ctx.audioWorklet.addModule(
+        new URL('sonority-recorder.worklet.js', document.baseURI).href
+      ).catch((error) => {
+        this.recordingWorkletModule = null;
+        throw error;
+      });
+    }
+    await this.recordingWorkletModule;
+  }
 
   public init() {
     if (!this.ctx) {
@@ -569,6 +591,10 @@ export class AudioEngine {
 
   public getTrackInputNode(trackId: string): AudioNode | undefined {
     return this.trackNodesMap.get(trackId)?.inputNode;
+  }
+
+  public getMasterGainNode(): GainNode | null {
+    return this.masterGain;
   }
 
   /**
@@ -1329,6 +1355,7 @@ export class AudioEngine {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    await this.ensureRecordingWorklet(ctx);
 
     let stream: MediaStream | null = null;
     let streamToRecord: MediaStream | null = null;
@@ -1352,21 +1379,6 @@ export class AudioEngine {
       const bus = ctx.createGain();
       bus.gain.value = 1.0;
       this.instrumentRecordingBus = bus;
-
-      // Limitador / compressor transparente de precisão de estúdio:
-      // Previne overflow e wrap-around digital no RecordRTC, garantindo áudio de alta definição e fidelidade idêntica ao som em tempo real
-      const recordingLimiter = ctx.createDynamicsCompressor();
-      recordingLimiter.threshold.setValueAtTime(-0.8, ctx.currentTime);
-      recordingLimiter.knee.setValueAtTime(3.0, ctx.currentTime);
-      recordingLimiter.ratio.setValueAtTime(20.0, ctx.currentTime);
-      recordingLimiter.attack.setValueAtTime(0.001, ctx.currentTime);
-      recordingLimiter.release.setValueAtTime(0.04, ctx.currentTime);
-
-      const dest = ctx.createMediaStreamDestination();
-      this.instrumentStreamDestination = dest;
-
-      bus.connect(recordingLimiter);
-      recordingLimiter.connect(dest);
 
       // Conecta o bus do instrumento diretamente ao Analyser da gravação ao vivo
       this.recordingAnalyser = ctx.createAnalyser();
@@ -1392,9 +1404,6 @@ export class AudioEngine {
           }
         }
       }
-
-      stream = dest.stream;
-      streamToRecord = dest.stream;
     } else {
       // ── GRAVAÇÃO DE INTERFACE FÍSICA DE ÁUDIO (Behringer UMC404HD 24-bit / 4 Canais) ──
       this.isInstrumentRecording = false;
@@ -1515,66 +1524,92 @@ export class AudioEngine {
       }
     }
 
-    // Amostragem constante de picos com taxa fixa de 20 amostras por segundo (a cada 50ms)
-    const sampleBuffer = new Uint8Array(256);
-    this.liveRecordingTimer = window.setInterval(() => {
-      if (this.recordingAnalyser) {
-        this.recordingAnalyser.getByteTimeDomainData(sampleBuffer);
-        let peak = 0;
-        for (let i = 0; i < sampleBuffer.length; i++) {
-          const val = Math.abs(sampleBuffer[i] - 128) / 128;
-          if (val > peak) peak = val;
-        }
-        const boosted = Math.min(1, peak * 1.8);
-        this.liveRecordingPeaks.push(boosted);
-        if (this.onRecordingPeakCallback) {
-          this.onRecordingPeakCallback(this.liveRecordingPeaks, boosted);
-        }
-      }
-    }, 50);
-
     const activeRecordingTrackId = targetTrackId || 'rec_stem';
-    let chunkSequence = 0;
+    this.recordingInputStream = isInstrumentTrack ? null : stream;
+    const captureSource = isInstrumentTrack
+      ? this.instrumentRecordingBus
+      : streamToRecord ? ctx.createMediaStreamSource(streamToRecord) : null;
+    if (!captureSource) throw new Error('Não foi possível conectar a entrada ao gravador AudioWorklet.');
 
-    // Instanciação do RecordRTC sem compressão destrutiva, operando em linear PCM WAV de alta resolução
-    this.recorder = new RecordRTC(streamToRecord, {
-      type: 'audio',
-      mimeType: 'audio/wav',
-      recorderType: StereoAudioRecorder,
-      numberOfAudioChannels: 2,
-      desiredSampRate: ctx.sampleRate || 48000,
-      bufferSize: 4096,
-      disableLogs: true,
-      timeSlice: 3000, // Fatiamento Cloud Stems a cada 3000ms (3 segundos)
-      ondataavailable: (blob: Blob) => {
-        // Disparo assíncrono não-bloqueante para uploadAudioToStorage com carimbo de tempo
-        if (blob && blob.size > 0) {
-          chunkSequence++;
-          const chunkFileName = `stem_${activeRecordingTrackId}_${Date.now()}_part${chunkSequence}.wav`;
-          uploadAudioToStorage(blob, chunkFileName).catch((err) => {
+    const worklet = new AudioWorkletNode(ctx, 'sonority-recorder', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+      channelCount: 2,
+      channelCountMode: 'max',
+      processorOptions: { chunkSeconds: 3 },
+    });
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+    captureSource.connect(worklet);
+    worklet.connect(silentGain);
+    silentGain.connect(ctx.destination);
+
+    this.recordingWorklet = worklet;
+    this.recordingWorkletSource = captureSource;
+    this.recordingSilentGain = silentGain;
+    this.recordedAudioChunks = [];
+    this.recordingSampleRate = ctx.sampleRate;
+    this.recordingChunkSequence = 0;
+    worklet.port.onmessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data?.type === 'peak') {
+        const peak = Math.min(1, Number(data.value) || 0);
+        this.liveRecordingPeaks.push(peak);
+        this.onRecordingPeakCallback?.(this.liveRecordingPeaks, peak);
+      } else if (data?.type === 'chunk') {
+        const left = data.left as Float32Array;
+        const right = data.right as Float32Array;
+        this.recordedAudioChunks.push({ left, right });
+        this.recordingChunkSequence++;
+        const chunkBuffer = ctx.createBuffer(2, left.length, data.sampleRate || ctx.sampleRate);
+        chunkBuffer.getChannelData(0).set(left);
+        chunkBuffer.getChannelData(1).set(right);
+        if (isSupabaseConfigured) {
+          const chunkName = `stem_${activeRecordingTrackId}_${Date.now()}_part${this.recordingChunkSequence}.wav`;
+          uploadAudioToStorage(this.audioBufferToWavBlob(chunkBuffer), chunkName).catch((err) => {
             console.warn('[AudioEngine] Falha não-bloqueante no upload do chunk de áudio:', err);
           });
         }
-      },
-    });
+      } else if (data?.type === 'flushed') {
+        this.resolveRecordingFlush?.();
+        this.resolveRecordingFlush = null;
+      }
+    };
 
-    this.recorder.startRecording();
     this.isRecording = true;
 
     return { isVirtual, error: capturedError, channelCount: hardwareChannelCount };
   }
 
   public async stopRecording(): Promise<{ blob: Blob; buffer: AudioBuffer; wasInstrument: boolean }> {
-    return new Promise((resolve, reject) => {
-      if (!this.recorder) {
-        reject(new Error('Recorder not initialized'));
-        return;
-      }
+    const worklet = this.recordingWorklet;
+    if (!worklet) throw new Error('AudioWorklet não foi inicializado.');
+    if (this.liveRecordingTimer) {
+      clearInterval(this.liveRecordingTimer);
+      this.liveRecordingTimer = null;
+    }
 
-      if (this.liveRecordingTimer) {
-        clearInterval(this.liveRecordingTimer);
-        this.liveRecordingTimer = null;
+    const wasInstrument = this.isInstrumentRecording;
+    const ctx = this.getContext();
+    const cleanupRecordingGraph = () => {
+      if (this.recordingWorkletSource && worklet) {
+        try {
+          if (this.recordingWorkletSource === this.instrumentRecordingBus) {
+            this.recordingWorkletSource.disconnect(worklet);
+          } else {
+            this.recordingWorkletSource.disconnect();
+          }
+        } catch {}
       }
+      try { worklet.port.close(); } catch {}
+      try { worklet.disconnect(); } catch {}
+      try { this.recordingSilentGain?.disconnect(); } catch {}
+      this.recordingWorklet = null;
+      this.recordingWorkletSource = null;
+      this.recordingSilentGain = null;
+      this.recordingInputStream?.getTracks().forEach((track) => track.stop());
+      this.recordingInputStream = null;
       if (this.recordingSourceNode) {
         try { this.recordingSourceNode.disconnect(); } catch {}
         this.recordingSourceNode = null;
@@ -1588,74 +1623,13 @@ export class AudioEngine {
         this.recordingChannelMerger = null;
       }
       if (this.recordingDestinationNode) {
-        try { this.recordingDestinationNode.disconnect(); } catch {}
+        try {
+          this.recordingDestinationNode.stream.getTracks().forEach((track) => track.stop());
+          this.recordingDestinationNode.disconnect();
+        } catch {}
         this.recordingDestinationNode = null;
       }
       this.recordingAnalyser = null;
-
-      const wasInstrument = this.isInstrumentRecording;
-      const rec = this.recorder;
-
-      rec.stopRecording(async () => {
-        try {
-          const audioBlob = rec.getBlob(); // Pure Lossless .wav (linear PCM)
-          const arrayBuffer = await audioBlob.arrayBuffer();
-          const ctx = this.getContext();
-          const rawBuffer = await ctx.decodeAudioData(arrayBuffer);
-          this.isRecording = false;
-
-          let finalBuffer = rawBuffer;
-
-          // Compensação de latência de hardware no microfone físico (~45ms)
-          // Alinha os vocais e instrumentos acústicos perfeitamente no grid de tempo da DAW
-          if (!wasInstrument && rawBuffer.duration > 0.15) {
-            const latencyTrimSeconds = 0.045; // 45ms latency trim
-            const trimSamples = Math.floor(latencyTrimSeconds * rawBuffer.sampleRate);
-            if (trimSamples < rawBuffer.length - 1000) {
-              const trimmedLength = rawBuffer.length - trimSamples;
-              const trimmedBuffer = ctx.createBuffer(
-                rawBuffer.numberOfChannels,
-                trimmedLength,
-                rawBuffer.sampleRate
-              );
-              for (let ch = 0; ch < rawBuffer.numberOfChannels; ch++) {
-                const srcData = rawBuffer.getChannelData(ch);
-                const dstData = trimmedBuffer.getChannelData(ch);
-                dstData.set(srcData.subarray(trimSamples));
-              }
-              finalBuffer = trimmedBuffer;
-            }
-          }
-
-          try {
-            rec.destroy();
-          } catch {}
-          this.recorder = null;
-
-          resolve({ blob: audioBlob, buffer: finalBuffer, wasInstrument });
-        } catch {
-          // Fallback if browser audio decoding fails
-          const ctx = this.getContext();
-          const sampleRate = ctx.sampleRate;
-          const duration = 2;
-          const numSamples = Math.floor(sampleRate * duration);
-          const audioBuffer = ctx.createBuffer(1, numSamples, sampleRate);
-          const channelData = audioBuffer.getChannelData(0);
-          for (let i = 0; i < numSamples; i++) {
-            channelData[i] = Math.sin((i / sampleRate) * 329.63 * 2 * Math.PI) * 0.15;
-          }
-          const audioBlob = new Blob([], { type: 'audio/wav' });
-          this.isRecording = false;
-          try { rec.destroy(); } catch {}
-          this.recorder = null;
-          resolve({ blob: audioBlob, buffer: audioBuffer, wasInstrument });
-        }
-      });
-
-      try {
-        (rec.getInternalRecorder() as any)?.stream?.getTracks().forEach((track: MediaStreamTrack) => track.stop());
-      } catch {}
-
       if (this.instrumentRecordingTrackId && this.instrumentRecordingBus) {
         virtualInstrumentEngine.disconnectTrackAudioFrom(this.instrumentRecordingTrackId, this.instrumentRecordingBus);
         const medusaPin = this.getTrackMedusaPin(this.instrumentRecordingTrackId);
@@ -1663,20 +1637,16 @@ export class AudioEngine {
           try { medusaPin.disconnect(this.instrumentRecordingBus); } catch {}
         }
       }
-
       if (this.connectedTrackInputNode && this.instrumentRecordingBus) {
         try { this.connectedTrackInputNode.disconnect(this.instrumentRecordingBus); } catch {}
         this.connectedTrackInputNode = null;
       }
-
       if (this.instrumentRecordingBus) {
         try { this.instrumentRecordingBus.disconnect(); } catch {}
         this.instrumentRecordingBus = null;
       }
-      this.instrumentStreamDestination = null;
       this.isInstrumentRecording = false;
       this.instrumentRecordingTrackId = null;
-
       if (this.virtualSourceNode) {
         try {
           (this.virtualSourceNode as any).stop?.();
@@ -1692,7 +1662,53 @@ export class AudioEngine {
         this.virtualLfoNode = null;
       }
       this.virtualStreamDestination = null;
-    });
+      this.isRecording = false;
+      this.resolveRecordingFlush = null;
+    };
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error('Timeout ao finalizar o buffer de gravação.')), 2000);
+        this.resolveRecordingFlush = () => {
+          window.clearTimeout(timeout);
+          resolve();
+        };
+        worklet.port.postMessage({ type: 'flush' });
+      });
+
+      const frameCount = this.recordedAudioChunks.reduce((total, chunk) => total + chunk.left.length, 0);
+      if (frameCount === 0) throw new Error('A gravação não capturou áudio.');
+      const buffer = ctx.createBuffer(2, frameCount, this.recordingSampleRate);
+      const leftData = buffer.getChannelData(0);
+      const rightData = buffer.getChannelData(1);
+      let offset = 0;
+      this.recordedAudioChunks.forEach((chunk) => {
+        leftData.set(chunk.left, offset);
+        rightData.set(chunk.right, offset);
+        offset += chunk.left.length;
+      });
+      const blob = this.audioBufferToWavBlob(buffer);
+      this.recordedAudioChunks = [];
+
+      let finalBuffer = buffer;
+      if (!wasInstrument && buffer.duration > 0.15) {
+        const trimSamples = Math.floor(0.045 * buffer.sampleRate);
+        if (trimSamples < buffer.length - 1000) {
+          const trimmed = ctx.createBuffer(buffer.numberOfChannels, buffer.length - trimSamples, buffer.sampleRate);
+          for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+            trimmed.getChannelData(channel).set(buffer.getChannelData(channel).subarray(trimSamples));
+          }
+          finalBuffer = trimmed;
+        }
+      }
+
+      cleanupRecordingGraph();
+      return { blob, buffer: finalBuffer, wasInstrument };
+    } catch (error) {
+      this.recordedAudioChunks = [];
+      cleanupRecordingGraph();
+      throw error;
+    }
   }
 
   public getRecordingAnalyser(): AnalyserNode | null {
@@ -2537,6 +2553,20 @@ export class AudioEngine {
         }
       }
     });
+  }
+
+  public panic(): void {
+    try { this.stop(); } catch {}
+    try { this.stopSources(); } catch {}
+    try { this.stopMetronome(); } catch {}
+    this.activeMidiVoices.forEach((trackVoices) => {
+      trackVoices.forEach((voice) => {
+        for (const node of voice.stopNodes) {
+          try { node.stop?.(); } catch {}
+        }
+      });
+    });
+    this.activeMidiVoices.clear();
   }
 }
 
