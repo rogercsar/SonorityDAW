@@ -22,6 +22,9 @@ export class VideoSyncEngine {
   private static instance: VideoSyncEngine;
 
   private videoTrack: VideoTrackData | null = null;
+  private videoTracks: Map<string, VideoTrackData> = new Map();
+  private videoElements: Map<string, HTMLVideoElement> = new Map();
+  private ytPlayers: Map<string, any> = new Map();
   private videoElement: HTMLVideoElement | null = null;
   private ytPlayer: any = null;
   private ytReady: boolean = false;
@@ -109,8 +112,29 @@ export class VideoSyncEngine {
   }
 
   // --- Configuração e Atribuição de Trilha ---
+  public setVideoTracks(tracks: VideoTrackData[]) {
+    this.videoTracks.clear();
+    tracks.forEach((t) => this.videoTracks.set(t.id, t));
+    this.videoTrack = tracks[0] || null;
+    this.applyVolumeAndMute();
+    const dawTime = audioEngine.getCurrentTime();
+    telaoSyncService.broadcastState({
+      videoTrack: this.videoTrack,
+      currentTime: this.calculateTargetVideoTime(dawTime),
+      isPlaying: audioEngine.getIsPlaying() && this.isVideoActiveAt(dawTime),
+      isLooping: Boolean(this.videoTrack?.isLooping),
+      speed: 1.0,
+    }, true);
+  }
+
   public setVideoTrack(track: VideoTrackData | null) {
-    this.videoTrack = track;
+    if (track) {
+      this.videoTracks.set(track.id, track);
+      this.videoTrack = track;
+    } else {
+      this.videoTracks.clear();
+      this.videoTrack = null;
+    }
     const dawTime = audioEngine.getCurrentTime();
     if (track) {
       this.applyVolumeAndMute();
@@ -128,25 +152,45 @@ export class VideoSyncEngine {
     return this.videoTrack;
   }
 
+  public getVideoTracks(): VideoTrackData[] {
+    return Array.from(this.videoTracks.values());
+  }
+
   // --- Registro de Elementos de Reprodução ---
-  public registerVideoElement(el: HTMLVideoElement | null) {
+  public registerVideoElement(el: HTMLVideoElement | null, trackId?: string) {
+    if (trackId) {
+      if (el) this.videoElements.set(trackId, el);
+      else this.videoElements.delete(trackId);
+    }
     this.videoElement = el;
-    if (el && this.videoTrack) {
-      this.applyVolumeAndMute();
-      const targetTime = this.calculateTargetVideoTime(audioEngine.getCurrentTime());
+    const targetTrack = (trackId && this.videoTracks.get(trackId)) || this.videoTrack;
+    if (el && targetTrack) {
+      this.applyVolumeAndMute(trackId);
+      const targetTime = this.calculateTargetVideoTimeForTrack(targetTrack, audioEngine.getCurrentTime());
       el.currentTime = targetTime;
     }
   }
 
-  public registerYTPlayer(player: any) {
+  public unregisterVideoElement(trackId: string) {
+    this.videoElements.delete(trackId);
+    this.ytPlayers.delete(trackId);
+    this.videoTracks.delete(trackId);
+  }
+
+  public registerYTPlayer(player: any, trackId?: string) {
+    if (trackId) {
+      if (player) this.ytPlayers.set(trackId, player);
+      else this.ytPlayers.delete(trackId);
+    }
     this.ytPlayer = player;
-    if (player && this.videoTrack) {
-      this.applyVolumeAndMute();
+    const targetTrack = (trackId && this.videoTracks.get(trackId)) || this.videoTrack;
+    if (player && targetTrack) {
+      this.applyVolumeAndMute(trackId);
       const dawTime = audioEngine.getCurrentTime();
-      const targetTime = this.calculateTargetVideoTime(dawTime);
+      const targetTime = this.calculateTargetVideoTimeForTrack(targetTrack, dawTime);
       try {
         player.seekTo(targetTime, true);
-        if (audioEngine.getIsPlaying() && this.isVideoActiveAt(dawTime)) {
+        if (audioEngine.getIsPlaying() && this.isVideoActiveAtForTrack(targetTrack, dawTime)) {
           player.playVideo();
         } else {
           player.pauseVideo();
@@ -156,189 +200,214 @@ export class VideoSyncEngine {
   }
 
   // --- Volume e Mute ---
-  public setVolume(vol: number) {
-    if (this.videoTrack) {
-      this.videoTrack.volume = Math.max(0, Math.min(1, vol));
+  public setVolume(vol: number, trackId?: string) {
+    const target = trackId ? this.videoTracks.get(trackId) : this.videoTrack;
+    if (target) {
+      target.volume = Math.max(0, Math.min(1, vol));
     }
-    this.applyVolumeAndMute();
+    this.applyVolumeAndMute(trackId);
   }
 
-  public setMuted(muted: boolean) {
-    if (this.videoTrack) {
-      this.videoTrack.isMuted = muted;
+  public setMuted(muted: boolean, trackId?: string) {
+    const target = trackId ? this.videoTracks.get(trackId) : this.videoTrack;
+    if (target) {
+      target.isMuted = muted;
     }
-    this.applyVolumeAndMute();
+    this.applyVolumeAndMute(trackId);
   }
 
-  private applyVolumeAndMute() {
-    if (!this.videoTrack) return;
-    const vol = this.videoTrack.isMuted ? 0 : this.videoTrack.volume;
+  private applyVolumeAndMute(trackId?: string) {
+    const applyToSingle = (track: VideoTrackData) => {
+      const vol = track.isMuted ? 0 : track.volume;
+      const el = this.videoElements.get(track.id) || (this.videoTrack?.id === track.id ? this.videoElement : null);
+      if (el) {
+        el.volume = vol;
+        el.muted = track.isMuted;
+      }
+      const yt = this.ytPlayers.get(track.id) || (this.videoTrack?.id === track.id ? this.ytPlayer : null);
+      if (yt) {
+        try {
+          if (track.isMuted) {
+            yt.mute();
+          } else {
+            yt.unMute();
+            yt.setVolume(Math.round(vol * 100));
+          }
+        } catch {}
+      }
+    };
 
-    if (this.videoElement) {
-      this.videoElement.volume = vol;
-      this.videoElement.muted = this.videoTrack.isMuted;
-    }
-
-    if (this.ytPlayer) {
-      try {
-        if (this.videoTrack.isMuted) {
-          this.ytPlayer.mute();
-        } else {
-          this.ytPlayer.unMute();
-          this.ytPlayer.setVolume(Math.round(vol * 100));
-        }
-      } catch {}
+    if (trackId && this.videoTracks.has(trackId)) {
+      applyToSingle(this.videoTracks.get(trackId)!);
+    } else {
+      this.videoTracks.forEach((t) => applyToSingle(t));
+      if (this.videoTrack) applyToSingle(this.videoTrack);
     }
   }
 
   // --- Cálculo de Tempo Mestre ---
   private calculateTargetVideoTime(dawTime: number): number {
-    if (!this.videoTrack) return 0;
-    const offset = this.videoTrack.startTime || 0;
+    return this.calculateTargetVideoTimeForTrack(this.videoTrack, dawTime);
+  }
+
+  private calculateTargetVideoTimeForTrack(track: VideoTrackData | null, dawTime: number): number {
+    if (!track) return 0;
+    const offset = track.startTime || 0;
     const videoTime = dawTime - offset;
     if (videoTime < 0) return 0;
 
-    const duration = this.videoTrack.duration || (this.videoElement?.duration ?? 0);
-    if (this.videoTrack.isLooping && duration > 0) {
+    const el = this.videoElements.get(track.id) || this.videoElement;
+    const duration = track.duration || (el?.duration ?? 0);
+    if (track.isLooping && duration > 0) {
       return videoTime % duration;
     }
     return Math.max(0, duration > 0 ? Math.min(videoTime, duration) : videoTime);
   }
 
   private isVideoActiveAt(dawTime: number): boolean {
-    if (!this.videoTrack) return false;
-    const elapsed = dawTime - (this.videoTrack.startTime || 0);
+    return this.isVideoActiveAtForTrack(this.videoTrack, dawTime);
+  }
+
+  private isVideoActiveAtForTrack(track: VideoTrackData | null, dawTime: number): boolean {
+    if (!track) return false;
+    const elapsed = dawTime - (track.startTime || 0);
     if (elapsed < 0) return false;
-    const duration = this.videoTrack.duration || (this.videoElement?.duration ?? 0);
-    return Boolean(this.videoTrack.isLooping || !duration || elapsed < duration);
+    const el = this.videoElements.get(track.id) || this.videoElement;
+    const duration = track.duration || (el?.duration ?? 0);
+    return Boolean(track.isLooping || !duration || elapsed < duration);
   }
 
   // --- Ações de Transporte da DAW ---
   public onDAWPlay(dawTime: number) {
-    if (!this.videoTrack) return;
-    const targetVideoTime = this.calculateTargetVideoTime(dawTime);
-    const shouldPlay = this.isVideoActiveAt(dawTime);
     this.isSeeking = false;
+    if (!this.videoTrack && this.videoTracks.size === 0) return;
 
-    // Notifica telões externos de reprodução imediata
-    telaoSyncService.broadcastState({
-      videoTrack: this.videoTrack,
-      currentTime: targetVideoTime,
-      isPlaying: shouldPlay,
-      isLooping: Boolean(this.videoTrack?.isLooping),
-      speed: 1.0,
-    }, true);
-
-    // Vídeo Local HTML5
-    if (this.videoElement && shouldPlay) {
-      this.videoElement.currentTime = targetVideoTime;
-      this.videoElement.play().catch((err) => {
-        console.warn('[VideoSync] Autoplay bloqueado ou aguardando interação:', err);
-      });
-    } else if (this.videoElement) {
-      this.videoElement.pause();
-      this.videoElement.currentTime = targetVideoTime;
+    // Telão broadcast para o vídeo principal
+    if (this.videoTrack) {
+      const targetVideoTime = this.calculateTargetVideoTime(dawTime);
+      const shouldPlay = this.isVideoActiveAt(dawTime);
+      telaoSyncService.broadcastState({
+        videoTrack: this.videoTrack,
+        currentTime: targetVideoTime,
+        isPlaying: shouldPlay,
+        isLooping: Boolean(this.videoTrack?.isLooping),
+        speed: 1.0,
+      }, true);
     }
 
-    // YouTube Player
-    if (this.ytPlayer && shouldPlay && typeof this.ytPlayer.playVideo === 'function') {
-      try {
-        this.ytPlayer.seekTo(targetVideoTime, true);
-        this.ytPlayer.playVideo();
-      } catch (err) {
-        console.warn('[VideoSync] Erro ao iniciar YouTube:', err);
+    // Play all registered HTML5 videos
+    const tracksToSync = this.videoTracks.size > 0 ? Array.from(this.videoTracks.values()) : (this.videoTrack ? [this.videoTrack] : []);
+    tracksToSync.forEach((track) => {
+      const shouldPlay = this.isVideoActiveAtForTrack(track, dawTime);
+      const targetTime = this.calculateTargetVideoTimeForTrack(track, dawTime);
+      const el = this.videoElements.get(track.id) || (this.videoTrack?.id === track.id ? this.videoElement : null);
+      if (el) {
+        if (shouldPlay) {
+          el.currentTime = targetTime;
+          el.play().catch(() => {});
+        } else {
+          el.pause();
+          el.currentTime = targetTime;
+        }
       }
-    } else if (this.ytPlayer && !shouldPlay) {
-      try {
-        this.ytPlayer.pauseVideo();
-        this.ytPlayer.seekTo(targetVideoTime, true);
-      } catch {}
-    }
+      const yt = this.ytPlayers.get(track.id) || (this.videoTrack?.id === track.id ? this.ytPlayer : null);
+      if (yt && typeof yt.playVideo === 'function') {
+        try {
+          yt.seekTo(targetTime, true);
+          if (shouldPlay) yt.playVideo();
+          else yt.pauseVideo();
+        } catch {}
+      }
+    });
   }
 
   public onDAWPause() {
     this.isSeeking = false;
-    const targetVideoTime = this.calculateTargetVideoTime(audioEngine.getCurrentTime());
-
-    // Notifica telões externos de pausa imediata
-    telaoSyncService.broadcastState({
-      videoTrack: this.videoTrack,
-      currentTime: targetVideoTime,
-      isPlaying: false,
-      isLooping: Boolean(this.videoTrack?.isLooping),
-      speed: 1.0,
-    }, true);
-
-    if (this.videoElement && !this.videoElement.paused) {
-      this.videoElement.pause();
+    const dawTime = audioEngine.getCurrentTime();
+    if (this.videoTrack) {
+      telaoSyncService.broadcastState({
+        videoTrack: this.videoTrack,
+        currentTime: this.calculateTargetVideoTime(dawTime),
+        isPlaying: false,
+        isLooping: Boolean(this.videoTrack?.isLooping),
+        speed: 1.0,
+      }, true);
     }
-    if (this.videoElement) this.videoElement.playbackRate = 1;
+
+    this.videoElements.forEach((el) => {
+      if (!el.paused) el.pause();
+      el.playbackRate = 1;
+    });
+    if (this.videoElement && !this.videoElement.paused) this.videoElement.pause();
+
+    this.ytPlayers.forEach((yt) => {
+      try { if (typeof yt.pauseVideo === 'function') yt.pauseVideo(); } catch {}
+    });
     if (this.ytPlayer && typeof this.ytPlayer.pauseVideo === 'function') {
-      try {
-        this.ytPlayer.pauseVideo();
-      } catch {}
+      try { this.ytPlayer.pauseVideo(); } catch {}
     }
   }
-
   public onDAWStop() {
     this.onDAWPause();
-    const targetVideoTime = this.calculateTargetVideoTime(0);
 
-    telaoSyncService.broadcastState({
-      videoTrack: this.videoTrack,
-      currentTime: 0,
-      isPlaying: false,
-      isLooping: Boolean(this.videoTrack?.isLooping),
-      speed: 1.0,
-    }, true);
+    if (this.videoTrack) {
+      telaoSyncService.broadcastState({
+        videoTrack: this.videoTrack,
+        currentTime: 0,
+        isPlaying: false,
+        isLooping: Boolean(this.videoTrack?.isLooping),
+        speed: 1.0,
+      }, true);
+    }
 
-    if (this.videoElement) {
-      this.videoElement.currentTime = targetVideoTime;
-    }
-    if (this.ytPlayer && typeof this.ytPlayer.seekTo === 'function') {
-      try {
-        this.ytPlayer.seekTo(targetVideoTime, true);
-      } catch {}
-    }
+    const tracksToSync = this.videoTracks.size > 0 ? Array.from(this.videoTracks.values()) : (this.videoTrack ? [this.videoTrack] : []);
+    tracksToSync.forEach((track) => {
+      const targetVideoTime = this.calculateTargetVideoTimeForTrack(track, 0);
+      const el = this.videoElements.get(track.id) || (this.videoTrack?.id === track.id ? this.videoElement : null);
+      if (el) el.currentTime = targetVideoTime;
+      const yt = this.ytPlayers.get(track.id) || (this.videoTrack?.id === track.id ? this.ytPlayer : null);
+      if (yt && typeof yt.seekTo === 'function') {
+        try { yt.seekTo(targetVideoTime, true); } catch {}
+      }
+    });
   }
 
   public onDAWSeek(dawTime: number, isPlaying: boolean) {
-    if (!this.videoTrack) return;
-    const targetVideoTime = this.calculateTargetVideoTime(dawTime);
-    const shouldPlay = isPlaying && this.isVideoActiveAt(dawTime);
+    if (!this.videoTrack && this.videoTracks.size === 0) return;
     this.lastSeekTimestamp = Date.now();
     this.isSeeking = true;
 
-    // Notifica telões externos de posicionamento imediato
-    telaoSyncService.broadcastState({
-      videoTrack: this.videoTrack,
-      currentTime: targetVideoTime,
-      isPlaying: shouldPlay,
-      isLooping: Boolean(this.videoTrack?.isLooping),
-      speed: 1.0,
-    }, true);
+    if (this.videoTrack) {
+      const targetVideoTime = this.calculateTargetVideoTime(dawTime);
+      const shouldPlay = isPlaying && this.isVideoActiveAt(dawTime);
+      telaoSyncService.broadcastState({
+        videoTrack: this.videoTrack,
+        currentTime: targetVideoTime,
+        isPlaying: shouldPlay,
+        isLooping: Boolean(this.videoTrack?.isLooping),
+        speed: 1.0,
+      }, true);
+    }
 
-    // HTML5 Video
-    if (this.videoElement) {
-      this.videoElement.currentTime = targetVideoTime;
-      if (shouldPlay && this.videoElement.paused) {
-        this.videoElement.play().catch(() => {});
-      } else if (!shouldPlay && !this.videoElement.paused) {
-        this.videoElement.pause();
+    const tracksToSync = this.videoTracks.size > 0 ? Array.from(this.videoTracks.values()) : (this.videoTrack ? [this.videoTrack] : []);
+    tracksToSync.forEach((track) => {
+      const targetVideoTime = this.calculateTargetVideoTimeForTrack(track, dawTime);
+      const shouldPlay = isPlaying && this.isVideoActiveAtForTrack(track, dawTime);
+      const el = this.videoElements.get(track.id) || (this.videoTrack?.id === track.id ? this.videoElement : null);
+      if (el) {
+        el.currentTime = targetVideoTime;
+        if (shouldPlay && el.paused) el.play().catch(() => {});
+        else if (!shouldPlay && !el.paused) el.pause();
       }
-    }
-
-    // YouTube Player
-    if (this.ytPlayer && typeof this.ytPlayer.seekTo === 'function') {
-      try {
-        this.ytPlayer.seekTo(targetVideoTime, true);
-        if (shouldPlay) {
-          this.ytPlayer.playVideo();
-        } else {
-          this.ytPlayer.pauseVideo();
-        }
-      } catch {}
-    }
+      const yt = this.ytPlayers.get(track.id) || (this.videoTrack?.id === track.id ? this.ytPlayer : null);
+      if (yt && typeof yt.seekTo === 'function') {
+        try {
+          yt.seekTo(targetVideoTime, true);
+          if (shouldPlay) yt.playVideo();
+          else yt.pauseVideo();
+        } catch {}
+      }
+    });
 
     setTimeout(() => {
       this.isSeeking = false;

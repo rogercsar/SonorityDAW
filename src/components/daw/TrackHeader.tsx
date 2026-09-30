@@ -507,7 +507,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       <div className="flex-1 flex flex-col justify-center min-w-0 px-1.5 py-1 h-full overflow-hidden" style={{ gap: 3 }}>
 
         {/* ROW 1: White inset box (Record Arm ◎, Speaker 🔈, Track Name) + Pan Knob + M/S + FX/Power */}
-        <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0">
+        {/* ROW 1: White inset box (Record Arm ◎, Track Icon, Track Name) + Volume Knob + Pan Knob + M/S + FX/Power */}
+        <div className="flex items-center gap-1 flex-shrink-0 min-w-0">
 
           {/* Light-colored Inset Box */}
           <div
@@ -553,14 +554,14 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               </div>
             </button>
 
-            {/* Input Monitor Speaker */}
-            <div
-              className="flex items-center justify-center cursor-pointer transition-colors flex-shrink-0"
-              style={{ width: 14, height: 14 }}
-              title="Monitoramento de Entrada"
-            >
-              <Volume2 className="w-3 h-3 text-zinc-700 hover:text-zinc-950" />
-            </div>
+            {/* Optional Small Track Icon */}
+            {track.icon && (
+              <img
+                src={track.icon.startsWith('/') ? track.icon : `/track_icons/${track.icon}`}
+                alt=""
+                className="w-3.5 h-3.5 object-contain flex-shrink-0"
+              />
+            )}
 
             {/* Track Name */}
             <div className="flex-1 min-w-0 pr-1">
@@ -680,23 +681,12 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             <button
               onClick={togglePluginsBypass}
               title={hasActivePlugins ? 'Bypass FX (Desativar efeitos)' : 'Ativar FX'}
-              className="px-1 h-full cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
+              className="px-1.5 h-full cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
               style={{
                 color: hasActivePlugins ? '#22c55e' : '#4b505c',
               }}
             >
               <Power className="w-2.5 h-2.5 stroke-[2.5]" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowSoundProperties(true);
-              }}
-              title="Propriedades musicais da faixa"
-              className="w-6 h-full border-l border-[#363944] text-zinc-400 hover:text-cyan-300 hover:bg-zinc-700 flex items-center justify-center"
-            >
-              <Music2 className="w-2.5 h-2.5" />
             </button>
           </div>
         </div>

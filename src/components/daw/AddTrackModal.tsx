@@ -17,6 +17,7 @@ export interface AddTrackModalProps {
     groupId?: string;
     groupName?: string;
     groupColor?: string;
+    count?: number;
   }) => void;
   onCreateGroup?: (groupConfig: {
     id?: string;
@@ -118,6 +119,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   const [selectedType, setSelectedType] = useState<'audio' | 'midi' | 'drums' | 'bass'>('audio');
   const [trackName, setTrackName] = useState('Áudio Vocal');
   const [selectedColor, setSelectedColor] = useState('#6366f1');
+  const [trackCount, setTrackCount] = useState<number>(1);
 
   // Group assignment inside Track Mode: 'none' | existingGroupId | 'new'
   const [targetGroupOption, setTargetGroupOption] = useState<string>('none');
@@ -134,6 +136,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   // Sync state when opened
   useEffect(() => {
     if (isOpen) {
+      setTrackCount(1);
       if (initialMode === 'group') {
         setModalMode('group');
         setGroupName('');
@@ -193,6 +196,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
         groupId: assignedGroupId,
         groupName: assignedGroupName,
         groupColor: assignedGroupColor,
+        count: trackCount,
       });
       onClose();
     } else {
@@ -398,6 +402,62 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                   placeholder="Ex: Áudio Vocal, Sintetizador Principal..."
                   className="w-full bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500 font-medium"
                 />
+              </div>
+
+              {/* Quantity / Multiple Tracks Field */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                    Quantidade de Faixas
+                  </label>
+                  <span className="text-[10px] text-zinc-400 font-mono">
+                    {trackCount === 1 ? '1 faixa individual' : `${trackCount} faixas simultâneas`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center bg-zinc-900/60 border border-zinc-800 rounded-lg overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setTrackCount((prev) => Math.max(1, prev - 1))}
+                      className="w-8 h-8 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={trackCount}
+                      onChange={(e) => setTrackCount(Math.max(1, Math.min(32, parseInt(e.target.value) || 1)))}
+                      className="w-12 h-8 text-center text-xs font-bold text-zinc-100 bg-transparent focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTrackCount((prev) => Math.min(32, prev + 1))}
+                      className="w-8 h-8 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {/* Quick count presets */}
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 4, 8, 16].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setTrackCount(cnt)}
+                        className={`px-2 py-1 text-[11px] font-mono rounded-md border transition-all cursor-pointer ${
+                          trackCount === cnt
+                            ? 'bg-indigo-600 border-indigo-500 text-white font-bold shadow-xs'
+                            : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {cnt}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {/* Group Assignment Dropdown */}
@@ -687,7 +747,11 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
               {modalMode === 'track' ? (
                 <>
                   <Plus className="w-4 h-4" />
-                  {targetGroupOption !== 'none' ? 'Adicionar ao Grupo' : 'Adicionar Faixa'}
+                  {trackCount > 1
+                    ? `Adicionar ${trackCount} Faixas`
+                    : targetGroupOption !== 'none'
+                    ? 'Adicionar ao Grupo'
+                    : 'Adicionar Faixa'}
                 </>
               ) : (
                 <>

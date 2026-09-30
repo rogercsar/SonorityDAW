@@ -15,7 +15,9 @@ import {
   FolderPlus,
   FolderMinus,
   Folder,
-  Bookmark
+  Bookmark,
+  Music2,
+  Image as ImageIcon
 } from 'lucide-react';
 
 export interface ContextMenuPosition {
@@ -32,6 +34,8 @@ interface TrackContextMenuProps {
   onDuplicate: (track: AudioTrack) => void;
   onSplit: () => void;
   onOpenPlugins: (track: AudioTrack) => void;
+  onOpenSoundProperties?: (track: AudioTrack) => void;
+  onOpenAppearance?: (track: AudioTrack) => void;
   onToggleMute: (track: AudioTrack) => void;
   onToggleSolo: (track: AudioTrack) => void;
   onToggleArm: (track: AudioTrack) => void;
@@ -63,6 +67,8 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   onDuplicate,
   onSplit,
   onOpenPlugins,
+  onOpenSoundProperties,
+  onOpenAppearance,
   onToggleMute,
   onToggleSolo,
   onToggleArm,
@@ -122,6 +128,16 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
           <span>Renomear Faixa</span>
         </button>
 
+        {onOpenAppearance && (
+          <button
+            onClick={() => { onOpenAppearance(track); onClose(); }}
+            className="w-full px-2 py-1 rounded-lg flex items-center gap-2.5 text-left text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60 transition-all cursor-pointer"
+          >
+            <Palette className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Alterar Cor e Ícone...</span>
+          </button>
+        )}
+
         <button
           onClick={() => { onOpenPlugins(track); onClose(); }}
           className="w-full px-2 py-1 rounded-lg flex items-center gap-2.5 text-left text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60 transition-all cursor-pointer"
@@ -129,6 +145,16 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
           <Sliders className="w-3.5 h-3.5 text-emerald-400" />
           <span>Abrir Efeitos (Plugins)</span>
         </button>
+
+        {onOpenSoundProperties && (
+          <button
+            onClick={() => { onOpenSoundProperties(track); onClose(); }}
+            className="w-full px-2 py-1 rounded-lg flex items-center gap-2.5 text-left text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60 transition-all cursor-pointer"
+          >
+            <Music2 className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Propriedades Musicais</span>
+          </button>
+        )}
 
         <button
           onClick={() => { onDuplicate(track); onClose(); }}
@@ -269,6 +295,15 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
             />
           ))}
         </div>
+        {onOpenAppearance && (
+          <button
+            onClick={() => { onOpenAppearance(track); onClose(); }}
+            className="w-full mt-1.5 py-1 px-2 rounded bg-zinc-900/90 hover:bg-zinc-800 text-[10px] text-zinc-300 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-zinc-800/80"
+          >
+            <Sparkles className="w-3 h-3 text-cyan-400" />
+            <span>Mais Cores & Ícones...</span>
+          </button>
+        )}
       </div>
 
       {/* Delete button */}

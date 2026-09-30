@@ -74,10 +74,30 @@ export const Mixer: React.FC<MixerProps> = ({
   const [masterLinked, setMasterLinked] = useState(true);
   const [masterL, setMasterL] = useState(masterVolume);
   const [masterR, setMasterR] = useState(masterVolume);
+  const [masterPan, setMasterPan] = useState(audioEngine.getMasterPan());
+  const [isMasterMuted, setIsMasterMuted] = useState(audioEngine.getIsMasterMuted());
+  const [isMasterSoloed, setIsMasterSoloed] = useState(audioEngine.getIsMasterSoloed());
 
   const isResizingRef = useRef(false);
   const startYRef = useRef(0);
   const startHeightRef = useRef(260);
+
+  const handleMasterPanChange = (pan: number) => {
+    setMasterPan(pan);
+    audioEngine.setMasterPan(pan);
+  };
+
+  const handleToggleMasterMute = () => {
+    const next = !isMasterMuted;
+    setIsMasterMuted(next);
+    audioEngine.setMasterMute(next);
+  };
+
+  const handleToggleMasterSolo = () => {
+    const next = !isMasterSoloed;
+    setIsMasterSoloed(next);
+    audioEngine.setMasterSolo(next);
+  };
 
   const handleMasterVolumeChange = (vol: number) => {
     onUpdateMasterVolume(vol);
@@ -273,11 +293,77 @@ export const Mixer: React.FC<MixerProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col gap-2 p-2 overflow-y-auto overflow-x-hidden">
+          {/* Master Mute, Solo & Pan Controls */}
+          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded border" style={{ background: '#121212', borderColor: '#2a2a2a' }}>
+            <button
+              onClick={handleToggleMasterMute}
+              title={isMasterMuted ? 'Desmutar Saída Master (Mudo Ativo)' : 'Silenciar Saída Master (Mute)'}
+              className="px-2.5 py-0.5 text-[9px] font-black rounded cursor-pointer transition-all shadow-xs"
+              style={{
+                background: isMasterMuted ? '#dc2626' : '#1c1d24',
+                color: isMasterMuted ? '#fff' : '#e06060',
+                border: `1px solid ${isMasterMuted ? '#ef4444' : '#3a2020'}`,
+                boxShadow: isMasterMuted ? '0 0 6px rgba(220,38,38,0.6)' : 'none'
+              }}
+            >
+              M
+            </button>
+            <button
+              onClick={handleToggleMasterSolo}
+              title={isMasterSoloed ? 'Desativar Solo Master (Ativo)' : 'Solo Master'}
+              className="px-2.5 py-0.5 text-[9px] font-black rounded cursor-pointer transition-all shadow-xs"
+              style={{
+                background: isMasterSoloed ? '#eab308' : '#1c1d24',
+                color: isMasterSoloed ? '#000' : '#d4b248',
+                border: `1px solid ${isMasterSoloed ? '#facc15' : '#38321e'}`,
+                boxShadow: isMasterSoloed ? '0 0 6px rgba(234,179,8,0.6)' : 'none'
+              }}
+            >
+              S
+            </button>
+            {/* PAN */}
+            <div className="flex-1 flex items-center gap-1 pl-1">
+              <span className="text-[7.5px] font-bold font-mono text-zinc-400">PAN</span>
+              <div
+                className="relative flex-1 overflow-hidden cursor-pointer shadow-inner"
+                style={{ height: 9, background: '#0a0b0e', borderRadius: 2, border: '1px solid #2a2a2a' }}
+                onDoubleClick={() => handleMasterPanChange(0)}
+                title="Pan Master (duplo clique para centralizar)"
+              >
+                <div className="absolute top-0 bottom-0 w-px pointer-events-none" style={{ left: '50%', background: 'rgba(255,255,255,0.3)' }} />
+                <div
+                  className="absolute top-0 h-full pointer-events-none"
+                  style={{
+                    left: masterPan < 0 ? `${(0.5 + masterPan / 2) * 100}%` : '50%',
+                    width: `${Math.abs(masterPan) / 2 * 100}%`,
+                    background: '#4a6ea8',
+                    borderRadius: 1
+                  }}
+                />
+                <input
+                  type="range"
+                  min="-1"
+                  max="1"
+                  step="0.05"
+                  value={masterPan}
+                  draggable={false}
+                  onChange={(e) => handleMasterPanChange(parseFloat(e.target.value))}
+                  onDoubleClick={(e) => { e.stopPropagation(); handleMasterPanChange(0); }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  title="Pan Master (duplo clique para centralizar)"
+                />
+              </div>
+              <span className="text-[7.5px] font-mono font-bold w-6 text-right text-cyan-400">
+                {masterPan === 0 ? 'C' : masterPan > 0 ? `R${Math.round(masterPan * 100)}` : `L${Math.abs(Math.round(masterPan * 100))}`}
+              </span>
+            </div>
+          </div>
+
           {/* Peak readout */}
           <div className="flex items-center justify-between text-[9px] font-mono px-2 py-1 rounded border"
             style={{ background: '#121212', borderColor: '#2a2a2a' }}>
             <span style={{ color: isOverload ? '#ff4444' : masterPeak > 0.79 ? '#c8a000' : '#2e7d32' }}>
-              {masterPeak > 0 ? (20 * Math.log10(masterPeak)).toFixed(1) : '-∞'} dBTP
+              {isMasterMuted ? 'MUTED' : masterPeak > 0 ? (20 * Math.log10(masterPeak)).toFixed(1) : '-∞'} dBTP
             </span>
             <button onClick={() => { handleMasterVolumeChange(1.0); handleMasterLChange(1.0); handleMasterRChange(1.0); }} className="cursor-pointer hover:text-white transition-colors text-zinc-500 font-bold">0 dB</button>
           </div>
@@ -558,6 +644,13 @@ export const Mixer: React.FC<MixerProps> = ({
                   {/* ── Track name at bottom ── */}
                   <div className="flex-shrink-0 flex items-center gap-1.5 px-1.5 pb-1 border-t" style={{ borderColor: '#1e1f28' }}>
                     <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: track.color }} />
+                    {track.icon && (
+                      <img
+                        src={track.icon.startsWith('/') ? track.icon : `/track_icons/${track.icon}`}
+                        alt=""
+                        className="w-3 h-3 object-contain flex-shrink-0 opacity-80"
+                      />
+                    )}
                     <span className="text-[8px] font-bold truncate flex-1" title={track.name} style={{ color: isSelected ? '#cde' : '#aaa' }}>
                       {track.name}
                     </span>
@@ -580,9 +673,15 @@ export const Mixer: React.FC<MixerProps> = ({
             masterLinked={masterLinked}
             masterL={masterL}
             masterR={masterR}
+            masterPan={masterPan}
+            isMasterMuted={isMasterMuted}
+            isMasterSoloed={isMasterSoloed}
             onMasterVolumeChange={handleMasterVolumeChange}
             onMasterLChange={handleMasterLChange}
             onMasterRChange={handleMasterRChange}
+            onMasterPanChange={handleMasterPanChange}
+            onToggleMasterMute={handleToggleMasterMute}
+            onToggleMasterSolo={handleToggleMasterSolo}
             onToggleLink={toggleLink}
             onOpenMasterFX={onOpenMasterFX}
           />
@@ -685,24 +784,33 @@ interface MasterStripProps {
   masterLinked: boolean;
   masterL: number;
   masterR: number;
+  masterPan: number;
+  isMasterMuted: boolean;
+  isMasterSoloed: boolean;
   onMasterVolumeChange: (v: number) => void;
   onMasterLChange: (v: number) => void;
   onMasterRChange: (v: number) => void;
+  onMasterPanChange: (pan: number) => void;
+  onToggleMasterMute: () => void;
+  onToggleMasterSolo: () => void;
   onToggleLink: () => void;
   onOpenMasterFX?: () => void;
 }
 
 const MasterStrip: React.FC<MasterStripProps> = ({
-  masterVolume, masterLinked, masterL, masterR,
-  onMasterVolumeChange, onMasterLChange, onMasterRChange, onToggleLink, onOpenMasterFX,
+  masterVolume, masterLinked, masterL, masterR, masterPan,
+  isMasterMuted, isMasterSoloed,
+  onMasterVolumeChange, onMasterLChange, onMasterRChange,
+  onMasterPanChange, onToggleMasterMute, onToggleMasterSolo,
+  onToggleLink, onOpenMasterFX,
 }) => {
-  const fmtDb = (v: number) => (v === 0 ? '-∞' : (20 * Math.log10(v)).toFixed(1));
+  const fmtDb = (v: number) => (isMasterMuted || v === 0 ? '-∞' : (20 * Math.log10(v)).toFixed(1));
 
   return (
     <div
       className="flex flex-col flex-shrink-0 h-full max-h-full min-h-0 overflow-hidden transition-all duration-150"
       style={{
-        width: masterLinked ? 96 : 136,
+        width: masterLinked ? 104 : 144,
         background: '#121520',
         border: '1px solid #1e2438',
         borderRadius: 3
@@ -734,6 +842,79 @@ const MasterStrip: React.FC<MasterStripProps> = ({
             <Sliders className="w-2.5 h-2.5" />
           </button>
         )}
+      </div>
+
+      {/* Row 2: Master Mute & Solo */}
+      <div className="flex-shrink-0 flex items-center px-1.5 pb-0.5 gap-1">
+        <button
+          onClick={onToggleMasterMute}
+          title={isMasterMuted ? 'Desmutar Saída Master (Mudo Ativo)' : 'Silenciar Saída Master (Mute)'}
+          className="flex-1 text-center text-[9px] font-black rounded-xs cursor-pointer py-0.5 transition-all shadow-xs"
+          style={{
+            background: isMasterMuted ? '#dc2626' : '#1c1d24',
+            color: isMasterMuted ? '#ffffff' : '#e06060',
+            border: `1px solid ${isMasterMuted ? '#ef4444' : '#3a2020'}`,
+            boxShadow: isMasterMuted ? '0 0 6px rgba(220,38,38,0.6)' : 'none'
+          }}
+        >
+          M
+        </button>
+        <button
+          onClick={onToggleMasterSolo}
+          title={isMasterSoloed ? 'Desativar Solo Master (Ativo)' : 'Solo Master'}
+          className="flex-1 text-center text-[9px] font-black rounded-xs cursor-pointer py-0.5 transition-all shadow-xs"
+          style={{
+            background: isMasterSoloed ? '#eab308' : '#1c1d24',
+            color: isMasterSoloed ? '#000000' : '#d4b248',
+            border: `1px solid ${isMasterSoloed ? '#facc15' : '#38321e'}`,
+            boxShadow: isMasterSoloed ? '0 0 6px rgba(234,179,8,0.6)' : 'none'
+          }}
+        >
+          S
+        </button>
+      </div>
+
+      {/* Row 3: Master PAN Slider */}
+      <div
+        className="flex-shrink-0 flex items-center justify-between px-1.5 pb-1 gap-1"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <span className="text-[7px] font-bold flex-shrink-0 font-mono" style={{ color: '#80aadd' }}>PAN</span>
+        <div
+          className="relative flex-1 overflow-hidden cursor-pointer shadow-inner"
+          style={{ height: 8, background: '#0a0b0e', borderRadius: 2, border: '1px solid #1e2438' }}
+          onDoubleClick={(e) => { e.stopPropagation(); onMasterPanChange(0); }}
+          title="Pan Master (duplo clique para centralizar)"
+        >
+          <div className="absolute top-0 bottom-0 w-px pointer-events-none" style={{ left: '50%', background: 'rgba(255,255,255,0.3)' }} />
+          <div
+            className="absolute top-0 h-full pointer-events-none"
+            style={{
+              left: masterPan < 0 ? `${(0.5 + masterPan / 2) * 100}%` : '50%',
+              width: `${Math.abs(masterPan) / 2 * 100}%`,
+              background: '#4a6ea8',
+              borderRadius: 1
+            }}
+          />
+          <input
+            type="range"
+            min="-1"
+            max="1"
+            step="0.05"
+            value={masterPan}
+            draggable={false}
+            onChange={(e) => onMasterPanChange(parseFloat(e.target.value))}
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => { e.stopPropagation(); onMasterPanChange(0); }}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            title="Pan Master (duplo clique para centralizar)"
+          />
+        </div>
+        <span className="text-[7px] font-mono font-bold w-5 text-right flex-shrink-0" style={{ color: '#80aadd' }}>
+          {masterPan === 0 ? 'C' : masterPan > 0 ? `R${Math.round(masterPan * 100)}` : `L${Math.abs(Math.round(masterPan * 100))}`}
+        </span>
       </div>
 
       {/* Fader(s) + Dual VU Meters */}

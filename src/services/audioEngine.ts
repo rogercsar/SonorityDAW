@@ -62,6 +62,10 @@ export class AudioEngine {
   private masterAnalyser: AnalyserNode | null = null;
   private masterL: number = 1.0;
   private masterR: number = 1.0;
+  private masterPan: number = 0;
+  private masterPanner: StereoPannerNode | null = null;
+  private isMasterMuted: boolean = false;
+  private isMasterSoloed: boolean = false;
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
   // Matriz Central de Roteamento Dinâmica (Medusa / Patchbay)
   private patchbayNodes: Map<string, GainNode> = new Map();
@@ -197,6 +201,8 @@ export class AudioEngine {
         }
       }
       this.masterGain = this.ctx.createGain();
+      this.masterPanner = this.ctx.createStereoPanner();
+      this.masterPanner.pan.setValueAtTime(this.masterPan, this.ctx.currentTime);
       this.masterSplitter = this.ctx.createChannelSplitter(2);
       this.masterGainL = this.ctx.createGain();
       this.masterGainR = this.ctx.createGain();
@@ -210,7 +216,8 @@ export class AudioEngine {
       this.masterAnalyser = this.ctx.createAnalyser();
       this.masterAnalyser.fftSize = 256;
 
-      this.masterGain.connect(this.masterSplitter);
+      this.masterGain.connect(this.masterPanner);
+      this.masterPanner.connect(this.masterSplitter);
       this.masterSplitter.connect(this.masterGainL, 0);
       this.masterSplitter.connect(this.masterGainR, 1);
       this.masterGainL.connect(this.masterAnalyserL);
@@ -295,7 +302,8 @@ export class AudioEngine {
   public setMasterVolume(vol: number) {
     this.masterVolume = Math.max(0, Math.min(1.5, vol));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
+      const eff = this.isMasterMuted ? 0 : this.masterVolume;
+      this.masterGain.gain.setTargetAtTime(eff, this.ctx.currentTime, 0.02);
     }
   }
 
@@ -314,6 +322,40 @@ export class AudioEngine {
 
   public getMasterVolume(): number {
     return this.masterVolume;
+  }
+
+  public setMasterPan(pan: number) {
+    this.masterPan = Math.max(-1, Math.min(1, pan));
+    if (this.masterPanner && this.ctx) {
+      this.masterPanner.pan.setTargetAtTime(this.masterPan, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getMasterPan(): number {
+    return this.masterPan;
+  }
+
+  public setMasterMute(muted: boolean) {
+    this.isMasterMuted = muted;
+    if (this.masterGain && this.ctx) {
+      const eff = muted ? 0 : this.masterVolume;
+      this.masterGain.gain.setTargetAtTime(eff, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getIsMasterMuted(): boolean {
+    return this.isMasterMuted;
+  }
+
+  public setMasterSolo(soloed: boolean) {
+    this.isMasterSoloed = soloed;
+    if (soloed && this.isMasterMuted) {
+      this.setMasterMute(false);
+    }
+  }
+
+  public getIsMasterSoloed(): boolean {
+    return this.isMasterSoloed;
   }
 
   public cleanupTrack(trackId: string) {

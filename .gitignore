@@ -30,6 +30,3 @@ dist-ssr
 src-tauri/target/
 .recdaw-target/
 
-# Desktop build installers
-public/downloads/*.exe
-public/downloads/*.msi

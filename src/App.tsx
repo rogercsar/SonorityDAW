@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType } from './types/daw';
+import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType, VideoTrackData } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
@@ -773,8 +773,11 @@ export function App() {
 
   // Sincroniza configuração de vídeo com o motor Master Clock
   useEffect(() => {
-    videoSyncEngine.setVideoTrack(project.videoTrack || null);
-  }, [project.videoTrack]);
+    const allVideoTracks = project.videoTracks && project.videoTracks.length > 0
+      ? project.videoTracks
+      : (project.videoTrack ? [project.videoTrack] : []);
+    videoSyncEngine.setVideoTracks(allVideoTracks);
+  }, [project.videoTrack, project.videoTracks]);
 
   const stopAndSaveRecording = useCallback(async () => {
     try {
@@ -1144,12 +1147,13 @@ export function App() {
     name: string;
     type: 'audio' | 'midi' | 'drums' | 'bass';
     color: string;
+    count?: number;
     groupId?: string;
     groupName?: string;
     groupColor?: string;
   }) => {
     commitToHistory();
-    const trackNumber = project.tracks.length + 1;
+    const count = Math.max(1, Math.min(32, config?.count || 1));
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
 
     // Atribui o instrumento adequado baseado no tipo selecionado no modal
@@ -1166,31 +1170,41 @@ export function App() {
       defaultVIPresetId = 'sub-bass';
     }
 
-    const newTrack: AudioTrack = {
-      id: `track-${Date.now()}`,
-      name: config?.name ?? `Pista de Áudio ${trackNumber}`,
-      color: config?.color ?? colors[trackNumber % colors.length],
-      volume: 1.0,
-      pan: 0,
-      isMuted: false,
-      isSoloed: false,
-      isArmed: Boolean(defaultVIPresetId || defaultInstrument),
-      instrument: defaultInstrument,
-      viPresetId: defaultVIPresetId,
-      groupId: config?.groupId,
-      groupName: config?.groupName,
-      groupColor: config?.groupColor,
-      clips: [],
-      plugins: {
-        eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
-        compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
-        delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
-        delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
-        distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
-        flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
-        limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
-      },
-    };
+    const newTracks: AudioTrack[] = [];
+    const baseTrackNumber = project.tracks.length + 1;
+
+    for (let i = 0; i < count; i++) {
+      const currentNumber = baseTrackNumber + i;
+      const baseName = config?.name?.trim() || 'Pista de Áudio';
+      const name = count > 1 ? `${baseName} ${i + 1}` : (config?.name || `Pista de Áudio ${currentNumber}`);
+      const color = config?.color ?? colors[(currentNumber - 1) % colors.length];
+
+      newTracks.push({
+        id: `track-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        color,
+        volume: 1.0,
+        pan: 0,
+        isMuted: false,
+        isSoloed: false,
+        isArmed: i === 0 && Boolean(defaultVIPresetId || defaultInstrument),
+        instrument: defaultInstrument,
+        viPresetId: defaultVIPresetId,
+        groupId: config?.groupId,
+        groupName: config?.groupName,
+        groupColor: config?.groupColor,
+        clips: [],
+        plugins: {
+          eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
+          compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+          delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+          delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+          distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
+          flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+          limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+        },
+      });
+    }
 
     setProject((prev) => {
       let updatedGroups = prev.trackGroups ? [...prev.trackGroups] : [];
@@ -1204,11 +1218,13 @@ export function App() {
       }
       return {
         ...prev,
-        tracks: [...prev.tracks.map((t) => ({ ...t, isArmed: false })), newTrack],
+        tracks: [...prev.tracks.map((t) => ({ ...t, isArmed: false })), ...newTracks],
         trackGroups: updatedGroups,
       };
     });
-    setSelectedTrackId(newTrack.id);
+    if (newTracks.length > 0) {
+      setSelectedTrackId(newTracks[0].id);
+    }
   };
 
   const handleSelectTrack = useCallback((trackId: string) => {
@@ -1967,8 +1983,36 @@ export function App() {
           onToggleMetronome={handleToggleMetronome}
           isGridVisible={isGridVisible}
           onToggleGrid={() => setIsGridVisible((v) => !v)}
-          videoTrack={project.videoTrack}
-          onUpdateVideoTrack={(vt) => setProject((prev) => ({ ...prev, videoTrack: vt }))}
+          videoTrack={project.videoTrack || (project.videoTracks && project.videoTracks[0])}
+          videoTracks={project.videoTracks && project.videoTracks.length > 0 ? project.videoTracks : (project.videoTrack ? [project.videoTrack] : [])}
+          onUpdateVideoTrack={(vt) => {
+            setProject((prev) => {
+              const currentList = prev.videoTracks && prev.videoTracks.length > 0 ? [...prev.videoTracks] : (prev.videoTrack ? [prev.videoTrack] : []);
+              if (!vt) {
+                return { ...prev, videoTrack: undefined, videoTracks: [] };
+              }
+              const existingIdx = currentList.findIndex((t) => t.id === vt.id);
+              let updatedList: VideoTrackData[];
+              if (existingIdx >= 0) {
+                updatedList = [...currentList];
+                updatedList[existingIdx] = vt;
+              } else {
+                updatedList = [...currentList, vt];
+              }
+              return {
+                ...prev,
+                videoTrack: updatedList[0],
+                videoTracks: updatedList,
+              };
+            });
+          }}
+          onUpdateVideoTracks={(tracks) => {
+            setProject((prev) => ({
+              ...prev,
+              videoTracks: tracks,
+              videoTrack: tracks[0] || undefined,
+            }));
+          }}
           leftPanel={
             layoutMode === 'split-wings' && isMixerOpen ? (
               <div className="w-56 flex-shrink-0 border-r border-zinc-900 overflow-hidden flex flex-col bg-zinc-950">

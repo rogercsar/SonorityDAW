@@ -48,6 +48,8 @@ import { useDialog } from '../../context/DialogContext';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
 import { AddTrackModal } from './AddTrackModal';
+import { TrackAppearanceModal } from './TrackAppearanceModal';
+import { SoundPropertiesModal } from './SoundPropertiesModal';
 import { Toolbar, LayoutMode } from './Toolbar';
 import { VideoSyncMonitor } from './VideoSyncMonitor';
 import { ImportVideoModal } from './ImportVideoModal';
@@ -81,6 +83,7 @@ interface TimelineProps {
     name: string;
     type: 'audio' | 'midi' | 'drums' | 'bass';
     color: string;
+    count?: number;
     groupId?: string;
     groupName?: string;
     groupColor?: string;
@@ -133,7 +136,9 @@ interface TimelineProps {
   onChangeLayout?: (mode: LayoutMode) => void;
   // ── Video Sync Props ──
   videoTrack?: VideoTrackData;
+  videoTracks?: VideoTrackData[];
   onUpdateVideoTrack?: (updated: VideoTrackData | undefined) => void;
+  onUpdateVideoTracks?: (updatedTracks: VideoTrackData[]) => void;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -220,12 +225,55 @@ export const Timeline: React.FC<TimelineProps> = ({
   layoutMode = 'standard',
   onChangeLayout,
   videoTrack,
+  videoTracks,
   onUpdateVideoTrack,
+  onUpdateVideoTracks,
 }) => {
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
-  // ─── Video Sync Import Modal State ─────────────────────────────────────────
+  // ─── Video Sync Import Modal & Editing State ─────────────────────────────────────────
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  const [editingVideoTrack, setEditingVideoTrack] = useState<VideoTrackData | null>(null);
+
+  // ─── Track Appearance & Musical Properties Modal States ──────────────────────────────
+  const [appearanceTrack, setAppearanceTrack] = useState<AudioTrack | null>(null);
+  const [soundPropertiesTrack, setSoundPropertiesTrack] = useState<AudioTrack | null>(null);
+
+  // ─── Active Video Tracks (Multi-channel support) ──────────────────────────────────
+  const activeVideoTracks = React.useMemo<VideoTrackData[]>(() => {
+    if (videoTracks && videoTracks.length > 0) return videoTracks;
+    if (videoTrack) return [videoTrack];
+    return [];
+  }, [videoTracks, videoTrack]);
+
+  const handleUpdateSingleVideoTrack = useCallback((updated: VideoTrackData) => {
+    const list = activeVideoTracks.length > 0 ? activeVideoTracks : (videoTrack ? [videoTrack] : []);
+    const idx = list.findIndex((t) => t.id === updated.id);
+    let next: VideoTrackData[];
+    if (idx >= 0) {
+      next = [...list];
+      next[idx] = updated;
+    } else {
+      next = [...list, updated];
+    }
+    if (onUpdateVideoTracks) {
+      onUpdateVideoTracks(next);
+    } else if (onUpdateVideoTrack) {
+      onUpdateVideoTrack(next[0]);
+    }
+  }, [activeVideoTracks, videoTrack, onUpdateVideoTracks, onUpdateVideoTrack]);
+
+  const handleRemoveSingleVideoTrack = useCallback((trackId: string) => {
+    const list = activeVideoTracks.length > 0 ? activeVideoTracks : (videoTrack ? [videoTrack] : []);
+    const next = list.filter((t) => t.id !== trackId);
+    videoSyncEngine.unregisterVideoElement(trackId);
+    videoSyncEngine.setVideoTracks(next);
+    if (onUpdateVideoTracks) {
+      onUpdateVideoTracks(next);
+    } else if (onUpdateVideoTrack) {
+      onUpdateVideoTrack(next[0] || undefined);
+    }
+  }, [activeVideoTracks, videoTrack, onUpdateVideoTracks, onUpdateVideoTrack]);
 
   // ─── Timeline Section Markers State ──────────────────────────────────────────
   const [internalMarkers, setInternalMarkers] = useState<TimelineMarker[]>(propMarkers);
@@ -2507,15 +2555,22 @@ function sliceAudioBuffer(
         }}
         // Video Sync
         onOpenVideoSync={() => {
-          if (videoTrack) {
-            onUpdateVideoTrack?.({ ...videoTrack, isVisible: !videoTrack.isVisible });
+          if (activeVideoTracks.length > 0) {
+            const anyVisible = activeVideoTracks.some((vt) => vt.isVisible);
+            const updated = activeVideoTracks.map((vt) => ({ ...vt, isVisible: !anyVisible }));
+            if (onUpdateVideoTracks) onUpdateVideoTracks(updated);
+            else if (onUpdateVideoTrack) onUpdateVideoTrack(updated[0]);
           } else {
+            setEditingVideoTrack(null);
             setIsVideoModalOpen(true);
           }
         }}
-        onOpenImportVideo={() => setIsVideoModalOpen(true)}
-        hasVideoTrack={Boolean(videoTrack)}
-        isVideoMonitorVisible={Boolean(videoTrack?.isVisible)}
+        onOpenImportVideo={() => {
+          setEditingVideoTrack(null);
+          setIsVideoModalOpen(true);
+        }}
+        hasVideoTrack={activeVideoTracks.length > 0}
+        isVideoMonitorVisible={activeVideoTracks.some((vt) => vt.isVisible)}
       />
 
       {/* Main Timeline Viewport */}
@@ -2531,17 +2586,29 @@ function sliceAudioBuffer(
             <span className="text-[10px] font-bold tracking-wider text-zinc-400 uppercase">
               Faixas / Canais
             </span>
-            <button
-              onClick={() => {
-                setAddTrackModalMode('track');
-                setAddTrackTargetGroupId(undefined);
-                setIsAddTrackOpen(true);
-              }}
-              className="text-zinc-400 hover:text-white p-0.5 transition-colors cursor-pointer"
-              title="Adicionar Faixa"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  setEditingVideoTrack(null);
+                  setIsVideoModalOpen(true);
+                }}
+                className="text-zinc-400 hover:text-red-400 p-0.5 transition-colors cursor-pointer"
+                title="Adicionar Canal de Vídeo / Importar Vídeo"
+              >
+                <Film size={14} />
+              </button>
+              <button
+                onClick={() => {
+                  setAddTrackModalMode('track');
+                  setAddTrackTargetGroupId(undefined);
+                  setIsAddTrackOpen(true);
+                }}
+                className="text-zinc-400 hover:text-white p-0.5 transition-colors cursor-pointer"
+                title="Adicionar Faixa"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* Section Markers Lane Left Header (20px high in Zinc) */}
@@ -2670,20 +2737,23 @@ function sliceAudioBuffer(
               </div>
             )}
 
-            {/* Video Track Header (apenas se houver vídeo vinculado ao projeto) */}
-            {videoTrack && (
+            {/* Video Track Headers (múltiplos canais de vídeo) */}
+            {activeVideoTracks.map((vt) => (
               <VideoTrackHeader
-                videoTrack={videoTrack}
-                onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
-                onRemoveVideoTrack={() => {
-                  videoSyncEngine.setVideoTrack(null);
-                  onUpdateVideoTrack?.(undefined);
+                key={vt.id}
+                videoTrack={vt}
+                onUpdateVideoTrack={(updated) => handleUpdateSingleVideoTrack(updated)}
+                onRemoveVideoTrack={() => handleRemoveSingleVideoTrack(vt.id)}
+                onOpenImportModal={() => {
+                  setEditingVideoTrack(vt);
+                  setIsVideoModalOpen(true);
                 }}
-                onOpenImportModal={() => setIsVideoModalOpen(true)}
-                onToggleMonitorVisibility={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: !videoTrack.isVisible })}
+                onToggleMonitorVisibility={() => {
+                  handleUpdateSingleVideoTrack({ ...vt, isVisible: !vt.isVisible });
+                }}
                 height={54}
               />
-            )}
+            ))}
 
             {visualItems.map((item) => {
               if (item.type === 'group-header') {
@@ -3164,17 +3234,18 @@ function sliceAudioBuffer(
               </div>
             )}
 
-            {/* Video Sync Track Lane */}
-            {videoTrack && (
+            {/* Video Sync Track Lanes (múltiplos canais de vídeo) */}
+            {activeVideoTracks.map((vt) => (
               <VideoTimelineLane
-                videoTrack={videoTrack}
-                onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
-                onOpenMonitor={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: true })}
+                key={vt.id}
+                videoTrack={vt}
+                onUpdateVideoTrack={(updated) => handleUpdateSingleVideoTrack(updated)}
+                onOpenMonitor={() => handleUpdateSingleVideoTrack({ ...vt, isVisible: true })}
                 pixelsPerSecond={pixelsPerSecond}
                 timelineWidth={timelineWidth}
                 height={54}
               />
-            )}
+            ))}
 
             {/* Track Rows & Group Lanes */}
             {visualItems.map((item) => {
@@ -3483,6 +3554,14 @@ function sliceAudioBuffer(
                 }
               }
             );
+          }}
+          onOpenAppearance={() => {
+            setAppearanceTrack(contextMenuState.track);
+            setContextMenuState(null);
+          }}
+          onOpenSoundProperties={() => {
+            setSoundPropertiesTrack(contextMenuState.track);
+            setContextMenuState(null);
           }}
           onChangeColor={(color) => {
             onUpdateTrack({ ...contextMenuState.track, color });
@@ -3881,26 +3960,67 @@ function sliceAudioBuffer(
         />
       )}
 
-      {/* Video Sync Floating Monitor */}
-      {videoTrack && videoTrack.isVisible && (
+      {/* Video Sync Floating Monitors (múltiplos canais de vídeo) */}
+      {activeVideoTracks.filter((vt) => vt.isVisible).map((vt) => (
         <VideoSyncMonitor
-          videoTrack={videoTrack}
-          onUpdateVideoTrack={(vt) => onUpdateVideoTrack?.(vt)}
-          onClose={() => onUpdateVideoTrack?.({ ...videoTrack, isVisible: false })}
+          key={vt.id}
+          videoTrack={vt}
+          onUpdateVideoTrack={(updated) => handleUpdateSingleVideoTrack(updated)}
+          onClose={() => handleUpdateSingleVideoTrack({ ...vt, isVisible: false })}
           currentTime={currentTime}
         />
-      )}
+      ))}
 
       {/* Video Import Modal */}
       <ImportVideoModal
         isOpen={isVideoModalOpen}
-        onClose={() => setIsVideoModalOpen(false)}
-        onImport={(vt) => {
-          onUpdateVideoTrack?.(vt);
-          videoSyncEngine.setVideoTrack(vt);
+        onClose={() => {
+          setIsVideoModalOpen(false);
+          setEditingVideoTrack(null);
         }}
-        currentVideoTrack={videoTrack}
+        onImport={(vt) => {
+          if (editingVideoTrack) {
+            handleUpdateSingleVideoTrack(vt);
+          } else {
+            const next = [...activeVideoTracks, vt];
+            if (onUpdateVideoTracks) {
+              onUpdateVideoTracks(next);
+            } else if (onUpdateVideoTrack) {
+              onUpdateVideoTrack(next[0]);
+            }
+            videoSyncEngine.setVideoTracks(next);
+          }
+          setEditingVideoTrack(null);
+          setIsVideoModalOpen(false);
+        }}
+        currentVideoTrack={editingVideoTrack || undefined}
       />
+
+      {/* Track Appearance Modal (Cor & Ícones Pequenos) */}
+      {appearanceTrack && (
+        <TrackAppearanceModal
+          isOpen={Boolean(appearanceTrack)}
+          onClose={() => setAppearanceTrack(null)}
+          track={appearanceTrack}
+          onSave={(color, icon) => {
+            onUpdateTrack({ ...appearanceTrack, color, icon });
+            setAppearanceTrack(null);
+          }}
+        />
+      )}
+
+      {/* Musical Properties Modal */}
+      {soundPropertiesTrack && (
+        <SoundPropertiesModal
+          isOpen={Boolean(soundPropertiesTrack)}
+          onClose={() => setSoundPropertiesTrack(null)}
+          track={soundPropertiesTrack}
+          onUpdateTrack={(updated) => {
+            onUpdateTrack(updated);
+            setSoundPropertiesTrack(updated);
+          }}
+        />
+      )}
     </div>
   );
 };

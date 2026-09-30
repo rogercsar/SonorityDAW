@@ -36,6 +36,7 @@ export interface AudioTrack {
   groupColor?: string; // Cor do grupo
   clips: AudioClip[];
   takes?: AudioClip[][]; // Histórico de gravações passadas (Take Lanes)
+  icon?: string; // Ícone personalizado da faixa (ex: 'drums.png' ou 'guitar.png')
   plugins: TrackPlugins;
 }
 
@@ -162,7 +163,8 @@ export interface ProjectData {
   createdAt: string;
   updatedAt: string;
   projectMode?: 'vs' | 'recording'; // NEW: mode tag
-  videoTrack?: VideoTrackData; // Trilha de sincronização de vídeo (Local / YouTube / Web)
+  videoTrack?: VideoTrackData; // Trilha de sincronização de vídeo (Legada / Primeira)
+  videoTracks?: VideoTrackData[]; // Múltiplas trilhas/canais de vídeo
 }
 
 export type VSSubTrackType = 'click' | 'guide' | 'drums' | 'bass' | 'keys' | 'guitar' | 'vocals' | 'other';
@@ -215,6 +217,7 @@ export interface VSProject {
   createdAt: string;
   updatedAt: string;
   videoTrack?: VideoTrackData;
+  videoTracks?: VideoTrackData[];
 }
 
 export interface AudioDeviceSettings {
