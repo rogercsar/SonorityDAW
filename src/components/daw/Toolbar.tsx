@@ -1,12 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Volume2,
   Layout,
-  Play,
-  Pause,
-  Square,
-  Circle,
-  SkipBack,
   SkipForward,
   Undo2,
   Redo2,
@@ -24,7 +19,6 @@ import {
   Timer,
   Film,
 } from 'lucide-react';
-import { audioEngine } from '../../services/audioEngine';
 
 /** Workspace layout modes for the main DAW window */
 export type LayoutMode = 'standard' | 'split-wings' | 'vertical-console';
@@ -40,13 +34,6 @@ export interface ToolbarProps {
   onChangeLayout?: (mode: LayoutMode) => void;
 
   // ── Transport Bar Controls ("Barra de Tarefas") ──
-  currentTime?: number;
-  isPlaying?: boolean;
-  isRecording?: boolean;
-  onPlay?: () => void;
-  onPause?: () => void;
-  onStop?: () => void;
-  onToggleRecord?: () => void;
   bpm?: number;
   onChangeBpm?: (bpm: number) => void;
   isMetronomeActive?: boolean;
@@ -54,7 +41,6 @@ export interface ToolbarProps {
   isCountInActive?: boolean;
   onToggleCountIn?: () => void;
   countInBeat?: number | null;
-  onSeek?: (time: number) => void;
   onUndo?: () => void;
   onRedo?: () => void;
   canUndo?: boolean;
@@ -121,13 +107,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   layoutMode = 'standard',
   onChangeLayout,
   // Transport Controls
-  currentTime = 0,
-  isPlaying = false,
-  isRecording = false,
-  onPlay,
-  onPause,
-  onStop,
-  onToggleRecord,
   bpm = 120,
   onChangeBpm,
   isMetronomeActive = false,
@@ -135,7 +114,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   isCountInActive = false,
   onToggleCountIn,
   countInBeat = null,
-  onSeek,
   onUndo,
   onRedo,
   canUndo = false,
@@ -170,42 +148,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   hasVideoTrack = false,
   isVideoMonitorVisible = false,
 }: ToolbarProps) => {
-  const timeDisplayRef = useRef<HTMLDivElement>(null);
-
-  // Smooth live RAF loop for playhead time display
-  useEffect(() => {
-    let rafId: number;
-    let lastFormatted = '';
-    const updateTime = () => {
-      const cur = audioEngine.getCurrentTime() || currentTime;
-      const mins = Math.floor(cur / 60);
-      const secs = Math.floor(cur % 60);
-      const ms = Math.floor((cur % 1) * 100);
-      const formatted = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
-      if (timeDisplayRef.current && formatted !== lastFormatted) {
-        timeDisplayRef.current.textContent = formatted;
-        lastFormatted = formatted;
-      }
-      rafId = requestAnimationFrame(updateTime);
-    };
-    rafId = requestAnimationFrame(updateTime);
-    return () => cancelAnimationFrame(rafId);
-  }, [currentTime]);
-
-  const formatInitialTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    const ms = Math.floor((seconds % 1) * 100);
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
-  };
-
-  const toolbarButtonBase = 'h-7 min-w-7 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white';
+  const toolbarButtonBase = 'h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white';
   const toolbarIconButton = `${toolbarButtonBase} flex items-center justify-center p-1.5`;
-  const toolbarChipButton = 'h-7 rounded-md px-2 py-1 text-[10px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800/80 hover:text-white';
+  const toolbarChipButton = 'h-8 rounded-md px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800/80 hover:text-white';
 
   return (
     <header
-      className="h-11 bg-zinc-950 border-b border-zinc-900 px-2 sm:px-2.5 flex items-center gap-1 sm:gap-1.5 z-30 select-none shadow-sm w-full overflow-x-auto scrollbar-none flex-nowrap"
+      className="h-12 bg-zinc-950 border-b border-zinc-900 px-2 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 z-30 select-none shadow-sm w-full overflow-x-auto scrollbar-none flex-nowrap"
     >
       {/* Brand: Logo button ONLY */}
       <button
@@ -213,8 +162,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         className="flex items-center group cursor-pointer flex-shrink-0 rounded-md p-1 transition-all hover:bg-zinc-800/80"
         title="Ir para a Página Inicial"
       >
-        <div className="w-5.5 h-5.5 rounded-md bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-sm shadow-indigo-500/20 group-hover:scale-105 transition-transform">
-          <Volume2 className="w-3 h-3 text-white" />
+        <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-sm shadow-indigo-500/20 group-hover:scale-105 transition-transform">
+          <Volume2 className="w-4 h-4 text-white" />
         </div>
       </button>
 
@@ -228,75 +177,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       )}
 
       {/* Divider */}
-      <div className="h-4 w-px bg-zinc-800 mx-0.5 flex-shrink-0" />
-
-      {/* Time display */}
-      <div
-        ref={timeDisplayRef}
-        className="h-7 min-w-[86px] flex items-center justify-center rounded-md bg-zinc-900/60 px-2.5 font-mono text-xs font-bold text-emerald-400 tracking-wider flex-shrink-0 select-none"
-      >
-        {formatInitialTime(currentTime)}
-      </div>
-
-      {/* Play / Stop / Record / Navigation */}
-      <div className="flex items-center gap-0.5 rounded-md bg-zinc-900/40 p-0.5 flex-shrink-0">
-        <button
-          onClick={() => onSeek?.(0)}
-          className={`${toolbarIconButton} text-zinc-400 hover:text-white`}
-          title="Voltar ao Início da Timeline (Home)"
-        >
-          <SkipBack className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={onStop}
-          className={`${toolbarIconButton} text-zinc-400 hover:text-white`}
-          title="Parar (Stop / Esc)"
-        >
-          <Square className="w-3.5 h-3.5" />
-        </button>
-
-        {isPlaying ? (
-          <button
-            onClick={onPause}
-            className="h-7 min-w-7 rounded-md border border-emerald-500/40 bg-emerald-600 text-white shadow-md shadow-emerald-950/40 transition-all hover:bg-emerald-500 cursor-pointer flex items-center justify-center p-1.5"
-            title="Pausar"
-          >
-            <Pause className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <button
-            onClick={onPlay}
-            className="h-7 min-w-7 rounded-md border border-emerald-500/40 bg-emerald-600 text-white shadow-md shadow-emerald-950/40 transition-all hover:bg-emerald-500 cursor-pointer flex items-center justify-center p-1.5"
-            title="Reproduzir (Play / Espaço)"
-          >
-            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-          </button>
-        )}
-
-        <button
-          onClick={onToggleRecord}
-          className={`h-7 min-w-7 rounded-md transition-all cursor-pointer flex items-center justify-center p-1.5 ${
-            isRecording
-              ? 'bg-rose-600 text-white animate-pulse'
-              : 'text-zinc-300 hover:text-rose-400 hover:bg-zinc-800/80'
-          }`}
-          title="Gravar Microfone na Faixa Armada"
-        >
-          <Circle className={`w-3.5 h-3.5 ${isRecording ? 'fill-current' : ''}`} />
-        </button>
-      </div>
+      <div className="h-5 w-px bg-zinc-800 mx-0.5 flex-shrink-0" />
 
       {/* BPM */}
-      <div className="flex items-center gap-1 rounded-md bg-zinc-900/40 px-2 py-1 flex-shrink-0">
-        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-wider">BPM</span>
+      <div className="flex items-center gap-1.5 rounded-md bg-zinc-900/40 px-2.5 py-1.5 flex-shrink-0">
+        <span className="text-[10px] font-black text-zinc-400 uppercase tracking-wider">BPM</span>
         <input
           type="number"
           min="40"
           max="240"
           value={bpm}
           onChange={(e) => onChangeBpm?.(Number(e.target.value))}
-          className="w-8 bg-transparent text-xs font-mono font-bold text-white outline-none text-center"
+          className="w-10 bg-transparent text-sm font-mono font-bold text-white outline-none text-center"
         />
       </div>
 
@@ -310,7 +202,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         }`}
         title="Ligar/Desligar Metrônomo"
       >
-        <MetronomeIcon className="w-3.5 h-3.5" />
+        <MetronomeIcon className="w-4 h-4" />
         {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
       </button>
 
@@ -333,8 +225,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               : 'Ativar Contagem Regressiva (Count-in de 1 compasso)'
           }
         >
-          <Timer className="w-3.5 h-3.5" />
-          <span className="text-[10px] font-bold tracking-tight">
+          <Timer className="w-4 h-4" />
+          <span className="text-[11px] font-bold tracking-tight">
             {countInBeat !== null && countInBeat !== undefined ? `${countInBeat}!` : '1234'}
           </span>
           {isCountInActive && countInBeat === null && (
@@ -366,22 +258,22 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
       {/* Undo / Redo */}
       {onUndo && onRedo && (
-        <div className="flex items-center rounded-md bg-zinc-900/40 p-0.5 flex-shrink-0">
+        <div className="flex items-center rounded-md bg-zinc-900/40 p-1 flex-shrink-0">
           <button
             onClick={onUndo}
             disabled={!canUndo}
-            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             title="Desfazer (Ctrl+Z)"
           >
-            <Undo2 className="w-3 h-3" />
+            <Undo2 className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={onRedo}
             disabled={!canRedo}
-            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
             title="Refazer (Ctrl+Y)"
           >
-            <Redo2 className="w-3 h-3" />
+            <Redo2 className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
@@ -401,7 +293,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }`}
           title="Dividir Bloco Selecionado na Posição do Marcador (Split / S)"
         >
-          <Scissors className="w-3.5 h-3.5 text-cyan-400" />
+          <Scissors className="w-4 h-4 text-cyan-400" />
         </button>
 
         <button
@@ -414,7 +306,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }`}
           title="Excluir Bloco Selecionado (Del)"
         >
-          <Trash2 className="w-3.5 h-3.5" />
+          <Trash2 className="w-4 h-4" />
         </button>
       </div>
 
@@ -430,7 +322,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }`}
           title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
         >
-          <Anchor className="w-3.5 h-3.5 text-cyan-400" />
+          <Anchor className="w-4 h-4 text-cyan-400" />
         </button>
 
         <button
@@ -443,19 +335,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }`}
           title="Alinhar início do bloco selecionado com o marcador"
         >
-          <MoveRight className="w-3.5 h-3.5 text-rose-400" />
+          <MoveRight className="w-4 h-4 text-rose-400" />
         </button>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
 
         <button
           onClick={onToggleSnap}
-          className={`h-7 min-w-7 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white flex items-center justify-center gap-0.5 p-1.5 ${
+          className={`h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white flex items-center justify-center gap-0.5 p-1.5 ${
             isSnapEnabled ? 'text-cyan-400 bg-cyan-500/5' : ''
           }`}
           title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
         >
-          <Magnet className={`w-3.5 h-3.5 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
+          <Magnet className={`w-4 h-4 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
           {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
         </button>
       </div>
@@ -467,18 +359,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       <div className="flex items-center gap-0.5 rounded-md bg-zinc-900/40 p-0.5 flex-shrink-0">
         {/* Horizontal Zoom */}
         <div className="flex items-center gap-1 px-1">
-          <span className="text-[10px] font-mono text-zinc-500 font-bold">H</span>
+          <span className="text-[11px] font-mono text-zinc-500 font-bold">H</span>
           <button
             onClick={onZoomOut}
             disabled={pixelsPerSecond <= 8}
-            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
             title="Reduzir Zoom Horizontal"
           >
-            <ZoomOut className="w-3 h-3" />
+            <ZoomOut className="w-3.5 h-3.5" />
           </button>
           <span
             onDoubleClick={onResetZoom}
-            className="text-[10px] font-mono text-zinc-300 w-8 text-center select-none cursor-pointer hover:text-white"
+            className="text-[11px] font-mono text-zinc-300 w-9 text-center select-none cursor-pointer hover:text-white"
             title="Duplo clique para 100%"
           >
             {Math.round((pixelsPerSecond / 40) * 100)}%
@@ -486,29 +378,29 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             onClick={onZoomIn}
             disabled={pixelsPerSecond >= 350}
-            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
             title="Aumentar Zoom Horizontal (ou Ctrl+Scroll / Scroll na régua)"
           >
-            <ZoomIn className="w-3 h-3" />
+            <ZoomIn className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
 
         {/* Vertical Track Height Control */}
-        <div className="flex items-center gap-0.5 rounded-md bg-zinc-900/40 px-1 py-0.5" title="Ajustar Altura das Faixas na Grade">
-          <MoveVertical className="w-2.5 h-2.5 text-zinc-400 mx-0.5" />
+        <div className="flex items-center gap-1 rounded-md bg-zinc-900/40 px-1.5 py-1" title="Ajustar Altura das Faixas na Grade">
+          <MoveVertical className="w-3 h-3 text-zinc-400 mx-0.5" />
           <button
             onClick={onTrackHeightZoomOut}
             disabled={defaultTrackHeight <= 64}
-            className={`${toolbarIconButton} h-5 min-w-5 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
             title="Reduzir Altura das Faixas (V-)"
           >
-            <ZoomOut className="w-2.5 h-2.5" />
+            <ZoomOut className="w-3 h-3" />
           </button>
           <span
             onDoubleClick={onResetTrackHeight}
-            className="text-[10px] font-mono text-zinc-300 w-7 text-center select-none cursor-pointer hover:text-white"
+            className="text-[11px] font-mono text-zinc-300 w-8 text-center select-none cursor-pointer hover:text-white"
             title="Duplo clique para redefinir para 96px"
           >
             {defaultTrackHeight}
@@ -516,10 +408,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             onClick={onTrackHeightZoomIn}
             disabled={defaultTrackHeight >= 200}
-            className={`${toolbarIconButton} h-5 min-w-5 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
             title="Aumentar Altura das Faixas (V+)"
           >
-            <ZoomIn className="w-2.5 h-2.5" />
+            <ZoomIn className="w-3 h-3" />
           </button>
         </div>
       </div>
@@ -527,24 +419,24 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {/* Grid Toggle Button */}
       <button
         onClick={onToggleGrid}
-        className={`h-7 min-w-7 rounded-md p-1.5 transition-all flex-shrink-0 cursor-pointer hover:bg-zinc-800/80 ${
+        className={`h-8 min-w-8 rounded-md p-1.5 transition-all flex-shrink-0 cursor-pointer hover:bg-zinc-800/80 ${
           isGridVisible
             ? 'text-indigo-400 bg-indigo-500/10'
             : 'text-zinc-400'
         }`}
         title="Mostrar / Ocultar Grade de Compassos (o snapping magnético continua ativo)"
       >
-        <Layout className="w-3 h-3" />
+        <Layout className="w-4 h-4" />
       </button>
 
       {/* Clipboard indicator */}
       {clipboardClip && (
         <div
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-indigo-300 text-[10px] font-mono flex-shrink-0 shadow-xs"
+          className="flex items-center gap-1.5 px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-indigo-300 text-[11px] font-mono flex-shrink-0 shadow-xs"
           title={`Área de transferência: "${clipboardClip.clip.name}" — Ctrl+V para colar`}
         >
-          <Clipboard className="w-2.5 h-2.5" />
-          <span className="truncate max-w-[60px]">{clipboardClip.clip.name}</span>
+          <Clipboard className="w-3 h-3" />
+          <span className="truncate max-w-[80px]">{clipboardClip.clip.name}</span>
         </div>
       )}
 
@@ -558,7 +450,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
           title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
         >
-          <FolderPlus className="w-3.5 h-3.5 text-violet-400" />
+          <FolderPlus className="w-4 h-4 text-violet-400" />
         </button>
       )}
 
@@ -569,7 +461,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
           title="Adicionar Nova Faixa"
         >
-          <Plus className="w-3.5 h-3.5 text-indigo-400" />
+          <Plus className="w-4 h-4 text-indigo-400" />
         </button>
       )}
 

@@ -11,6 +11,11 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Play,
+  Pause,
+  Square,
+  SkipBack,
+  SkipForward,
   Link2,
   Unlink2,
 } from 'lucide-react';
@@ -28,6 +33,17 @@ interface MixerProps {
   isMetronomeActive?: boolean;
   /** When true, renders ONLY the Master Bus strip (for sidebar console layouts) */
   masterOnly?: boolean;
+  currentTime?: number;
+  isPlaying?: boolean;
+  isRecording?: boolean;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onStop?: () => void;
+  onToggleRecord?: () => void;
+  onSkipToStart?: () => void;
+  onSkipToEnd?: () => void;
+  showTransportControls?: boolean;
+  compactTransportControls?: boolean;
 }
 
 // ── Palette REAPER-like ──────────────────────────────────────────────────────
@@ -53,6 +69,72 @@ const REAPER_COLORS = {
   recFg: '#fff',
 };
 
+interface MixerTransportControlsProps {
+  currentTime: number;
+  isPlaying: boolean;
+  isRecording: boolean;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onStop?: () => void;
+  onToggleRecord?: () => void;
+  onSkipToStart?: () => void;
+  onSkipToEnd?: () => void;
+  compact?: boolean;
+}
+
+const MixerTransportControls: React.FC<MixerTransportControlsProps> = ({
+  currentTime,
+  isPlaying,
+  isRecording,
+  onPlay,
+  onPause,
+  onStop,
+  onToggleRecord,
+  onSkipToStart,
+  onSkipToEnd,
+  compact = false,
+}) => {
+  const minutes = Math.floor(currentTime / 60);
+  const seconds = Math.floor(currentTime % 60);
+  const centiseconds = Math.floor((currentTime % 1) * 100);
+  const time = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}:${centiseconds.toString().padStart(2, '0')}`;
+
+  return (
+    <div className={`flex flex-shrink-0 items-center ${compact ? 'gap-0.5' : 'gap-1.5'}`}>
+      <div className={`flex items-center justify-center rounded bg-black/30 font-mono font-bold tracking-wide text-emerald-400 ${compact ? 'h-6 min-w-[76px] px-1 text-xs' : 'h-8 min-w-[96px] px-2 text-base'}`} aria-label="Tempo decorrido">
+        {time}
+      </div>
+      <button onClick={onSkipToStart} className={`flex items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-700 hover:text-white ${compact ? 'h-5 w-5' : 'h-8 w-8'}`} title="Voltar ao início" aria-label="Voltar ao início">
+        <SkipBack className={compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} />
+      </button>
+      <button onClick={onStop} className={`flex items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-700 hover:text-white ${compact ? 'h-5 w-5' : 'h-8 w-8'}`} title="Parar" aria-label="Parar">
+        <Square className={compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} />
+      </button>
+      <button
+        onClick={isPlaying ? onPause : onPlay}
+        className={`flex items-center justify-center rounded bg-emerald-700 text-white transition-colors hover:bg-emerald-600 ${compact ? 'h-5 w-5' : 'h-8 w-8'}`}
+        title={isPlaying ? 'Pausar' : 'Reproduzir'}
+        aria-label={isPlaying ? 'Pausar' : 'Reproduzir'}
+      >
+        {isPlaying
+          ? <Pause className={compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} />
+          : <Play className={`${compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} fill-current`} />}
+      </button>
+      <button
+        onClick={onToggleRecord}
+        className={`flex items-center justify-center rounded transition-colors ${compact ? 'h-5 w-5' : 'h-8 w-8'} ${isRecording ? 'bg-rose-600 text-white animate-pulse' : 'text-zinc-400 hover:bg-zinc-700 hover:text-rose-400'}`}
+        title={isRecording ? 'Parar gravação' : 'Gravar'}
+        aria-label={isRecording ? 'Parar gravação' : 'Gravar'}
+      >
+        <Circle className={`${compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} ${isRecording ? 'fill-current' : ''}`} />
+      </button>
+      <button onClick={onSkipToEnd} className={`flex items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-700 hover:text-white ${compact ? 'h-5 w-5' : 'h-8 w-8'}`} title="Avançar ao fim" aria-label="Avançar ao fim">
+        <SkipForward className={compact ? 'h-3 w-3' : 'h-[18px] w-[18px]'} />
+      </button>
+    </div>
+  );
+};
+
 export const Mixer: React.FC<MixerProps> = ({
   tracks,
   masterVolume,
@@ -65,6 +147,17 @@ export const Mixer: React.FC<MixerProps> = ({
   onSelectTrack,
   isMetronomeActive = false,
   masterOnly = false,
+  currentTime = 0,
+  isPlaying = false,
+  isRecording = false,
+  onPlay,
+  onPause,
+  onStop,
+  onToggleRecord,
+  onSkipToStart,
+  onSkipToEnd,
+  showTransportControls = !masterOnly,
+  compactTransportControls = false,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [mixerHeight, setMixerHeight] = useState(260);
@@ -271,11 +364,15 @@ export const Mixer: React.FC<MixerProps> = ({
     const isOverload = masterPeak >= 0.99;
     return (
       <div className="flex-1 flex flex-col overflow-hidden min-h-0 select-none" style={{ background: '#1a1a1a' }}>
-        <div className="h-7 flex-shrink-0 flex items-center justify-between px-2 border-b" style={{ background: '#232323', borderColor: '#303030' }}>
-          <span className="text-[10px] font-mono font-bold text-zinc-300 tracking-widest uppercase">
-            {masterLinked ? 'Master Bus' : 'Master (Split)'}
-          </span>
-          <div className="flex items-center gap-1">
+        <div className={`h-10 flex-shrink-0 flex items-center gap-2 px-2 border-b`} style={{ background: '#232323', borderColor: '#303030' }}>
+          {showTransportControls ? (
+            <MixerTransportControls currentTime={currentTime} isPlaying={isPlaying} isRecording={isRecording} onPlay={onPlay} onPause={onPause} onStop={onStop} onToggleRecord={onToggleRecord} onSkipToStart={onSkipToStart} onSkipToEnd={onSkipToEnd} compact={compactTransportControls} />
+          ) : (
+            <span className="text-[10px] font-mono font-bold text-zinc-300 tracking-widest uppercase">
+              {masterLinked ? 'Master Bus' : 'Master (Split)'}
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-1">
             <button onClick={toggleLink} title={masterLinked ? 'Stereo Vinculado (Clique para dividir L/R)' : 'Canais L/R Independentes (Clique para vincular)'}
               className="p-1 rounded border text-[9px] font-bold flex items-center gap-0.5 cursor-pointer transition-colors"
               style={{ background: masterLinked ? '#1a2535' : '#2d1b1b', borderColor: masterLinked ? '#4a6ea8' : '#582424', color: masterLinked ? '#80aadd' : '#ff7a7a' }}>
@@ -450,11 +547,10 @@ export const Mixer: React.FC<MixerProps> = ({
   // ── Collapsed ────────────────────────────────────────────────────────────────
   if (isCollapsed) {
     return (
-      <div className="h-7 border-t px-4 flex items-center justify-between z-20" style={{ background: '#1a1a1a', borderColor: '#2e2e2e' }}>
-        <div className="flex items-center gap-2 text-[11px] font-bold" style={{ color: '#aaa' }}>
-          <Sliders className="w-3.5 h-3.5" style={{ color: '#4a6ea8' }} />
-          <span>Mixer</span>
-        </div>
+      <div className="h-10 border-t px-2 flex items-center justify-between z-20" style={{ background: '#1a1a1a', borderColor: '#2e2e2e' }}>
+        {showTransportControls && (
+          <MixerTransportControls currentTime={currentTime} isPlaying={isPlaying} isRecording={isRecording} onPlay={onPlay} onPause={onPause} onStop={onStop} onToggleRecord={onToggleRecord} onSkipToStart={onSkipToStart} onSkipToEnd={onSkipToEnd} compact={compactTransportControls} />
+        )}
         <button onClick={() => setIsCollapsed(false)} className="p-1 cursor-pointer" style={{ color: '#888' }} title="Expand Mixer">
           <ChevronUp className="w-4 h-4" />
         </button>
@@ -475,11 +571,10 @@ export const Mixer: React.FC<MixerProps> = ({
       </div>
 
       {/* Header */}
-      <div className="h-6 flex-shrink-0 flex items-center justify-between px-3 border-b" style={{ background: REAPER_COLORS.headerBg, borderColor: '#1e1f28' }}>
-        <div className="flex items-center gap-2">
-          <Sliders className="w-3 h-3" style={{ color: '#4a6ea8' }} />
-          <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: '#aaa' }}>Mixer</span>
-        </div>
+      <div className="h-10 flex-shrink-0 flex items-center justify-between px-3 border-b" style={{ background: REAPER_COLORS.headerBg, borderColor: '#1e1f28' }}>
+        {showTransportControls && (
+          <MixerTransportControls currentTime={currentTime} isPlaying={isPlaying} isRecording={isRecording} onPlay={onPlay} onPause={onPause} onStop={onStop} onToggleRecord={onToggleRecord} onSkipToStart={onSkipToStart} onSkipToEnd={onSkipToEnd} compact={compactTransportControls} />
+        )}
         <button onClick={() => setIsCollapsed(true)} className="p-1 cursor-pointer transition-colors" style={{ color: '#666' }} title="Collapse">
           <ChevronDown className="w-3.5 h-3.5" />
         </button>

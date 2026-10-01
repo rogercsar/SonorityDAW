@@ -1,0 +1,78 @@
+name: Build Windows Installers
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - public/downloads/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build MSI and NSIS installers
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Build Windows installers
+        run: npm run tauri:build
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}\sonority-target
+
+      - name: Update public downloads
+        shell: pwsh
+        run: |
+          $version = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).package.version
+          $bundleRoot = Join-Path $env:CARGO_TARGET_DIR 'release/bundle'
+          $msi = Get-ChildItem (Join-Path $bundleRoot 'msi') -Filter "Sonority.DAW_${version}_x64_en-US.msi" -File | Select-Object -First 1
+          $exe = Get-ChildItem (Join-Path $bundleRoot 'nsis') -Filter "Sonority.DAW_${version}_x64-setup.exe" -File | Select-Object -First 1
+
+          if (-not $msi) { throw "MSI installer for version $version was not generated." }
+          if (-not $exe) { throw "NSIS installer for version $version was not generated." }
+
+          New-Item -ItemType Directory -Path 'public/downloads' -Force | Out-Null
+          Copy-Item $msi.FullName 'public/downloads' -Force
+          Copy-Item $exe.FullName 'public/downloads' -Force
+
+      - name: Commit installer updates
+        shell: pwsh
+        run: |
+          git add public/downloads
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'The installer files are already up to date.'
+            exit 0
+          }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore(release): update Windows installers"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git push origin "HEAD:$env:GITHUB_REF_NAME"

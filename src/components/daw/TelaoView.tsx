@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tv, Maximize } from 'lucide-react';
+import { Tv } from 'lucide-react';
 import { telaoSyncService, TelaoSyncState } from '../../services/telaoSyncService';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
 
@@ -226,21 +226,6 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
         isFullscreen ? 'cursor-none' : 'cursor-pointer'
       }`}
     >
-
-      {/* Banner de Ajuda para Ocultar Barra do Navegador (F11 / Fullscreen) */}
-      {!isFullscreen && (
-        <div 
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleFullscreen();
-          }}
-          className="absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-2xl bg-indigo-950/90 hover:bg-indigo-900 border border-indigo-700/80 text-white text-xs font-semibold shadow-2xl flex items-center gap-2 cursor-pointer z-50 transition-all backdrop-blur-md animate-in fade-in slide-in-from-top-4"
-          title="Oculta barra de endereços, abas e moldura do navegador"
-        >
-          <Maximize size={14} className="text-indigo-300 animate-pulse" />
-          <span>Clique aqui ou pressione <kbd className="px-1.5 py-0.5 rounded bg-black/60 font-mono text-[10px] border border-indigo-500/50">F11</kbd> para tela cheia</span>
-        </div>
-      )}
 
       {/* Viewport Principal do Vídeo - Visível quando houver vídeo configurado */}
       {videoTrack && (

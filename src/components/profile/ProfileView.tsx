@@ -846,8 +846,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0 w-full lg:w-auto">
                   {/* Botão de Download Direto .EXE (Recomendado) */}
                   <a
-                    href={companionUrl || '/downloads/Sonority.DAW_0.1.0_x64-setup.exe'}
-                    download={companionUrl ? undefined : 'Sonority.DAW_0.1.0_x64-setup.exe'}
+                    href={companionUrl || '/downloads/Sonority.DAW_0.2.0_x64-setup.exe'}
+                    download={companionUrl ? undefined : 'Sonority.DAW_0.2.0_x64-setup.exe'}
                     target={companionUrl ? '_blank' : undefined}
                     rel={companionUrl ? 'noopener noreferrer' : undefined}
                     className="px-6 py-3.5 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-3 shadow-xl shadow-indigo-600/40 hover:scale-[1.02] transition-all cursor-pointer"
@@ -861,8 +861,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                   {/* Botão de Download Alternativo .MSI */}
                   <a
-                    href="/downloads/Sonority.DAW_0.1.0_x64_en-US.msi"
-                    download="Sonority.DAW_0.1.0_x64_en-US.msi"
+                    href="/downloads/Sonority.DAW_0.2.0_x64_en-US.msi"
+                    download="Sonority.DAW_0.2.0_x64_en-US.msi"
                     className="px-5 py-3.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold rounded-2xl flex items-center justify-center gap-2.5 shadow-md transition-all cursor-pointer"
                     title="Baixar pacote Windows Installer .msi"
                   >

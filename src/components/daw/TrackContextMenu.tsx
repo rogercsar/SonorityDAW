@@ -11,7 +11,6 @@ import {
   Trash2, 
   Upload, 
   Palette,
-  Sparkles,
   FolderPlus,
   FolderMinus,
   Folder,
@@ -30,7 +29,6 @@ interface TrackContextMenuProps {
   position: ContextMenuPosition;
   onClose: () => void;
   onRename: () => void;
-  onChangeColor: (color: string) => void;
   onDuplicate: (track: AudioTrack) => void;
   onSplit: () => void;
   onOpenPlugins: (track: AudioTrack) => void;
@@ -49,21 +47,11 @@ interface TrackContextMenuProps {
   onAddMarker?: () => void;
 }
 
-const COLOR_OPTIONS = [
-  { name: 'Índigo', hex: '#6366f1' },
-  { name: 'Esmeralda', hex: '#10b981' },
-  { name: 'Ciano', hex: '#06b6d4' },
-  { name: 'Rosa Neon', hex: '#f43f5e' },
-  { name: 'Âmbar', hex: '#f59e0b' },
-  { name: 'Púrpura', hex: '#8b5cf6' },
-];
-
 export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   track,
   position,
   onClose,
   onRename,
-  onChangeColor,
   onDuplicate,
   onSplit,
   onOpenPlugins,
@@ -276,34 +264,6 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
         >
           REC
         </button>
-      </div>
-
-      {/* Palette Color Picker */}
-      <div className="py-1.5 border-t border-zinc-900/60 px-2">
-        <div className="flex items-center gap-1.5 text-[9px] text-zinc-500 mb-1">
-          <Palette className="w-3 h-3 text-zinc-500" />
-          <span>Cor da Faixa:</span>
-        </div>
-        <div className="flex items-center justify-between gap-1">
-          {COLOR_OPTIONS.map((c) => (
-            <button
-              key={c.hex}
-              onClick={() => { onChangeColor(c.hex); onClose(); }}
-              className="w-4 h-4 rounded-full border border-white/20 transition-transform hover:scale-125 focus:scale-125 shadow-xs cursor-pointer"
-              style={{ backgroundColor: c.hex }}
-              title={c.name}
-            />
-          ))}
-        </div>
-        {onOpenAppearance && (
-          <button
-            onClick={() => { onOpenAppearance(track); onClose(); }}
-            className="w-full mt-1.5 py-1 px-2 rounded bg-zinc-900/90 hover:bg-zinc-800 text-[10px] text-zinc-300 hover:text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-zinc-800/80"
-          >
-            <Sparkles className="w-3 h-3 text-cyan-400" />
-            <span>Mais Cores & Ícones...</span>
-          </button>
-        )}
       </div>
 
       {/* Delete button */}

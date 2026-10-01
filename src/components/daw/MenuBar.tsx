@@ -68,14 +68,14 @@ const MenuItem: React.FC<{ item: MenuItemDef; onClose: () => void }> = ({ item, 
   if (item.separator) return <div className="h-px bg-zinc-700/60 my-0.5 mx-1" />;
   return (
     <button
-      onMouseDown={(e) => {
-        e.preventDefault();
+      onMouseDown={(event) => {
+        event.preventDefault();
         if (!item.disabled && item.action) item.action();
         onClose();
       }}
       disabled={item.disabled}
       className={
-        "w-full flex items-center justify-between px-3 py-[3px] text-[11px] text-left transition-colors " +
+        "w-full flex items-center justify-between px-3 py-1 text-[13px] text-left transition-colors " +
         (item.disabled
           ? "text-zinc-600 cursor-not-allowed"
           : "text-zinc-300 hover:bg-[#3d6ea8] hover:text-white cursor-pointer")
@@ -83,12 +83,12 @@ const MenuItem: React.FC<{ item: MenuItemDef; onClose: () => void }> = ({ item, 
     >
       <div className="flex items-center gap-2 truncate pr-2">
         {item.checked !== undefined && (
-          <span className="w-3 text-center text-[10px] text-zinc-200">{item.checked ? "✓" : ""}</span>
+          <span className="w-3 text-center text-[12px] text-zinc-200">{item.checked ? "✓" : ""}</span>
         )}
         <span className="truncate">{item.label}</span>
       </div>
       {item.shortcut && (
-        <span className="text-[9px] text-zinc-500 font-mono ml-4 flex-shrink-0">{item.shortcut}</span>
+        <span className="text-[11px] text-zinc-500 font-mono ml-4 flex-shrink-0">{item.shortcut}</span>
       )}
     </button>
   );
@@ -96,9 +96,9 @@ const MenuItem: React.FC<{ item: MenuItemDef; onClose: () => void }> = ({ item, 
 
 const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label, items }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const btnRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
   const cancelLeave = () => {
     if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
@@ -109,9 +109,9 @@ const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label
   };
 
   const open = useCallback(() => {
-    if (btnRef.current) {
-      const r = btnRef.current.getBoundingClientRect();
-      setPos({ top: r.bottom + 1, left: r.left });
+    if (buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setPosition({ top: rect.bottom + 1, left: rect.left });
     }
     setIsOpen(true);
   }, []);
@@ -126,7 +126,7 @@ const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label
   return (
     <div className="relative">
       <button
-        ref={btnRef}
+        ref={buttonRef}
         onClick={() => (isOpen ? close() : open())}
         onMouseEnter={() => {
           cancelLeave();
@@ -134,22 +134,22 @@ const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label
         }}
         onMouseLeave={scheduleClose}
         className={
-          "px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer select-none " +
+          "px-2.5 py-1 text-[14px] font-medium transition-colors cursor-pointer select-none " +
           (isOpen ? "bg-[#3d6ea8] text-white" : "text-zinc-300 hover:bg-zinc-700/60 hover:text-white")
         }
       >
         {label}
       </button>
-      {isOpen && pos &&
+      {isOpen && position &&
         ReactDOM.createPortal(
           <div
-            style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 99999 }}
-            className="min-w-[220px] bg-[#1c1c1c] border border-[#3a3a3a] shadow-2xl py-1 flex flex-col rounded-b-xs"
+            style={{ position: "fixed", top: position.top, left: position.left, zIndex: 99999 }}
+            className="daw-menu-dropdown min-w-[220px] bg-[#1c1c1c] border border-[#3a3a3a] shadow-2xl py-1 flex flex-col rounded-b-xs"
             onMouseEnter={cancelLeave}
             onMouseLeave={scheduleClose}
           >
-            {items.map((item, i) => (
-              <MenuItem key={i} item={item} onClose={close} />
+            {items.map((item, index) => (
+              <MenuItem key={index} item={item} onClose={close} />
             ))}
           </div>,
           document.body
@@ -195,8 +195,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onCreateGroup,
   onToggleShortcuts,
   midiDeviceCount = 0,
-  layoutMode = "standard",
-  onChangeLayout,
   isMixerOpen = true,
   onToggleMixer,
   onPlayPause,
@@ -207,112 +205,109 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 }) => {
   const menus: MenuDef[] = [
     {
-      label: "File",
+      label: "Arquivo",
       items: [
-        { label: "New Project", shortcut: "Ctrl+N", action: onNewProject },
-        { label: "Open Project...", shortcut: "Ctrl+O", action: onOpenProject },
+        { label: "Novo projeto", shortcut: "Ctrl+N", action: onNewProject },
+        { label: "Abrir projeto...", shortcut: "Ctrl+O", action: onOpenProject },
         { separator: true },
-        { label: "Save Project", shortcut: "Ctrl+S", action: onSaveProject },
-        { label: "Save As...", shortcut: "Ctrl+Shift+S", action: onSaveAsProject || onSaveProject },
+        { label: "Salvar projeto", shortcut: "Ctrl+S", action: onSaveProject },
+        { label: "Salvar como...", shortcut: "Ctrl+Shift+S", action: onSaveAsProject || onSaveProject },
         { separator: true },
-        { label: "Export Audio / Render...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
+        { label: "Exportar áudio / renderizar...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
         { separator: true },
-        { label: "Exit to Dashboard", action: onGoHome },
+        { label: "Voltar ao painel", action: onGoHome },
       ],
     },
     {
-      label: "Edit",
+      label: "Editar",
       items: [
-        { label: "Undo", shortcut: "Ctrl+Z", action: onUndo, disabled: !canUndo },
-        { label: "Redo", shortcut: "Ctrl+Y", action: onRedo, disabled: !canRedo },
+        { label: "Desfazer", shortcut: "Ctrl+Z", action: onUndo, disabled: !canUndo },
+        { label: "Refazer", shortcut: "Ctrl+Y", action: onRedo, disabled: !canRedo },
         { separator: true },
-        { label: "Select All Tracks", shortcut: "Ctrl+A", action: onSelectAll },
-        { label: "Deselect All", shortcut: "Escape", action: onSelectNone },
+        { label: "Selecionar todas as faixas", shortcut: "Ctrl+A", action: onSelectAll },
+        { label: "Desmarcar seleção", shortcut: "Escape", action: onSelectNone },
         { separator: true },
-        { label: "Audio & System Preferences...", action: onOpenSettings },
+        { label: "Preferências de áudio e sistema...", action: onOpenSettings },
       ],
     },
     {
-      label: "View",
+      label: "Exibir",
       items: [
-        { label: "Show Grid", checked: isGridVisible, action: onToggleGrid },
-        { label: "Show Mixer Console", checked: isMixerOpen, action: onToggleMixer },
+        { label: "Exibir grade", checked: isGridVisible, action: onToggleGrid },
+        { label: "Exibir mixer", checked: isMixerOpen, action: onToggleMixer },
         { separator: true },
-        { label: "Routing Matrix (Medusa)", action: onOpenMedusaRouter },
-        { label: "Video Sync Monitor", action: onOpenVideoSync },
-        { label: "Keyboard Shortcuts Guide", shortcut: "?", action: onToggleShortcuts },
+        { label: "Matriz de roteamento (Medusa)", action: onOpenMedusaRouter },
+        { label: "Monitor de sincronização de vídeo", action: onOpenVideoSync },
+        { label: "Atalhos do teclado", shortcut: "?", action: onToggleShortcuts },
       ],
     },
     {
-      label: "Insert",
+      label: "Inserir",
       items: [
-        { label: "Add Audio Track", shortcut: "Ctrl+T", action: onAddTrack },
-        { label: "Add MIDI Track (Synthesizer)", action: onAddMidiTrack || onAddTrack },
-        { label: "Add Drum Track (808 / Kit)", action: onAddDrumTrack || onAddTrack },
-        { label: "Add Bass Track (Sub Bass)", action: onAddBassTrack || onAddTrack },
+        { label: "Adicionar faixa de áudio", shortcut: "Ctrl+T", action: onAddTrack },
+        { label: "Adicionar faixa MIDI (sintetizador)", action: onAddMidiTrack || onAddTrack },
+        { label: "Adicionar faixa de bateria (808 / kit)", action: onAddDrumTrack || onAddTrack },
+        { label: "Adicionar faixa de baixo (subgrave)", action: onAddBassTrack || onAddTrack },
         { separator: true },
-        { label: "Create Track Group...", action: onCreateGroup },
+        { label: "Criar grupo de faixas...", action: onCreateGroup },
         { separator: true },
-        { label: "Import Video Sync...", action: onOpenImportVideo },
+        { label: "Importar vídeo para sincronização...", action: onOpenImportVideo },
       ],
     },
     {
-      label: "Track",
+      label: "Faixa",
       items: [
-        {
-          label: selectedTrackName ? `Selected: "${selectedTrackName}"` : "No Track Selected",
-          disabled: true,
-        },
+        { label: selectedTrackName ? `Selecionada: \"${selectedTrackName}\"` : "Nenhuma faixa selecionada", disabled: true },
         { separator: true },
-        { label: "Remove Selected Track", shortcut: "Del", action: onDeleteSelectedTrack },
-        { label: "Duplicate Track", shortcut: "Ctrl+D", action: onDuplicateSelectedTrack },
+        { label: "Remover faixa selecionada", shortcut: "Del", action: onDeleteSelectedTrack },
+        { label: "Duplicar faixa", shortcut: "Ctrl+D", action: onDuplicateSelectedTrack },
         { separator: true },
-        { label: "Mute Track", shortcut: "M", action: onMuteSelectedTrack },
-        { label: "Solo Track", shortcut: "S", action: onSoloSelectedTrack },
-        { label: "Arm for Recording", shortcut: "R", action: onArmSelectedTrack },
+        { label: "Silenciar faixa", shortcut: "M", action: onMuteSelectedTrack },
+        { label: "Ativar solo", shortcut: "S", action: onSoloSelectedTrack },
+        { label: "Armar para gravação", shortcut: "R", action: onArmSelectedTrack },
         { separator: true },
-        { label: "Open FX Chain...", action: onOpenFXSelectedTrack },
-        { label: "Open Virtual Instrument...", action: onOpenVISelectedTrack },
+        { label: "Abrir cadeia de efeitos...", action: onOpenFXSelectedTrack },
+        { label: "Abrir instrumento virtual...", action: onOpenVISelectedTrack },
       ],
     },
     {
-      label: "Options",
+      label: "Opções",
       items: [
-        { label: "Audio Devices & Buffer...", action: onOpenSettings },
-        { label: "MIDI Controllers & Ports...", action: onOpenSettings },
+        { label: "Dispositivos de áudio e buffer...", action: onOpenSettings },
+        { label: "Controladores e portas MIDI...", action: onOpenSettings },
         { separator: true },
-        { label: "Connected MIDI: " + (midiDeviceCount > 0 ? midiDeviceCount + " device(s)" : "None"), disabled: true },
+        { label: "MIDI conectado: " + (midiDeviceCount > 0 ? midiDeviceCount + (midiDeviceCount === 1 ? " dispositivo" : " dispositivos") : "nenhum dispositivo"), disabled: true },
         { separator: true },
-        { label: "Routing Matrix (Medusa)", action: onOpenMedusaRouter },
+        { label: "Matriz de roteamento (Medusa)", action: onOpenMedusaRouter },
       ],
     },
     {
-      label: "Actions",
+      label: "Ações",
       items: [
-        { label: "AI Smart Mix & Master", action: onOpenAIMaster },
-        { label: "Scan VST Plugins...", action: onOpenCompanionScanner },
+        { label: "Mixagem e masterização inteligentes com IA", action: onOpenAIMaster },
+        { label: "Procurar plugins VST...", action: onOpenCompanionScanner },
         { separator: true },
-        { label: "Play / Pause Transport", shortcut: "Space", action: onPlayPause },
-        { label: "Stop Playback", shortcut: "Enter", action: onStop },
-        { label: "Panic (All Notes Off / Silence)", action: onPanic },
+        { label: "Reproduzir / pausar", shortcut: "Espaço", action: onPlayPause },
+        { label: "Parar reprodução", shortcut: "Enter", action: onStop },
+        { label: "Pânico (desligar notas / silenciar)", action: onPanic },
         { separator: true },
-        { label: "Export Rendered Audio...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
+        { label: "Exportar áudio renderizado...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
       ],
     },
     {
-      label: "Help",
+      label: "Ajuda",
       items: [
-        { label: "Keyboard Shortcuts Guide", action: onToggleShortcuts },
+        { label: "Atalhos do teclado", action: onToggleShortcuts },
         { separator: true },
-        { label: "User Profile & Account", action: onOpenProfile },
+        { label: "Perfil e conta do usuário", action: onOpenProfile },
         { separator: true },
-        { label: "About SonorityDAW...", action: onShowAbout },
+        { label: "Sobre e atualizações...", action: onShowAbout },
       ],
     },
   ];
 
   return (
-    <div className="h-[22px] bg-[#1a1a1a] border-b border-[#2a2a2a] flex items-center gap-0 px-1 select-none flex-shrink-0 z-40">
+    <div className="daw-menubar h-[30px] bg-[#1a1a1a] border-b border-[#2a2a2a] flex items-center gap-0 px-1 select-none flex-shrink-0 z-40">
       {menus.map((menu) => (
         <MenuDropdown key={menu.label} label={menu.label} items={menu.items} />
       ))}

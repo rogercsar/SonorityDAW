@@ -105,10 +105,6 @@ interface TimelineProps {
   isRecording?: boolean;
   recordingStartTime?: number | null;
   isMetronomeActive?: boolean;
-  onPlay?: () => void;
-  onPause?: () => void;
-  onStop?: () => void;
-  onToggleRecord?: () => void;
   onChangeBpm?: (bpm: number) => void;
   onToggleMetronome?: () => void;
   isCountInActive?: boolean;
@@ -122,6 +118,11 @@ interface TimelineProps {
 
   // ── Unified Studio Top Bar Props ──
   projectName?: string;
+  projectTabs?: { id: string; name: string }[];
+  activeProjectTabId?: string;
+  onSelectProjectTab?: (id: string) => void;
+  onCloseProjectTab?: (id: string) => void;
+  onCreateProjectTab?: () => void;
   midiDeviceCount?: number;
   projectMode?: 'vs' | 'recording';
   onBackToVS?: () => void;
@@ -197,10 +198,6 @@ export const Timeline: React.FC<TimelineProps> = ({
   isRecording = false,
   recordingStartTime = null,
   isMetronomeActive = false,
-  onPlay,
-  onPause,
-  onStop,
-  onToggleRecord,
   onChangeBpm,
   onToggleMetronome,
   isCountInActive = false,
@@ -212,6 +209,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   rightPanel,
   // Studio Top Bar Props
   projectName,
+  projectTabs = [],
+  activeProjectTabId,
+  onSelectProjectTab,
+  onCloseProjectTab,
+  onCreateProjectTab,
   midiDeviceCount = 0,
   projectMode,
   onBackToVS,
@@ -2601,13 +2603,6 @@ function sliceAudioBuffer(
         onGoHome={onGoHome}
         layoutMode={layoutMode}
         onChangeLayout={onChangeLayout}
-        currentTime={currentTime}
-        isPlaying={isPlaying}
-        isRecording={isRecording}
-        onPlay={onPlay}
-        onPause={onPause}
-        onStop={onStop}
-        onToggleRecord={onToggleRecord}
         bpm={bpm}
         onChangeBpm={onChangeBpm}
         isMetronomeActive={isMetronomeActive}
@@ -2615,7 +2610,6 @@ function sliceAudioBuffer(
         isCountInActive={isCountInActive}
         onToggleCountIn={onToggleCountIn}
         countInBeat={countInBeat}
-        onSeek={onSeek}
         onUndo={onUndo}
         onRedo={onRedo}
         canUndo={canUndo}
@@ -2671,6 +2665,47 @@ function sliceAudioBuffer(
         hasVideoTrack={activeVideoTracks.length > 0}
         isVideoMonitorVisible={activeVideoTracks.some((vt) => vt.isVisible)}
       />
+
+      {projectTabs.length > 0 && (
+        <div className="daw-project-tabs flex h-[28px] flex-shrink-0 items-center overflow-x-auto border-b border-zinc-800 px-2">
+          {projectTabs.map((tab) => {
+            const isActive = tab.id === activeProjectTabId;
+            return (
+              <div key={tab.id} className={`daw-project-tab group flex h-full max-w-[220px] min-w-[96px] items-center border-r ${isActive ? 'is-active' : ''}`}>
+                <button
+                  type="button"
+                  title={tab.name}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectProjectTab?.(tab.id)}
+                  className="min-w-0 flex-1 truncate px-3 text-left text-[12px]"
+                >
+                  {tab.name}
+                </button>
+                {projectTabs.length > 1 && (
+                  <button
+                    type="button"
+                    title={`Fechar ${tab.name}`}
+                    aria-label={`Fechar ${tab.name}`}
+                    onClick={() => onCloseProjectTab?.(tab.id)}
+                    className="daw-project-tab-close mr-1 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-sm opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            title="Novo projeto"
+            aria-label="Novo projeto"
+            onClick={onCreateProjectTab}
+            className="daw-project-tab-add ml-1 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-sm"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Main Timeline Viewport */}
       <div className="flex-1 flex overflow-hidden min-h-0">
@@ -3683,9 +3718,6 @@ function sliceAudioBuffer(
           onOpenSoundProperties={() => {
             setSoundPropertiesTrack(contextMenuState.track);
             setContextMenuState(null);
-          }}
-          onChangeColor={(color) => {
-            onUpdateTrack({ ...contextMenuState.track, color });
           }}
           onDuplicate={(track) => {
             onDuplicateTrack(track);

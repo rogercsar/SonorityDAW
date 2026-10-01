@@ -8,6 +8,23 @@ export { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl };
 
 const LOCAL_STORAGE_KEY = 'sonority_web_projects';
 
+export function createEmptyProject(name = 'Novo Projeto'): ProjectData {
+  const now = new Date().toISOString();
+  return {
+    id: `proj-${Date.now()}`,
+    name,
+    bpm: 120,
+    timeSignature: '4/4',
+    duration: 120,
+    tracks: [],
+    trackGroups: [],
+    markers: [],
+    projectMode: 'recording',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 
 // ─── Audio Clip Demo Generation ──────────────────────────────────────────────
 
@@ -397,7 +414,7 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
             bpm: project.bpm,
             time_signature: project.timeSignature,
             duration_seconds: project.duration,
-            project_mode: project.projectMode ?? null,
+            project_mode: project.projectMode ?? 'recording',
             project_data: serialized as any,
             updated_at: new Date().toISOString(),
           },
@@ -443,7 +460,7 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
             bpm: project.bpm,
             time_signature: project.timeSignature,
             duration_seconds: project.duration,
-            project_mode: project.projectMode ?? null,
+            project_mode: project.projectMode ?? 'recording',
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'id' }
@@ -522,6 +539,8 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
       if (!error && data && data.length > 0) {
         hasProjectDataColumn = true;
         const remoteProjects: ProjectData[] = [];
+        const localProjects = getStoredLocalProjects();
+        const localProjectsById = new Map(localProjects.map((project) => [project.id, project]));
 
         for (const row of data) {
           const p = (row.project_data && typeof row.project_data === 'object') ? row.project_data : {};
@@ -536,7 +555,7 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
             continue;
           }
 
-          remoteProjects.push({
+          const remoteProject: ProjectData = {
             ...p,
             id: id || `proj-${Date.now()}`,
             name: name || 'Projeto Sem Título',
@@ -547,11 +566,22 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
             tracks,
             createdAt: p.createdAt || row.created_at || new Date().toISOString(),
             updatedAt: p.updatedAt || row.updated_at || new Date().toISOString(),
-          });
+          };
+          const localProject = localProjectsById.get(remoteProject.id);
+          remoteProjects.push(
+            localProject && remoteProject.tracks.length === 0 && localProject.tracks.length > 0
+              ? { ...localProject, ...remoteProject, tracks: localProject.tracks }
+              : remoteProject
+          );
         }
 
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
-        return remoteProjects;
+        const remoteIds = new Set(remoteProjects.map((project) => project.id));
+        const mergedProjects = [
+          ...remoteProjects,
+          ...localProjects.filter((project) => !remoteIds.has(project.id)),
+        ].sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''));
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(mergedProjects));
+        return mergedProjects;
       } else if (isMissingProjectDataColumnError(error)) {
         hasProjectDataColumn = false;
       }

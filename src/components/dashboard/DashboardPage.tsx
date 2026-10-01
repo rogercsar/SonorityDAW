@@ -27,8 +27,8 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome, onOpenPr
 
         <div className="flex items-center gap-2.5 sm:gap-4">
           <a
-            href="/downloads/Sonority.DAW_0.1.0_x64-setup.exe"
-            download="Sonority.DAW_0.1.0_x64-setup.exe"
+            href="/downloads/Sonority.DAW_0.2.0_x64-setup.exe"
+            download="Sonority.DAW_0.2.0_x64-setup.exe"
             className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 transition-colors shadow-sm"
             title="Baixar instalador desktop para Windows (4.4 MB)"
           >

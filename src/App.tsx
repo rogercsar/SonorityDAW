@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType, VideoTrackData } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
-import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
+import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
@@ -29,6 +29,7 @@ const ProfileView = lazy(() => import('./components/profile/ProfileView').then((
 import { useMIDI, midiService } from './hooks/useMIDI';
 import { useEscapeKey } from './hooks/useEscapeKey';
 import { useDialog } from './context/DialogContext';
+import { AboutUpdatesModal } from './components/common/AboutUpdatesModal';
 import { virtualInstrumentEngine, VI_PRESETS, convertUserInstrumentToPreset } from './services/virtualInstrumentEngine';
 import { userInstrumentsService } from './services/userInstrumentsService';
 const VirtualInstrumentRack = lazy(() => import('./components/instruments/VirtualInstrumentRack').then((module) => ({ default: module.VirtualInstrumentRack })));
@@ -95,6 +96,16 @@ function getInitialProject(): ProjectData {
   }
 }
 
+function getProjectEndTime(project: ProjectData): number {
+  return project.tracks.reduce((projectEnd, track) => {
+    const trackEnd = track.clips.reduce(
+      (end, clip) => Math.max(end, (clip.startTime || 0) + (clip.duration || 0)),
+      0,
+    );
+    return Math.max(projectEnd, trackEnd);
+  }, 0);
+}
+
 async function restoreProjectAudioBuffers(project: ProjectData): Promise<ProjectData> {
   const demo = project.id === 'demo-project-01' ? getDefaultDemoProject() : null;
   const tracks = await Promise.all((project.tracks || []).map(async (track, trackIndex) => {
@@ -133,6 +144,35 @@ async function restoreProjectAudioBuffers(project: ProjectData): Promise<Project
     return { ...track, isArmed: false, clips, takes };
   }));
   return { ...project, tracks };
+}
+
+function mergeRestoredAudioBuffers(current: ProjectData, restored: ProjectData): ProjectData {
+  const restoredClips = new Map<string, AudioClip>();
+  for (const track of restored.tracks) {
+    for (const clip of [...track.clips, ...(track.takes || []).flat()]) {
+      restoredClips.set(clip.id, clip);
+    }
+  }
+
+  const restoreClips = (clips: AudioClip[]) => clips.map((clip) => {
+    const restoredClip = restoredClips.get(clip.id);
+    return restoredClip
+      ? {
+          ...clip,
+          audioBuffer: restoredClip.audioBuffer,
+          peaks: clip.peaks?.length ? clip.peaks : restoredClip.peaks,
+        }
+      : clip;
+  });
+
+  return {
+    ...current,
+    tracks: current.tracks.map((track) => ({
+      ...track,
+      clips: restoreClips(track.clips),
+      takes: track.takes?.map(restoreClips),
+    })),
+  };
 }
 
 export const isDesktopApp = (): boolean => {
@@ -246,6 +286,10 @@ export function App() {
   // ─── Startup Plugin Pre-scan (roda na primeira abertura ou ao forçar rescan) ──
   useEffect(() => {
     if (startupScanDone) return; // já escaneou antes — não escanear novamente
+    if (!isDesktop) {
+      setStartupScanDone(true);
+      return;
+    }
     let cancelled = false;
     const runScan = async () => {
       setStartupScanRunning(true);
@@ -318,6 +362,8 @@ export function App() {
 
   // ─── Project State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState<ProjectData>(() => getInitialProject());
+  const [openProjectTabs, setOpenProjectTabs] = useState<ProjectData[]>(() => [project]);
+  const [activeProjectTabId, setActiveProjectTabId] = useState(project.id);
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
   const [asyncStatus, setAsyncStatus] = useState<{ kind: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
   const projectRef = useRef(project);
@@ -332,6 +378,45 @@ export function App() {
     return () => window.clearTimeout(timeout);
   }, [asyncStatus]);
   projectRef.current = project;
+
+  useEffect(() => {
+    setOpenProjectTabs((tabs) => tabs.map((tab) => tab.id === activeProjectTabId ? project : tab));
+  }, [project, activeProjectTabId]);
+
+  const activateProjectTab = (nextProject: ProjectData) => {
+    handleStop();
+    setOpenProjectTabs((tabs) => {
+      const existing = tabs.some((tab) => tab.id === nextProject.id);
+      return existing
+        ? tabs.map((tab) => tab.id === nextProject.id ? nextProject : tab)
+        : [...tabs, nextProject];
+    });
+    setActiveProjectTabId(nextProject.id);
+    setProject(nextProject);
+    setSelectedTrackId(nextProject.tracks[0]?.id || null);
+    setUndoStack([]);
+    setRedoStack([]);
+    localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, nextProject.id);
+  };
+
+  const handleCreateProjectTab = () => {
+    const nextProject = createEmptyProject();
+    activateProjectTab(nextProject);
+    setCurrentView('studio');
+  };
+
+  const handleCloseProjectTab = (projectId: string) => {
+    if (openProjectTabs.length < 2) return;
+    showConfirm('Fechar projeto', 'Fechar esta aba? Alterações não salvas serão perdidas.', () => {
+      const closingIndex = openProjectTabs.findIndex((tab) => tab.id === projectId);
+      const remainingTabs = openProjectTabs.filter((tab) => tab.id !== projectId);
+      setOpenProjectTabs(remainingTabs);
+      if (projectId === activeProjectTabId) {
+        const nextTab = remainingTabs[Math.min(closingIndex, remainingTabs.length - 1)];
+        activateProjectTab(nextTab);
+      }
+    });
+  };
 
   // ─── DAW Playback ─────────────────────────────────────────────────────────────
   const [isPlaying, setIsPlaying] = useState(false);
@@ -428,6 +513,7 @@ export function App() {
   const [isMixerOpen, setIsMixerOpen] = useState(true);
   const [isMedusaRouterOpen, setIsMedusaRouterOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
+  const [isAboutUpdatesOpen, setIsAboutUpdatesOpen] = useState(false);
   const [isGridVisible, setIsGridVisible] = useState(true);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('standard');
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>(() => {
@@ -757,6 +843,8 @@ export function App() {
       if (cancelled) return;
       localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, activeProject.id);
       setProject(restored);
+      setOpenProjectTabs([restored]);
+      setActiveProjectTabId(restored.id);
       setSelectedTrackId(restored.tracks[0]?.id || null);
     }).catch((err) => console.warn('[Project] Falha ao restaurar projeto ativo:', err));
     return () => { cancelled = true; };
@@ -1454,22 +1542,29 @@ export function App() {
     handleUpdateTrack,
   ]);
 
-  const handleOpenProjectFromList = async (p: ProjectData) => {
-    handleStop();
-    const restored = await restoreProjectAudioBuffers(p);
-    localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, p.id);
-    setProject(restored);
-    setSelectedTrackId(restored.tracks[0]?.id || null);
+  const openProjectInStudio = (projectToOpen: ProjectData) => {
+    const initialProject = {
+      ...projectToOpen,
+      projectMode: projectToOpen.projectMode || 'recording',
+    };
+    activateProjectTab(initialProject);
     setCurrentView('studio');
+
+    void restoreProjectAudioBuffers(initialProject).then((restored) => {
+      const currentProject = projectRef.current;
+      if (currentProject.id !== initialProject.id) return;
+      setProject(mergeRestoredAudioBuffers(currentProject, restored));
+    }).catch((error) => {
+      console.warn('[Project] Falha ao restaurar áudio em segundo plano:', error);
+    });
   };
 
-  const handleOpenVSProjectInDAW = async (vsProj: VSProject) => {
-    handleStop();
-    const dawProject = convertVSProjectToDAW(vsProj);
-    const restored = await restoreProjectAudioBuffers(dawProject);
-    setProject(restored);
-    setSelectedTrackId(restored.tracks[0]?.id || null);
-    setCurrentView('studio');
+  const handleOpenProjectFromList = (p: ProjectData) => {
+    openProjectInStudio(p);
+  };
+
+  const handleOpenVSProjectInDAW = (vsProj: VSProject) => {
+    openProjectInStudio(convertVSProjectToDAW(vsProj));
   };
 
   const handleDeleteProjectFromList = async (projectId: string) => {
@@ -1956,8 +2051,7 @@ export function App() {
                   id: `proj-${Date.now()}`,
                   name: newName.trim(),
                 };
-                setProject(newProj);
-                localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, newProj.id);
+                activateProjectTab(newProj);
                 await saveProject(newProj);
                 const updated = await loadUserProjects();
                 setSavedProjectsList(updated.length > 0 ? updated : [newProj]);
@@ -1966,17 +2060,8 @@ export function App() {
             }
           );
         }}
-        onNewProject={() => {
-          showConfirm(
-            'Novo Projeto',
-            'Deseja criar um novo projeto vazio? Alterações não salvas serão descartadas.',
-            () => {
-              setProject(getDefaultDemoProject());
-              setSelectedTrackId(null);
-            }
-          );
-        }}
-        onOpenProject={() => navigateTo('dashboard')}
+        onNewProject={handleCreateProjectTab}
+        onOpenProject={() => navigateTo(project.projectMode === 'vs' ? 'vs' : 'recording')}
         onOpenExport={() => setIsExportOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => navigateTo('profile')}
@@ -2040,11 +2125,7 @@ export function App() {
         onStop={handleStop}
         onPanic={() => audioEngine.panic()}
         onShowAbout={() => {
-          showAlert(
-            'Sobre o SonorityDAW',
-            'SonorityDAW v2.0 - Digital Audio Workstation no Navegador.\nSuporte Multi-faixa, VST via Companion, MIDI e Sintetizadores Nativos.',
-            'info'
-          );
+          setIsAboutUpdatesOpen(true);
         }}
         onToggleShortcuts={() => setIsKeyboardShortcutsOpen((open) => !open)}
       />
@@ -2053,6 +2134,14 @@ export function App() {
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
         <Timeline
           projectName={project.name}
+          projectTabs={openProjectTabs}
+          activeProjectTabId={activeProjectTabId}
+          onSelectProjectTab={(id) => {
+            const selectedTab = openProjectTabs.find((tab) => tab.id === id);
+            if (selectedTab) activateProjectTab(selectedTab);
+          }}
+          onCloseProjectTab={handleCloseProjectTab}
+          onCreateProjectTab={handleCreateProjectTab}
           midiDeviceCount={midiDevices.length}
           projectMode={project.projectMode}
           onBackToVS={() => navigateTo('vs')}
@@ -2094,10 +2183,6 @@ export function App() {
           isRecording={isRecording}
           recordingStartTime={recordingStartTime}
           isMetronomeActive={isMetronomeActive}
-          onPlay={handlePlay}
-          onPause={handlePause}
-          onStop={handleStop}
-          onToggleRecord={handleToggleRecord}
           isCountInActive={isCountInEnabled}
           onToggleCountIn={() => setIsCountInEnabled((v) => !v)}
           countInBeat={countInBeat}
@@ -2138,9 +2223,6 @@ export function App() {
           leftPanel={
             layoutMode === 'split-wings' && isMixerOpen ? (
               <div className="h-full w-[260px] flex-shrink-0 border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_-1px_0_0_rgba(255,255,255,0.05)] overflow-hidden flex flex-col ring-1 ring-inset ring-white/5">
-                <div className="h-9 border-b border-white/10 bg-zinc-900/80 px-3 flex items-center text-[10px] font-bold uppercase tracking-[0.26em] text-zinc-300">
-                  Mixer
-                </div>
                 <div className="flex-1 min-h-0 overflow-hidden bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.12),transparent_42%)]">
                   <Mixer
                     tracks={project.tracks}
@@ -2153,6 +2235,16 @@ export function App() {
                     onOpenVI={handleOpenInstrumentRack}
                     onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
                     isMetronomeActive={isMetronomeActive}
+                    currentTime={currentTime}
+                    isPlaying={isPlaying}
+                    isRecording={isRecording}
+                    onPlay={handlePlay}
+                    onPause={handlePause}
+                    onStop={handleStop}
+                    onToggleRecord={handleToggleRecord}
+                    onSkipToStart={handleResetToStart}
+                    onSkipToEnd={() => handleSeek(getProjectEndTime(project))}
+                    compactTransportControls
                   />
                 </div>
               </div>
@@ -2174,6 +2266,16 @@ export function App() {
                     onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
                     isMetronomeActive={isMetronomeActive}
                     masterOnly
+                    showTransportControls={layoutMode === 'vertical-console'}
+                    currentTime={currentTime}
+                    isPlaying={isPlaying}
+                    isRecording={isRecording}
+                    onPlay={handlePlay}
+                    onPause={handlePause}
+                    onStop={handleStop}
+                    onToggleRecord={handleToggleRecord}
+                    onSkipToStart={handleResetToStart}
+                    onSkipToEnd={() => handleSeek(getProjectEndTime(project))}
                   />
                 </div>
               </div>
@@ -2194,6 +2296,15 @@ export function App() {
             onOpenVI={handleOpenInstrumentRack}
             onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
             isMetronomeActive={isMetronomeActive}
+            currentTime={currentTime}
+            isPlaying={isPlaying}
+            isRecording={isRecording}
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onStop={handleStop}
+            onToggleRecord={handleToggleRecord}
+            onSkipToStart={handleResetToStart}
+            onSkipToEnd={() => handleSeek(getProjectEndTime(project))}
           />
         )}
       </div>
@@ -2284,6 +2395,10 @@ export function App() {
       <KeyboardShortcutsModal
         isOpen={isKeyboardShortcutsOpen}
         onClose={() => setIsKeyboardShortcutsOpen(false)}
+      />
+      <AboutUpdatesModal
+        isOpen={isAboutUpdatesOpen}
+        onClose={() => setIsAboutUpdatesOpen(false)}
       />
     </div>
     </>
