@@ -8,7 +8,8 @@ import {
   AudioClip 
 } from '../types/daw';
 import { audioEngine } from './audioEngine';
-import { saveProject, deleteProject, loadUserProjects, storeLocalAudio } from './projectService';
+import { saveProject, deleteProject, loadUserProjects, loadAudioFromStorage, storeLocalAudio } from './projectService';
+import { isDesktopMediaUrl, isTauriDesktop, loadDesktopDocuments, saveDesktopDocument } from './desktopStorage';
 
 const VS_STORAGE_KEY = 'sonority_vs_projects';
 
@@ -83,22 +84,30 @@ export async function saveVSProject(project: VSProject): Promise<void> {
 
   // Garante persistência permanente em IndexedDB para qualquer buffer em memória sem URL persistente
   for (const track of project.tracks) {
+    if (isTauriDesktop() && track.audioUrl && !isDesktopMediaUrl(track.audioUrl)) {
+      const remoteAudio = await loadAudioFromStorage(track.audioUrl);
+      if (remoteAudio) track.audioUrl = await storeLocalAudio(remoteAudio, project.id);
+    }
     const trackBuf = track.audioBuffer || getVSBufferCache(track.id);
     if (trackBuf && (!track.audioUrl || track.audioUrl.startsWith('blob:'))) {
       try {
-        const blob = audioEngine.audioBufferToWavBlob(trackBuf);
-        track.audioUrl = await storeLocalAudio(blob);
+            const blob = audioEngine.audioBufferToWavBlob(trackBuf);
+            track.audioUrl = await storeLocalAudio(blob, project.id);
       } catch (err) {
         console.warn(`[VSProject] Erro ao persistir áudio de ${track.name}:`, err);
       }
     }
     if (track.stems) {
       for (const stem of track.stems) {
+        if (isTauriDesktop() && stem.audioUrl && !isDesktopMediaUrl(stem.audioUrl)) {
+          const remoteAudio = await loadAudioFromStorage(stem.audioUrl);
+          if (remoteAudio) stem.audioUrl = await storeLocalAudio(remoteAudio, project.id);
+        }
         const stemBuf = stem.audioBuffer || getVSBufferCache(stem.id);
         if (stemBuf && (!stem.audioUrl || stem.audioUrl.startsWith('blob:'))) {
           try {
             const blob = audioEngine.audioBufferToWavBlob(stemBuf);
-            stem.audioUrl = await storeLocalAudio(blob);
+            stem.audioUrl = await storeLocalAudio(blob, project.id);
           } catch (err) {
             console.warn(`[VSProject] Erro ao persistir áudio de ${stem.name}:`, err);
           }
@@ -118,6 +127,10 @@ export async function saveVSProject(project: VSProject): Promise<void> {
       stems: t.stems?.map((s) => ({ ...s, audioBuffer: undefined })),
     })),
   };
+
+  if (isTauriDesktop()) {
+    await saveDesktopDocument(project.id, 'vs-project.json', serialized);
+  }
 
   if (idx >= 0) {
     list[idx] = serialized;
@@ -258,7 +271,17 @@ export function convertDAWToVSProject(dawProj: ProjectData): VSProject {
  * 3. Projetos sincronizados na nuvem (Supabase) com projectMode === 'vs'
  */
 export async function loadAllVSProjects(): Promise<VSProject[]> {
-  const localList = getStoredVSProjects();
+  const localProjectsById = new Map(getStoredVSProjects().map((project) => [project.id, project]));
+  if (isTauriDesktop()) {
+    const desktopProjects = await loadDesktopDocuments<VSProject>('vs-project.json');
+    for (const project of desktopProjects) {
+      const existing = localProjectsById.get(project.id);
+      if (!existing || Date.parse(project.updatedAt || '') >= Date.parse(existing.updatedAt || '')) {
+        localProjectsById.set(project.id, project);
+      }
+    }
+  }
+  const localList = [...localProjectsById.values()];
   const localIds = new Set(localList.map((p) => p.id));
 
   // Verifica também o storage local da DAW por projetos com projectMode === 'vs'

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Tv } from 'lucide-react';
 import { telaoSyncService, TelaoSyncState } from '../../services/telaoSyncService';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
+import { useResolvedDesktopVideoUrl } from '../../hooks/useResolvedDesktopVideoUrl';
 
 export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
   const [syncState, setSyncState] = useState<TelaoSyncState | null>(null);
@@ -211,6 +212,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
 
 
   const videoTrack = syncState?.videoTrack;
+  const videoSource = useResolvedDesktopVideoUrl(videoTrack?.url || '');
 
   const hasActiveVideoTrack = Boolean(
     syncState?.videoTrack && 
@@ -241,7 +243,7 @@ export const TelaoView: React.FC<{ onBackToStudio?: () => void }> = () => {
           ) : (
             <video
               ref={videoRef}
-              src={videoTrack.url}
+              src={videoSource}
               className="w-full h-full object-contain pointer-events-none"
               playsInline
               loop={Boolean(videoTrack.isLooping)}

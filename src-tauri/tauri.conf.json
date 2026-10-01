@@ -73,6 +73,10 @@
       }
     },
     "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$DOCUMENT/SonorityDAW/Projects/**"]
+      },
       "csp": null
     },
     "windows": [

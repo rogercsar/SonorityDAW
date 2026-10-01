@@ -1,5 +1,12 @@
 import * as tus from 'tus-js-client';
 import { isSupabaseConfigured, supabase, supabaseAnonKey, supabaseUrl } from './supabase';
+import { isTauriDesktop, storeDesktopMedia } from './desktopStorage';
+
+export async function storeLocalVideo(file: File, projectId = '_library'): Promise<string> {
+  if (!isTauriDesktop()) return URL.createObjectURL(file);
+  const extension = file.name.split('.').pop() || 'mp4';
+  return storeDesktopMedia(file, projectId, 'video', extension);
+}
 
 export async function uploadVideoToStorage(
   file: File,

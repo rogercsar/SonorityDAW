@@ -1,7 +1,8 @@
+import { isTauriDesktop, loadDesktopMedia, storeDesktopMedia } from './desktopStorage';
+
 /**
  * Audio Storage Service
- * Gerenciamento centralizado e persistente de blobs e arquivos de áudio em IndexedDB (local-audio:)
- * com suporte a recuperação transparente em recargas de página e proteção contra expiração de URLs blob:.
+ * Persistência de áudio em arquivos do projeto no desktop e IndexedDB na versão web.
  */
 
 const LOCAL_AUDIO_DB = 'sonority_audio';
@@ -35,9 +36,13 @@ export function openLocalAudioDatabase(): Promise<IDBDatabase> {
 }
 
 /**
- * Armazena um Blob ou File de áudio permanentemente no IndexedDB e retorna uma URI local persistente.
+ * Armazena um Blob ou File em uma URI local persistente.
  */
-export async function storeLocalAudio(file: Blob): Promise<string> {
+export async function storeLocalAudio(file: Blob, projectId = '_library', extension = 'wav'): Promise<string> {
+  if (isTauriDesktop()) {
+    return storeDesktopMedia(file, projectId, 'audio', extension);
+  }
+
   const key = `audio-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const db = await openLocalAudioDatabase();
   return new Promise<string>((resolve, reject) => {
@@ -60,6 +65,10 @@ export async function storeLocalAudio(file: Blob): Promise<string> {
  */
 export async function loadAudioFromStorage(audioUrl: string): Promise<Blob | null> {
   if (!audioUrl || typeof audioUrl !== 'string') return null;
+
+  if (audioUrl.startsWith('desktop-audio:')) {
+    return loadDesktopMedia(audioUrl);
+  }
 
   if (audioUrl.startsWith(LOCAL_AUDIO_PREFIX)) {
     const key = audioUrl.slice(LOCAL_AUDIO_PREFIX.length);
@@ -89,5 +98,5 @@ export async function loadAudioFromStorage(audioUrl: string): Promise<Blob | nul
 }
 
 export function isLocalAudioUrl(url?: string): boolean {
-  return Boolean(url && url.startsWith(LOCAL_AUDIO_PREFIX));
+  return Boolean(url && (url.startsWith(LOCAL_AUDIO_PREFIX) || url.startsWith('desktop-audio:')));
 }

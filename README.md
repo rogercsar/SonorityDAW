@@ -24,7 +24,7 @@
   - Monitor visual de notas musicais em tempo real e seletor `MIDIControllerSelector` no painel de configurações.
 - **Timeline Multitrack**:
   - Geração de *waveforms* em tempo real com Canvas de alta resolução.
-  - Importação de arquivos de áudio (.wav / .mp3) com persistência no Supabase Storage.
+  - Importação de arquivos de áudio (.wav / .mp3) com persistência local no desktop e suporte a armazenamento em nuvem na versão web.
   - Ferramenta de corte (**Split**) e movimentação livre de blocos (arraste horizontal no tempo).
 - **Console de Mixagem (Mixer)**:
   - Faders verticais de volume por canal com mostrador em dB.
@@ -125,7 +125,7 @@ Acesse a aplicação em `http://localhost:3000`.
   VITE_PUBLIC_APP_URL=https://seu-dominio-publico
    ```
   O upload de vídeos compartilháveis exige usuário autenticado. `VITE_PUBLIC_APP_URL` define a origem dos links públicos copiados para o telão.
-> *Nota: Caso execute sem configurar o `.env`, o aplicativo entra automaticamente no **Modo Studio Local (Offline Ready)**, persistindo seus projetos e presets no LocalStorage e memória.*
+> *Nota: Na versão web, sem `.env`, o aplicativo usa o armazenamento local do navegador. No instalador desktop, projetos e mídias ficam em `Documentos/SonorityDAW/Projects/<id-do-projeto>`; cada pasta contém o manifesto do projeto e as subpastas `Media/Audio` e `Media/Video`. A importação local não exige conexão com o Supabase. Compartilhamento de vídeo por link e uploads explícitos continuam dependendo do Supabase.*
 
 ---
 

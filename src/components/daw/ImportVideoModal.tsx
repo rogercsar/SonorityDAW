@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { VideoTrackData } from '../../types/daw';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
-import { uploadVideoToStorage } from '../../services/videoStorageService';
+import { storeLocalVideo, uploadVideoToStorage } from '../../services/videoStorageService';
 import { isSupabaseConfigured } from '../../services/supabase';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 
@@ -25,6 +25,7 @@ export const YoutubeIcon: React.FC<{ size?: number; className?: string }> = ({ s
 
 interface ImportVideoModalProps {
   isOpen: boolean;
+  projectId?: string;
   onClose: () => void;
   onImport: (videoTrack: VideoTrackData) => void;
   currentVideoTrack?: VideoTrackData;
@@ -32,6 +33,7 @@ interface ImportVideoModalProps {
 
 export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
   isOpen,
+  projectId,
   onClose,
   onImport,
   currentVideoTrack,
@@ -183,6 +185,16 @@ export const ImportVideoModal: React.FC<ImportVideoModalProps> = ({
           return;
         } finally {
           setIsUploadingToCloud(false);
+        }
+      }
+
+      if (!shareByLink && selectedFile) {
+        try {
+          finalUrl = await storeLocalVideo(selectedFile, projectId);
+        } catch (err) {
+          console.error('[ImportVideoModal] Falha ao salvar vídeo local:', err);
+          setErrorMsg(err instanceof Error ? err.message : 'Falha ao salvar o vídeo no computador.');
+          return;
         }
       }
 

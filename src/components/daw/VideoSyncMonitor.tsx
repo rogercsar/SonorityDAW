@@ -24,6 +24,7 @@ import { videoSyncEngine, VideoSyncStatus } from '../../services/videoSyncEngine
 import { audioEngine } from '../../services/audioEngine';
 import { YoutubeIcon } from './ImportVideoModal';
 import { TelaoModal } from './TelaoModal';
+import { useResolvedDesktopVideoUrl } from '../../hooks/useResolvedDesktopVideoUrl';
 
 interface VideoSyncMonitorProps {
   videoTrack: VideoTrackData;
@@ -102,6 +103,7 @@ export const VideoSyncMonitor: React.FC<VideoSyncMonitorProps> = ({
   });
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoSource = useResolvedDesktopVideoUrl(videoTrack.url);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
 
@@ -464,7 +466,7 @@ export const VideoSyncMonitor: React.FC<VideoSyncMonitorProps> = ({
           ) : (
             <video
               ref={videoRef}
-              src={videoTrack.url}
+              src={videoSource}
               className="w-full h-full object-contain pointer-events-none"
               playsInline
               loop={Boolean(videoTrack.isLooping)}

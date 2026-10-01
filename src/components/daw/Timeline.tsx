@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
-import { uploadAudioToStorage } from '../../services/projectService';
+import { storeProjectAudio } from '../../services/projectService';
 import { useDialog } from '../../context/DialogContext';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { TrackContextMenu, ContextMenuPosition } from './TrackContextMenu';
@@ -67,6 +67,7 @@ export type TimelineVisualItem =
   | { type: 'track'; track: AudioTrack; group?: GroupInfo; isInGroup: boolean };
 
 interface TimelineProps {
+  projectId?: string;
   tracks: AudioTrack[];
   markers?: TimelineMarker[];
   onUpdateMarkers?: (markers: TimelineMarker[]) => void;
@@ -169,6 +170,7 @@ const MetronomeIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-
 
 
 export const Timeline: React.FC<TimelineProps> = ({
+  projectId,
   tracks,
   markers: propMarkers = [],
   onUpdateMarkers,
@@ -2450,7 +2452,7 @@ function sliceAudioBuffer(
   const processAudioFile = async (file: File, trackId: string) => {
     try {
       const { buffer, peaks } = await audioEngine.decodeAudioFile(file);
-      const storageUrl = await uploadAudioToStorage(file, file.name);
+      const storageUrl = await storeProjectAudio(file, file.name, projectId || '_library');
 
       const track = tracks.find((t) => t.id === trackId);
       if (!track) return;
@@ -4127,6 +4129,7 @@ function sliceAudioBuffer(
       {/* Video Import Modal */}
       <ImportVideoModal
         isOpen={isVideoModalOpen}
+        projectId={projectId}
         onClose={() => {
           setIsVideoModalOpen(false);
           setEditingVideoTrack(null);

@@ -2,6 +2,7 @@ import { ProjectData, AudioTrack, AudioClip } from '../types/daw';
 import { retryWithBackoff, getErrorMessage } from '../utils/retry';
 import { supabase, isSupabaseConfigured, getSupabaseStatus } from './supabase';
 import { audioEngine } from './audioEngine';
+import { deleteDesktopProject, isDesktopMediaUrl, isTauriDesktop, loadDesktopDocuments, saveDesktopDocument } from './desktopStorage';
 
 import { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl, LOCAL_AUDIO_PREFIX } from './audioStorage';
 export { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl };
@@ -257,6 +258,7 @@ function serializeProject(project: ProjectData): ProjectData {
         ...c,
         audioBuffer: undefined,
       })),
+      takes: t.takes?.map((take) => take.map((clip) => ({ ...clip, audioBuffer: undefined }))),
     })),
   };
 }
@@ -275,6 +277,31 @@ export function getStoredLocalProjects(): ProjectData[] {
   } catch {
     return [];
   }
+}
+
+async function loadLocalProjects(): Promise<ProjectData[]> {
+  const browserProjects = getStoredLocalProjects();
+  if (!isTauriDesktop()) return browserProjects;
+
+  const desktopProjects = await loadDesktopDocuments<ProjectData>('project.json');
+  const projectsById = new Map(desktopProjects.map((project) => [project.id, project]));
+
+  for (const browserProject of browserProjects) {
+    const desktopProject = projectsById.get(browserProject.id);
+    if (!desktopProject) {
+      projectsById.set(browserProject.id, browserProject);
+      await saveDesktopDocument(browserProject.id, 'project.json', browserProject);
+    } else if (Date.parse(browserProject.updatedAt || '') > Date.parse(desktopProject.updatedAt || '')) {
+      projectsById.set(browserProject.id, browserProject);
+      await saveDesktopDocument(browserProject.id, 'project.json', browserProject);
+    }
+  }
+
+  const projects = [...projectsById.values()].sort(
+    (a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || '')
+  );
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(projects));
+  return projects;
 }
 
 function storeLocalProject(project: ProjectData): void {
@@ -349,22 +376,24 @@ function isMissingProjectDataColumnError(err: any): boolean {
 
 // ─── Supabase – Projects ──────────────────────────────────────────────────────
 
-/** Save project to both localStorage (immediate) and Supabase JSONB (remote) */
+/** Save projects to the native desktop folder or localStorage plus Supabase in the web app. */
 export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string; warning?: string; localOnly?: boolean }> {
   try {
-    // 0. Garante persistência permanente em IndexedDB para qualquer clip com áudio em memória sem URL persistente
+    // Persist local audio for both the main lanes and alternate takes.
     if (project.tracks && Array.isArray(project.tracks)) {
       for (const track of project.tracks) {
-        if (track.clips && Array.isArray(track.clips)) {
-          for (const clip of track.clips) {
-            if (clip.audioBuffer && (!clip.audioUrl || clip.audioUrl.startsWith('blob:'))) {
-              try {
-                const blob = audioEngine.audioBufferToWavBlob(clip.audioBuffer);
-                clip.audioUrl = await storeLocalAudio(blob);
-              } catch (e) {
-                console.warn(`[ProjectService] Erro ao persistir áudio do clip ${clip.name}:`, e);
-              }
+        const clips = [...(track.clips || []), ...(track.takes || []).flat()];
+        for (const clip of clips) {
+          try {
+            if (isTauriDesktop() && clip.audioUrl && !isDesktopMediaUrl(clip.audioUrl)) {
+              const remoteAudio = await loadAudioFromStorage(clip.audioUrl);
+              if (remoteAudio) clip.audioUrl = await storeLocalAudio(remoteAudio, project.id);
+            } else if (clip.audioBuffer && (!clip.audioUrl || clip.audioUrl.startsWith('blob:'))) {
+              const blob = audioEngine.audioBufferToWavBlob(clip.audioBuffer);
+              clip.audioUrl = await storeLocalAudio(blob, project.id);
             }
+          } catch (error) {
+            console.warn(`[ProjectService] Erro ao persistir áudio do clip ${clip.name}:`, error);
           }
         }
       }
@@ -372,6 +401,11 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
 
     // 1. Always write local copy first (fast, offline-safe)
     storeLocalProject(project);
+
+    if (isTauriDesktop()) {
+      await saveDesktopDocument(project.id, 'project.json', serializeProject(project));
+      return { success: true, localOnly: true };
+    }
 
     // 2. Sync full project JSON to Supabase with retry + graceful local fallback
     const supabaseStatus = getSupabaseStatus();
@@ -503,8 +537,9 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
  * Falls back to localStorage if Supabase is not configured or user not logged in.
  */
 export async function loadUserProjects(): Promise<ProjectData[]> {
+  const localProjects = await loadLocalProjects();
   if (!isSupabaseConfigured) {
-    return getStoredLocalProjects();
+    return localProjects;
   }
 
   try {
@@ -518,7 +553,7 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
     });
 
     if (!user) {
-      return getStoredLocalProjects();
+      return localProjects;
     }
 
     // 1. Try querying with project_data if not known to be missing
@@ -539,7 +574,6 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
       if (!error && data && data.length > 0) {
         hasProjectDataColumn = true;
         const remoteProjects: ProjectData[] = [];
-        const localProjects = getStoredLocalProjects();
         const localProjectsById = new Map(localProjects.map((project) => [project.id, project]));
 
         for (const row of data) {
@@ -602,7 +636,6 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
       });
 
       if (!error && data && data.length > 0) {
-        const localProjects = getStoredLocalProjects();
         const localMap = new Map(localProjects.map((p) => [p.id, p]));
 
         const merged: ProjectData[] = [];
@@ -650,7 +683,7 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
     console.warn('[Supabase] loadUserProjects fallback para local:', error);
   }
 
-  return getStoredLocalProjects();
+  return localProjects;
 }
 
 /** Delete project from localStorage and Supabase */
@@ -670,6 +703,14 @@ export async function deleteProject(id?: string): Promise<boolean> {
       return true;
     });
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localProjects));
+
+    if (isTauriDesktop() && target) {
+      try {
+        await deleteDesktopProject(target);
+      } catch (error) {
+        console.warn('[DesktopStorage] Erro ao remover pasta do projeto:', error);
+      }
+    }
 
     if (isSupabaseConfigured) {
       try {
@@ -691,6 +732,20 @@ export async function deleteProject(id?: string): Promise<boolean> {
     console.warn('[deleteProject] Erro ao deletar:', err);
     return false;
   }
+}
+
+/** Store project audio locally in desktop builds and use the existing web upload elsewhere. */
+export async function storeProjectAudio(file: Blob, fileName: string, projectId: string): Promise<string | null> {
+  if (isTauriDesktop()) {
+    try {
+      const extension = fileName.split('.').pop() || 'wav';
+      return await storeLocalAudio(file, projectId, extension);
+    } catch (error) {
+      console.warn('[Audio] Falha ao salvar áudio no desktop:', error);
+      return null;
+    }
+  }
+  return uploadAudioToStorage(file, fileName);
 }
 
 /** Upload audio file to Supabase Storage (user-namespaced path for RLS) */

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType, VideoTrackData } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
-import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, uploadAudioToStorage, loadAudioFromStorage } from './services/projectService';
+import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage } from './services/projectService';
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
@@ -919,7 +919,7 @@ export function App() {
         const peaks = audioEngine.extractPeaks(buffer);
         const clipId = `clip-rec-${Date.now()}`;
         const audioUrl = blob?.size
-          ? await uploadAudioToStorage(blob, `${clipId}.wav`)
+          ? await storeProjectAudio(blob, `${clipId}.wav`, project.id)
           : undefined;
         const now = new Date();
         const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
@@ -2133,6 +2133,7 @@ export function App() {
       {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
         <Timeline
+          projectId={project.id}
           projectName={project.name}
           projectTabs={openProjectTabs}
           activeProjectTabId={activeProjectTabId}
