@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType, VideoTrackData } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
@@ -6,37 +6,37 @@ import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserPro
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 
-
 // Pages
-import { LandingPage } from './components/landing/LandingPage';
-import { DashboardPage } from './components/dashboard/DashboardPage';
-import { VSProjectsPage } from './components/vs/VSProjectsPage';
-import { RecordingProjectsPage } from './components/recording/RecordingProjectsPage';
+const LandingPage = lazy(() => import('./components/landing/LandingPage').then((module) => ({ default: module.LandingPage })));
+const DashboardPage = lazy(() => import('./components/dashboard/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const VSProjectsPage = lazy(() => import('./components/vs/VSProjectsPage').then((module) => ({ default: module.VSProjectsPage })));
+const RecordingProjectsPage = lazy(() => import('./components/recording/RecordingProjectsPage').then((module) => ({ default: module.RecordingProjectsPage })));
 
 // DAW Studio Components
-import { Toolbar, LayoutMode } from './components/daw/Toolbar';
-import { Timeline } from './components/daw/Timeline';
-import { Mixer } from './components/daw/Mixer';
-import { PluginRack } from './components/plugins/PluginRack';
-import { AIMasterModal } from './components/ai/AIMasterModal';
-import { ExportModal } from './components/export/ExportModal';
-import { AudioSettingsModal } from './components/settings/AudioSettingsModal';
-import { MedusaRouterModal } from './components/daw/MedusaRouterModal';
-import { AuthModal } from './components/auth/AuthModal';
-import { CountInOverlay } from './components/daw/CountInOverlay';
-import { KeyboardShortcutsModal } from './components/daw/KeyboardShortcutsModal';
-import { ProfileView } from './components/profile/ProfileView';
+import type { LayoutMode } from './components/daw/Toolbar';
+const Toolbar = lazy(() => import('./components/daw/Toolbar').then((module) => ({ default: module.Toolbar })));
+const Timeline = lazy(() => import('./components/daw/Timeline').then((module) => ({ default: module.Timeline })));
+const Mixer = lazy(() => import('./components/daw/Mixer').then((module) => ({ default: module.Mixer })));
+const PluginRack = lazy(() => import('./components/plugins/PluginRack').then((module) => ({ default: module.PluginRack })));
+const AIMasterModal = lazy(() => import('./components/ai/AIMasterModal').then((module) => ({ default: module.AIMasterModal })));
+const ExportModal = lazy(() => import('./components/export/ExportModal').then((module) => ({ default: module.ExportModal })));
+const AudioSettingsModal = lazy(() => import('./components/settings/AudioSettingsModal').then((module) => ({ default: module.AudioSettingsModal })));
+const MedusaRouterModal = lazy(() => import('./components/daw/MedusaRouterModal').then((module) => ({ default: module.MedusaRouterModal })));
+const AuthModal = lazy(() => import('./components/auth/AuthModal').then((module) => ({ default: module.AuthModal })));
+const CountInOverlay = lazy(() => import('./components/daw/CountInOverlay').then((module) => ({ default: module.CountInOverlay })));
+const KeyboardShortcutsModal = lazy(() => import('./components/daw/KeyboardShortcutsModal').then((module) => ({ default: module.KeyboardShortcutsModal })));
+const ProfileView = lazy(() => import('./components/profile/ProfileView').then((module) => ({ default: module.ProfileView })));
 import { useMIDI, midiService } from './hooks/useMIDI';
 import { useEscapeKey } from './hooks/useEscapeKey';
 import { useDialog } from './context/DialogContext';
 import { virtualInstrumentEngine, VI_PRESETS, convertUserInstrumentToPreset } from './services/virtualInstrumentEngine';
 import { userInstrumentsService } from './services/userInstrumentsService';
-import { VirtualInstrumentRack } from './components/instruments/VirtualInstrumentRack';
-import { CompanionScannerModal } from './components/instruments/CompanionScannerModal';
+const VirtualInstrumentRack = lazy(() => import('./components/instruments/VirtualInstrumentRack').then((module) => ({ default: module.VirtualInstrumentRack })));
+const CompanionScannerModal = lazy(() => import('./components/instruments/CompanionScannerModal').then((module) => ({ default: module.CompanionScannerModal })));
 import { companionService } from './services/companionService';
 import { ScannedPluginItem } from './types/companion';
-import { MenuBar } from './components/daw/MenuBar';
-import { TelaoView } from './components/daw/TelaoView';
+const MenuBar = lazy(() => import('./components/daw/MenuBar').then((module) => ({ default: module.MenuBar })));
+const TelaoView = lazy(() => import('./components/daw/TelaoView').then((module) => ({ default: module.TelaoView })));
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile' | 'telao';
@@ -319,7 +319,18 @@ export function App() {
   // ─── Project State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState<ProjectData>(() => getInitialProject());
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
+  const [asyncStatus, setAsyncStatus] = useState<{ kind: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
   const projectRef = useRef(project);
+
+  useEffect(() => {
+    if (!asyncStatus) return;
+
+    const timeout = window.setTimeout(() => {
+      setAsyncStatus(null);
+    }, asyncStatus.kind === 'error' ? 5000 : 3500);
+
+    return () => window.clearTimeout(timeout);
+  }, [asyncStatus]);
   projectRef.current = project;
 
   // ─── DAW Playback ─────────────────────────────────────────────────────────────
@@ -329,6 +340,13 @@ export function App() {
   const recordingStartTimeRef = useRef<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isMetronomeActive, setIsMetronomeActive] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = audioEngine.addTimeUpdateListener((time) => {
+      setCurrentTime(time);
+    });
+    return unsubscribe;
+  }, []);
 
   // ─── Count-in (Contagem Regressiva Pré-Gravação) ──────────────────────────────
   const [isCountInEnabled, setIsCountInEnabled] = useState(true);
@@ -378,25 +396,30 @@ export function App() {
 
   // ─── Settings ────────────────────────────────────────────────────────────────
   const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>(() => {
-    const savedTheme = localStorage.getItem('sonority_theme') as any;
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('sonority_audio_settings') : null;
+    const saved = raw ? JSON.parse(raw) : null;
+    const savedTheme = saved?.theme || localStorage.getItem('sonority_theme');
+
     return {
-      sampleRate: 48000,
-      bufferSize: 512,
-      inputDeviceId: 'default',
-      outputDeviceId: 'default',
+      sampleRate: Number(saved?.sampleRate) || 48000,
+      bufferSize: Number(saved?.bufferSize) || 512,
+      inputDeviceId: saved?.inputDeviceId || 'default',
+      outputDeviceId: saved?.outputDeviceId || 'default',
       theme: ['dark', 'midnight', 'cyberpunk', 'light'].includes(savedTheme) ? savedTheme : 'dark',
     };
   });
 
   useEffect(() => {
-    if (audioSettings.theme) {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('sonority_audio_settings', JSON.stringify(audioSettings));
       localStorage.setItem('sonority_theme', audioSettings.theme);
-      document.documentElement.classList.remove('theme-light', 'theme-midnight', 'theme-cyberpunk');
-      if (audioSettings.theme !== 'dark') {
-        document.documentElement.classList.add(`theme-${audioSettings.theme}`);
-      }
     }
-  }, [audioSettings.theme]);
+
+    document.documentElement.classList.remove('theme-light', 'theme-midnight', 'theme-cyberpunk');
+    if (audioSettings.theme !== 'dark') {
+      document.documentElement.classList.add(`theme-${audioSettings.theme}`);
+    }
+  }, [audioSettings]);
 
   // ─── Modals ───────────────────────────────────────────────────────────────────
   const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
@@ -480,11 +503,7 @@ export function App() {
 
       targetTracks.forEach(async (track) => {
         // 1. Verificação de correspondência de dispositivo MIDI
-        const targetDevice = track.midiInputDeviceId || 'all';
-        const isDeviceMatch =
-          targetDevice === 'all'
-            ? true
-            : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
+        const isDeviceMatch = midiService.deviceMatchesTrack(track.midiInputDeviceId, deviceId);
 
         if (!isDeviceMatch) return;
 
@@ -509,7 +528,17 @@ export function App() {
           return;
         }
 
-        // Se a faixa possui preset ou instrumento, carrega assincronamente e toca imediatamente
+        // Fallback imediato via sintetizador polifônico do AudioEngine para latência zero
+        const presetId = (track.viPresetId || '').toLowerCase();
+        const fallbackInstrument = track.instrument ||
+          (presetId.includes('bass') ? 'bass' : presetId.includes('piano') ? 'piano' :
+            presetId.includes('drum') ? 'drums' : presetId.includes('pad') ? 'pad' :
+            presetId.includes('organ') || presetId.includes('org') ? 'organ' :
+            presetId.includes('string') || presetId.includes('corda') ? 'strings' :
+            presetId.includes('guitar') || presetId.includes('viol') ? 'guitar' : 'synth');
+        audioEngine.playMidiNoteOn(note, velocity, track.id, fallbackInstrument);
+
+        // Se a faixa possui preset ou instrumento, carrega assincronamente em segundo plano sem bloquear a resposta do teclado
         if (track.viPresetId) {
           let preset = VI_PRESETS.find((p) => p.id === track.viPresetId);
           if (!preset) {
@@ -522,16 +551,6 @@ export function App() {
             }).catch(() => {});
           }
         }
-
-        // Fallback imediato via sintetizador polifônico do AudioEngine para latência zero
-        const presetId = (track.viPresetId || '').toLowerCase();
-        const fallbackInstrument = track.instrument ||
-          (presetId.includes('bass') ? 'bass' : presetId.includes('piano') ? 'piano' :
-            presetId.includes('drum') ? 'drums' : presetId.includes('pad') ? 'pad' :
-            presetId.includes('organ') || presetId.includes('org') ? 'organ' :
-            presetId.includes('string') || presetId.includes('corda') ? 'strings' :
-            presetId.includes('guitar') || presetId.includes('viol') ? 'guitar' : 'synth');
-        audioEngine.playMidiNoteOn(note, velocity, track.id, fallbackInstrument);
       });
     },
     [project.tracks, activeVITrack, selectedTrackId]
@@ -566,11 +585,7 @@ export function App() {
       }
 
       targetTracks.forEach((track) => {
-        const targetDevice = track.midiInputDeviceId || 'all';
-        const isDeviceMatch =
-          targetDevice === 'all'
-            ? true
-            : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
+        const isDeviceMatch = midiService.deviceMatchesTrack(track.midiInputDeviceId, deviceId);
 
         if (!isDeviceMatch) return;
 
@@ -604,11 +619,7 @@ export function App() {
       }
 
       targetTracks.forEach((track) => {
-        const targetDevice = track.midiInputDeviceId || 'all';
-        const isDeviceMatch =
-          targetDevice === 'all'
-            ? true
-            : Boolean(deviceId) && deviceId !== 'all' && targetDevice === deviceId;
+        const isDeviceMatch = midiService.deviceMatchesTrack(track.midiInputDeviceId, deviceId);
 
         if (!isDeviceMatch) return;
 
@@ -886,23 +897,25 @@ export function App() {
 
   const handlePause = useCallback(async () => {
     cancelCountIn();
-    if (isRecordingRef.current) {
-      await stopAndSaveRecording();
-    }
     videoSyncEngine.onDAWPause();
     audioEngine.pause();
     setIsPlaying(false);
+
+    if (isRecordingRef.current) {
+      void stopAndSaveRecording();
+    }
   }, [cancelCountIn, stopAndSaveRecording]);
 
   const handleStop = useCallback(async () => {
     cancelCountIn();
-    if (isRecordingRef.current) {
-      await stopAndSaveRecording();
-    }
     videoSyncEngine.onDAWStop();
     audioEngine.stop();
     setIsPlaying(false);
     setCurrentTime(0);
+
+    if (isRecordingRef.current) {
+      void stopAndSaveRecording();
+    }
   }, [cancelCountIn, stopAndSaveRecording]);
 
   // Always stop audio when navigating away from studio
@@ -928,6 +941,11 @@ export function App() {
     },
     [project.tracks, isPlaying]
   );
+
+  const handleResetToStart = useCallback(() => {
+    handleSeek(0);
+    setCurrentTime(0);
+  }, [handleSeek]);
 
   const handleToggleMetronome = () => {
     setIsMetronomeActive(audioEngine.toggleMetronome());
@@ -1301,13 +1319,27 @@ export function App() {
   // ─── Project Save/Load ────────────────────────────────────────────────────────
   const handleSaveProject = useCallback(async () => {
     localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, project.id);
+    setAsyncStatus({ kind: 'info', message: 'Salvando projeto…' });
+
     const res = await saveProject(project);
     if (res.error) {
       console.warn('[Save] Aviso ao salvar:', res.error);
+      setAsyncStatus({ kind: 'error', message: res.error });
+      showAlert('Erro ao salvar projeto', res.error, 'error');
+    } else if (res.warning) {
+      setAsyncStatus({ kind: 'warning', message: res.warning });
+      showAlert('Salvo localmente', res.warning, 'warning');
+    } else {
+      setAsyncStatus({ kind: 'success', message: 'Projeto salvo com sucesso.' });
     }
-    const updated = await loadUserProjects();
-    setSavedProjectsList(updated.length > 0 ? updated : [project]);
-  }, [project]);
+
+    try {
+      const updated = await loadUserProjects();
+      setSavedProjectsList(updated.length > 0 ? updated : [project]);
+    } catch (err) {
+      console.warn('[Save] Falha ao recarregar projetos:', err);
+    }
+  }, [project, showAlert]);
 
   // ─── Keyboard shortcuts (Spacebar, Ctrl+Z, Ctrl+Y, Ctrl+S, R, M, S, Esc, Home, End, Ctrl+M) ──
   useEffect(() => {
@@ -1384,11 +1416,11 @@ export function App() {
           e.preventDefault();
           handleStop();
         }
-      } else if (e.key === 'Home') {
+      } else if (e.key === 'Home' || e.code === 'Home') {
         // Home = Return to start (time = 0)
         e.preventDefault();
-        handleSeek(0);
-      } else if (e.key === 'End') {
+        handleResetToStart();
+      } else if (e.key === 'End' || e.code === 'End') {
         // End = Go to end of timeline / last clip
         e.preventDefault();
         const maxEnd = project.tracks.reduce((max, track) => {
@@ -1605,47 +1637,95 @@ export function App() {
 
   // ─── Routing ──────────────────────────────────────────────────────────────────
 
+  const appFallback = (
+    <div className="flex min-h-screen items-center justify-center bg-neutral-950 text-neutral-200">
+      <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/80 px-4 py-3 text-xs font-medium text-zinc-100 shadow-lg">
+        <span className="inline-flex h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+        Carregando estrutura da aplicação…
+      </div>
+    </div>
+  );
+
+  const renderAsyncStatus = asyncStatus ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`fixed right-4 top-4 z-[1000] flex max-w-sm items-center gap-2 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur transition-all duration-200 ${
+        asyncStatus.kind === 'success'
+          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+          : asyncStatus.kind === 'warning'
+            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+            : asyncStatus.kind === 'error'
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              : 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200'
+      }`}
+    >
+      <span
+        className={`h-2.5 w-2.5 rounded-full ${
+          asyncStatus.kind === 'success'
+            ? 'bg-emerald-400'
+            : asyncStatus.kind === 'warning'
+              ? 'bg-amber-400'
+              : asyncStatus.kind === 'error'
+                ? 'bg-rose-400'
+                : 'bg-indigo-400 animate-pulse'
+        }`}
+      />
+      <span>{asyncStatus.message}</span>
+    </div>
+  ) : null;
+
   // Landing Page (Exibida apenas na versão Web do navegador; no Desktop vai direto para o Login/Dashboard)
   if (currentView === 'landing') {
     if (isDesktop) {
       return (
         <>
-          <DashboardPage
-            user={user}
-            onSelectMode={(mode) => navigateTo(mode)}
-            onLogout={handleLogout}
-            onGoHome={() => navigateTo('dashboard')}
-            onOpenProfile={() => navigateTo('profile')}
-          />
-          <AuthModal
-            isOpen={!user || authModalConfig.isOpen}
-            initialMode={authModalConfig.mode}
-            onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
-            onSuccess={handleLoginSuccess}
-          />
+          {renderAsyncStatus}
+          <Suspense fallback={appFallback}>
+            <DashboardPage
+              user={user}
+              onSelectMode={(mode) => navigateTo(mode)}
+              onLogout={handleLogout}
+              onGoHome={() => navigateTo('dashboard')}
+              onOpenProfile={() => navigateTo('profile')}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <AuthModal
+              isOpen={!user || authModalConfig.isOpen}
+              initialMode={authModalConfig.mode}
+              onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+              onSuccess={handleLoginSuccess}
+            />
+          </Suspense>
         </>
       );
     }
 
     return (
       <>
-        <LandingPage
-          onOpenStudio={() => {
-            if (user) {
-              setCurrentView('dashboard');
-            } else {
-              setAuthModalConfig({ isOpen: true, mode: 'login' });
-            }
-          }}
-          onOpenAuth={(mode) => setAuthModalConfig({ isOpen: true, mode })}
-          user={user}
-        />
-        <AuthModal
-          isOpen={authModalConfig.isOpen}
-          initialMode={authModalConfig.mode}
-          onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
-          onSuccess={handleLoginSuccess}
-        />
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <LandingPage
+            onOpenStudio={() => {
+              if (user) {
+                setCurrentView('dashboard');
+              } else {
+                setAuthModalConfig({ isOpen: true, mode: 'login' });
+              }
+            }}
+            onOpenAuth={(mode) => setAuthModalConfig({ isOpen: true, mode })}
+            user={user}
+          />
+        </Suspense>
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={authModalConfig.isOpen}
+            initialMode={authModalConfig.mode}
+            onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+            onSuccess={handleLoginSuccess}
+          />
+        </Suspense>
       </>
     );
   }
@@ -1654,19 +1734,24 @@ export function App() {
   if (currentView === 'dashboard') {
     return (
       <>
-        <DashboardPage
-          user={user}
-          onSelectMode={(mode) => navigateTo(mode)}
-          onLogout={handleLogout}
-          onGoHome={() => navigateTo(isDesktop ? 'dashboard' : 'landing')}
-          onOpenProfile={() => navigateTo('profile')}
-        />
-        <AuthModal
-          isOpen={authModalConfig.isOpen || Boolean(isDesktop && !user)}
-          initialMode={authModalConfig.mode}
-          onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
-          onSuccess={handleLoginSuccess}
-        />
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <DashboardPage
+            user={user}
+            onSelectMode={(mode) => navigateTo(mode)}
+            onLogout={handleLogout}
+            onGoHome={() => navigateTo(isDesktop ? 'dashboard' : 'landing')}
+            onOpenProfile={() => navigateTo('profile')}
+          />
+        </Suspense>
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={authModalConfig.isOpen || Boolean(isDesktop && !user)}
+            initialMode={authModalConfig.mode}
+            onClose={() => setAuthModalConfig({ isOpen: false, mode: 'login' })}
+            onSuccess={handleLoginSuccess}
+          />
+        </Suspense>
       </>
     );
   }
@@ -1674,125 +1759,143 @@ export function App() {
   // VS Projects
   if (currentView === 'vs') {
     return (
-      <VSProjectsPage
-        onBack={() => navigateTo('dashboard')}
-        onOpenProjectInDAW={handleOpenVSProjectInDAW}
-      />
+      <>
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <VSProjectsPage
+            onBack={() => navigateTo('dashboard')}
+            onOpenProjectInDAW={handleOpenVSProjectInDAW}
+          />
+        </Suspense>
+      </>
     );
   }
 
   // Recording Projects
   if (currentView === 'recording') {
     return (
-      <RecordingProjectsPage
-        onBack={() => navigateTo('dashboard')}
-        onOpenProject={(p) => {
-          handleOpenProjectFromList(p);
-        }}
-      />
+      <>
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <RecordingProjectsPage
+            onBack={() => navigateTo('dashboard')}
+            onOpenProject={(p) => {
+              handleOpenProjectFromList(p);
+            }}
+          />
+        </Suspense>
+      </>
     );
   }
 
   // Telão / Segunda Tela / Projetor
   if (currentView === 'telao') {
     return (
-      <TelaoView
-        onBackToStudio={() => {
-          try {
-            const url = new URL(window.location.href);
-            url.searchParams.delete('view');
-            window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
-          } catch {}
-          setCurrentView('studio');
-        }}
-      />
+      <>
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <TelaoView
+            onBackToStudio={() => {
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('view');
+                window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
+              } catch {}
+              setCurrentView('studio');
+            }}
+          />
+        </Suspense>
+      </>
     );
   }
 
   // User Profile
   if (currentView === 'profile') {
     return (
-      <ProfileView
-        user={user}
-        projects={savedProjectsList.filter(p => p.projectMode !== 'vs')}
-        onOpenProject={handleOpenProjectFromList}
-        onCreateNewProject={() => {
-          handleStop();
-          const newProj: ProjectData = {
-            id: `proj-${Date.now()}`,
-            name: `Projeto Sem Título ${savedProjectsList.length + 1}`,
-            bpm: 120,
-            timeSignature: '4/4',
-            duration: 32,
-            projectMode: 'recording',
-            tracks: [
-              {
-                id: `track-${Date.now()}-1`,
-                name: 'Pista de Áudio 1',
-                color: '#6366f1',
-                volume: 1.0,
-                pan: 0,
-                isMuted: false,
-                isSoloed: false,
-                isArmed: false,
-                clips: [],
-                plugins: {
-                  eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },
-                  compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
-                  delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
-                  delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
-                  distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
-                  flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
-                  limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
-                },
-              },
-            ],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          setProject(newProj);
-          setCurrentView('studio');
-        }}
-        onDeleteProject={handleDeleteProjectFromList}
-        onRenameProject={handleRenameProjectFromList}
-        onBackToStudio={() => setCurrentView('studio')}
-        onLogout={handleLogout}
-        onUpdateUserName={async (newName) => {
-          // Merge updated name into the user object stored in React state + localStorage
-          setUser((prev: any) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              user_metadata: {
-                ...(prev.user_metadata || {}),
-                full_name: newName,
-                name: newName,
-              },
-            };
-            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
-            return updated;
-          });
+      <>
+        {renderAsyncStatus}
+        <Suspense fallback={appFallback}>
+          <ProfileView
+            user={user}
+            projects={savedProjectsList.filter(p => p.projectMode !== 'vs')}
+            onOpenProject={handleOpenProjectFromList}
+            onCreateNewProject={() => {
+              handleStop();
+              const newProj: ProjectData = {
+                id: `proj-${Date.now()}`,
+                name: `Projeto Sem Título ${savedProjectsList.length + 1}`,
+                bpm: 120,
+                timeSignature: '4/4',
+                duration: 32,
+                projectMode: 'recording',
+                tracks: [
+                  {
+                    id: `track-${Date.now()}-1`,
+                    name: 'Pista de Áudio 1',
+                    color: '#6366f1',
+                    volume: 1.0,
+                    pan: 0,
+                    isMuted: false,
+                    isSoloed: false,
+                    isArmed: false,
+                    clips: [],
+                    plugins: {
+                      eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1, highGain: 0, highFreq: 8000 },
+                      compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+                      delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+                      delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+                      distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
+                      flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+                      limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+                    },
+                  },
+                ],
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              };
+              setProject(newProj);
+              setCurrentView('studio');
+            }}
+            onDeleteProject={handleDeleteProjectFromList}
+            onRenameProject={handleRenameProjectFromList}
+            onBackToStudio={() => setCurrentView('studio')}
+            onLogout={handleLogout}
+            onUpdateUserName={async (newName) => {
+              setUser((prev: any) => {
+                if (!prev) return prev;
+                const updated = {
+                  ...prev,
+                  user_metadata: {
+                    ...(prev.user_metadata || {}),
+                    full_name: newName,
+                    name: newName,
+                  },
+                };
+                try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
+                return updated;
+              });
 
-          // Sync to Supabase user_profiles table + auth metadata
-          if (user?.id) {
-            await saveUserProfile(user.id, newName);
-          }
-        }}
-        onUpdateAvatar={async (newAvatarUrl) => {
-          setUser((prev: any) => {
-            if (!prev) return prev;
-            const updated = {
-              ...prev,
-              user_metadata: {
-                ...(prev.user_metadata || {}),
-                avatar_url: newAvatarUrl,
-              },
-            };
-            try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
-            return updated;
-          });
-        }}
-      />
+              if (user?.id) {
+                await saveUserProfile(user.id, newName);
+              }
+            }}
+            onUpdateAvatar={async (newAvatarUrl) => {
+              setUser((prev: any) => {
+                if (!prev) return prev;
+                const updated = {
+                  ...prev,
+                  user_metadata: {
+                    ...(prev.user_metadata || {}),
+                    avatar_url: newAvatarUrl,
+                  },
+                };
+                try { localStorage.setItem('sonority_user', JSON.stringify(updated)); } catch { }
+                return updated;
+              });
+            }}
+          />
+        </Suspense>
+      </>
     );
   }
 
@@ -1800,16 +1903,18 @@ export function App() {
   const selectedTrack = project.tracks.find((t) => t.id === selectedTrackId) || project.tracks[0];
 
   return (
-    <div
-      className={`h-full w-full max-h-screen max-w-full flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${audioSettings.theme === 'light'
-          ? 'theme-light'
-          : audioSettings.theme === 'cyberpunk'
-            ? 'theme-cyberpunk'
-            : audioSettings.theme === 'midnight'
-              ? 'theme-midnight'
-              : 'theme-reaper'
-        }`}
-    >
+    <>
+      {renderAsyncStatus}
+      <div
+        className={`h-full w-full max-h-screen max-w-full flex flex-col bg-neutral-950 text-neutral-100 overflow-hidden select-none ${audioSettings.theme === 'light'
+            ? 'theme-light'
+            : audioSettings.theme === 'cyberpunk'
+              ? 'theme-cyberpunk'
+              : audioSettings.theme === 'midnight'
+                ? 'theme-midnight'
+                : 'theme-reaper'
+          }`}
+      >
       {/* ── Plugin Pre-scan Startup Overlay ──────────────────────────────────── */}
       {startupScanRunning && (
         <div className="fixed inset-0 z-[9999] flex items-end justify-center pb-6 pointer-events-none">
@@ -2032,27 +2137,31 @@ export function App() {
           }}
           leftPanel={
             layoutMode === 'split-wings' && isMixerOpen ? (
-              <div className="w-56 flex-shrink-0 border-r border-zinc-900 overflow-hidden flex flex-col bg-zinc-950">
-                <Mixer
-                  tracks={project.tracks}
-                  masterVolume={masterVolume}
-                  onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
-                  selectedTrackId={selectedTrackId}
-                  onSelectTrack={handleSelectTrack}
-                  onUpdateTrack={handleUpdateTrack}
-                  onOpenPlugins={(track) => setActivePluginTrack(track)}
-                  onOpenVI={handleOpenInstrumentRack}
-                  onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
-                  isMetronomeActive={isMetronomeActive}
-                />
+              <div className="h-full w-[260px] flex-shrink-0 border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_-1px_0_0_rgba(255,255,255,0.05)] overflow-hidden flex flex-col ring-1 ring-inset ring-white/5">
+                <div className="h-9 border-b border-white/10 bg-zinc-900/80 px-3 flex items-center text-[10px] font-bold uppercase tracking-[0.26em] text-zinc-300">
+                  Mixer
+                </div>
+                <div className="flex-1 min-h-0 overflow-hidden bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.12),transparent_42%)]">
+                  <Mixer
+                    tracks={project.tracks}
+                    masterVolume={masterVolume}
+                    onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+                    selectedTrackId={selectedTrackId}
+                    onSelectTrack={handleSelectTrack}
+                    onUpdateTrack={handleUpdateTrack}
+                    onOpenPlugins={(track) => setActivePluginTrack(track)}
+                    onOpenVI={handleOpenInstrumentRack}
+                    onOpenMasterFX={() => setActivePluginTrack(masterTrack)}
+                    isMetronomeActive={isMetronomeActive}
+                  />
+                </div>
               </div>
             ) : undefined
           }
           rightPanel={
             (layoutMode === 'vertical-console' || layoutMode === 'split-wings') && isMixerOpen ? (
-              <div className={`flex-shrink-0 border-l border-zinc-900 overflow-hidden flex flex-col bg-zinc-950 ${layoutMode === 'vertical-console' ? 'w-64' : 'w-48'
-                }`}>
-                {layoutMode === 'vertical-console' && (
+              <div className={`h-full flex-shrink-0 border-l border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_1px_0_0_rgba(255,255,255,0.05)] overflow-hidden ring-1 ring-inset ring-white/5 ${layoutMode === 'vertical-console' ? 'w-[300px]' : 'w-[200px]'}`}>
+                <div className="h-full w-full min-h-0 overflow-hidden">
                   <Mixer
                     tracks={project.tracks}
                     masterVolume={masterVolume}
@@ -2066,12 +2175,7 @@ export function App() {
                     isMetronomeActive={isMetronomeActive}
                     masterOnly
                   />
-                )}
-                {layoutMode === 'split-wings' && (
-                  <div className="flex flex-col items-center justify-center h-full gap-2 text-[9px] font-mono text-zinc-600 uppercase tracking-widest">
-                    <span className="rotate-90 whitespace-nowrap text-indigo-500 font-bold">MASTER</span>
-                  </div>
-                )}
+                </div>
               </div>
             ) : undefined
           }
@@ -2182,6 +2286,7 @@ export function App() {
         onClose={() => setIsKeyboardShortcutsOpen(false)}
       />
     </div>
+    </>
   );
 }
 

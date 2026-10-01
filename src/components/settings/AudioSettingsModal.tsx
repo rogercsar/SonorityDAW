@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { MIDIControllerSelector } from './MIDIControllerSelector';
 import { companionService } from '../../services/companionService';
+import { audioEngine } from '../../services/audioEngine';
 import { NativeDeviceInfo, NativeEngineStatus } from '../../types/companion';
 
 interface AudioSettingsModalProps {
@@ -170,12 +171,29 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     await companionService.setDirectMonitoring(nextVal);
   };
 
-  const handleTestNote = () => {
-    // Dispara nota de teste C4 (60) no motor de hardware
-    companionService.sendNativeMidiNoteOn(60, 110);
-    setTimeout(() => {
-      companionService.sendNativeMidiNoteOff(60);
-    }, 350);
+  const handleTestNote = async () => {
+    const nativeStatusNow = await companionService.getNativeAudioStatus().catch(() => null);
+    const nativeActive = Boolean(nativeStatusNow?.is_running);
+
+    if (nativeActive) {
+      companionService.sendNativeMidiNoteOn(60, 110);
+      setTimeout(() => {
+        companionService.sendNativeMidiNoteOff(60);
+      }, 350);
+      return;
+    }
+
+    const targetTrackId = selectedTrackId || 'native-test';
+    try {
+      audioEngine.init();
+      await audioEngine.resumeContext();
+      audioEngine.playMidiNoteOn(60, 110, targetTrackId, 'synth');
+      window.setTimeout(() => {
+        audioEngine.playMidiNoteOff(60, targetTrackId);
+      }, 350);
+    } catch (error) {
+      console.warn('[AudioSettingsModal] Falha no teste de disparo local:', error);
+    }
   };
 
   const handleSaveGeneral = () => {

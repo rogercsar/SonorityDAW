@@ -2427,6 +2427,9 @@ function sliceAudioBuffer(
           onSeek(targetMarker.time);
           audioEngine.onSeek?.(targetMarker.time);
         }
+      } else if (e.key === 'Home' || e.code === 'Home') {
+        e.preventDefault();
+        handleGoToStart();
       } else if (e.key === 'Escape') {
         setSelectedClipId(null);
         setSelectedClipIds(new Set());
@@ -2439,19 +2442,10 @@ function sliceAudioBuffer(
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedClipIds, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm, activeMarkers, onSeek]);
+  }, [handleCopyClip, handleCutClip, handlePasteClip, handleDuplicateClip, handleDeleteClip, handleSplitClip, selectedClipId, selectedClipIds, selectedTrackId, tracks, onSelectTrack, onDeleteTrack, onDeleteTracks, showConfirm, activeMarkers, onSeek, handleGoToStart]);
 
   // --- Audio Upload to Track ---
-  const triggerAudioUpload = (trackId: string) => {
-    targetUploadTrackIdRef.current = trackId;
-    if (fileInputRef.current) fileInputRef.current.click();
-  };
-
-  const handleAudioFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    const trackId = targetUploadTrackIdRef.current;
-    if (!file || !trackId) return;
-
+  const processAudioFile = async (file: File, trackId: string) => {
     try {
       const { buffer, peaks } = await audioEngine.decodeAudioFile(file);
       const storageUrl = await uploadAudioToStorage(file, file.name);
@@ -2478,9 +2472,53 @@ function sliceAudioBuffer(
       showAlert('Áudio Importado', `Arquivo "${file.name}" carregado com sucesso na faixa!`, 'success');
     } catch (err: any) {
       showAlert('Erro na Importação', `Não foi possível carregar o arquivo de áudio: ${err.message || err}`, 'error');
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const triggerAudioUpload = async (trackId: string) => {
+    targetUploadTrackIdRef.current = trackId;
+
+    const isTauriRuntime = typeof window !== 'undefined' && !!(window as any).__TAURI__;
+
+    if (isTauriRuntime) {
+      try {
+        const { open } = await import('@tauri-apps/api/dialog');
+        const { readBinaryFile } = await import('@tauri-apps/api/fs');
+
+        const selected = await open({
+          multiple: false,
+          directory: false,
+          title: 'Selecionar arquivo de áudio',
+          filters: [{
+            name: 'Audio files',
+            extensions: ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'aiff', 'aif'],
+          }],
+        });
+
+        if (!selected || typeof selected !== 'string') return;
+
+        const fileName = selected.split(/[\\/]/).pop() || 'audio-import';
+        const binary = await readBinaryFile(selected);
+        const fileBuffer = binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength) as ArrayBuffer;
+        const file = new File([fileBuffer], fileName, { type: 'audio/*' });
+        await processAudioFile(file, trackId);
+        return;
+      } catch (error) {
+        console.warn('[Timeline] Falha ao abrir seletor nativo Tauri, usando fallback do navegador:', error);
+      }
+    }
+
+    if (fileInputRef.current) fileInputRef.current.click();
+  };
+
+  const handleAudioFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const trackId = targetUploadTrackIdRef.current;
+    if (!file || !trackId) return;
+
+    await processAudioFile(file, trackId);
+
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   // --- Context Menu Triggers ---

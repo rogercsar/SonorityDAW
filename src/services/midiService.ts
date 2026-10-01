@@ -338,11 +338,39 @@ class MidiService {
   public deviceMatchesTrack(trackDeviceId: string | undefined, eventDeviceId?: string): boolean {
     const target = trackDeviceId || 'all';
     if (target === 'all' || !eventDeviceId || eventDeviceId === 'computer') return true;
+
+    const normalize = (value?: string) =>
+      (value || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
     if (target === eventDeviceId) return true;
+
+    const targetNorm = normalize(target);
+    const eventNorm = normalize(eventDeviceId);
+    if (!targetNorm || !eventNorm) return false;
+    if (targetNorm === eventNorm) return true;
+    if (targetNorm.includes(eventNorm) || eventNorm.includes(targetNorm)) return true;
+
     const inputs = this.getInputs();
-    const selected = inputs.find((d) => d.id === target);
-    const incoming = inputs.find((d) => d.id === eventDeviceId);
-    if (selected && incoming) return selected.name === incoming.name;
+    const selected = inputs.find((d) => normalize(d.id) === targetNorm || normalize(d.name) === targetNorm || normalize(d.name).includes(targetNorm) || targetNorm.includes(normalize(d.name)));
+    const incoming = inputs.find((d) => normalize(d.id) === eventNorm || normalize(d.name) === eventNorm || normalize(d.name).includes(eventNorm) || eventNorm.includes(normalize(d.name)));
+
+    if (selected && incoming) {
+      const selectedName = normalize(selected.name);
+      const incomingName = normalize(incoming.name);
+      const match = selectedName === incomingName || selectedName.includes(incomingName) || incomingName.includes(selectedName);
+      if (match) return true;
+    }
+
+    console.warn('[MIDI Match] Dispositivo rejeitado pela faixa:', {
+      targetDeviceId: trackDeviceId,
+      eventDeviceId,
+      inputs: this.getInputs().map((device) => ({ id: device.id, name: device.name })),
+    });
     return false;
   }
 

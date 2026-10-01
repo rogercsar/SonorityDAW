@@ -561,13 +561,14 @@ class VirtualInstrumentEngine {
       } catch {}
     }
 
+    const masterNode = audioEngine.getMasterGainNode();
     if (inputNode) {
-      outputGain.connect(inputNode);
-    } else {
-      const masterNode = audioEngine.getMasterGainNode();
-      if (masterNode) {
-        outputGain.connect(masterNode);
+      try { outputGain.connect(inputNode); } catch {}
+      if (masterNode && masterNode !== inputNode) {
+        try { outputGain.connect(masterNode); } catch {}
       }
+    } else if (masterNode) {
+      try { outputGain.connect(masterNode); } catch {}
     }
 
     // ── Tone.Channel mantido apenas para VU Meter e compatibilidade de API ───────
@@ -593,19 +594,19 @@ class VirtualInstrumentEngine {
       Q: Number(mergedParams.resonance || mergedParams.filter_Q) || 1.0,
     });
 
-    // Conecta a saída do filtro Tone.js ao volumeGain nativo.
-    // Tone.connect() aceita AudioNode como destino diretamente.
-    try {
-      Tone.connect(externalFilter, volumeGain as unknown as AudioNode);
-    } catch {
-      // Fallback: conecta pelo output interno do Tone.Filter
+    const connectFilterToGain = () => {
       try {
-        const filterOut = (externalFilter as any)?.output?.output ?? (externalFilter as any)?.output ?? null;
-        if (filterOut instanceof AudioNode) {
-          filterOut.connect(volumeGain);
+        // Conexão explícita em ambos os sentidos para evitar silenciamento por rotas internas do Tone.
+        const filterInput = (externalFilter as any)?.input ?? (externalFilter as any)?.context?.destination ?? externalFilter;
+        const filterOutput = (externalFilter as any)?.output ?? (externalFilter as any)?.output?.output ?? externalFilter;
+        if (filterInput && filterOutput) {
+          try { (filterOutput as any).disconnect?.(); } catch {}
+          try { (filterOutput as any).connect?.(volumeGain); } catch {}
+          try { Tone.connect(externalFilter, volumeGain as unknown as AudioNode); } catch {}
         }
       } catch {}
-    }
+    };
+    connectFilterToGain();
 
     // ── Instanciação Sonora Avançada ─────────────────────────────────────────────
     let synth: any = null;
@@ -635,12 +636,26 @@ class VirtualInstrumentEngine {
       });
     }
 
-    // Synth → Filter (cadeia Tone.js) — a saída do filtro vai ao volumeGain nativo acima
-    synth.connect(externalFilter);
-    // PolySynth/Sampler ligam sozinhos no Tone.Destination (mutado nesta DAW).
-    // Remove essa rota para o áudio sair só pelo grafo nativo da faixa.
-    try { synth.disconnect(Tone.getDestination()); } catch {}
-    try { synth.disconnect(Tone.Destination); } catch {}
+    // Synth → Filter (cadeia Tone.js) — a saída do filtro vai ao volumeGain nativo acima.
+    // Conecta também a saída nativa do synth para o filtro para garantir que todos os tipos
+    // (Sampler, PolySynth, DrumKitWrapper) tenham a rota de áudio ativa, mesmo quando a
+    // destination global do Tone estiver silenciada pela DAW.
+    try {
+      const synthSource = synth?.output ?? synth;
+      if (synthSource && synthSource !== externalFilter) {
+        try { synthSource.disconnect?.(externalFilter); } catch {}
+        try { synthSource.connect?.(externalFilter); } catch {}
+        try { Tone.connect(synthSource as any, externalFilter as any); } catch {}
+      }
+    } catch {}
+
+    try {
+      synth.disconnect?.(Tone.getDestination());
+    } catch {}
+    try {
+      synth.disconnect?.(Tone.Destination);
+    } catch {}
+    connectFilterToGain();
 
     const activeVI: ActiveVI = {
       id: `vi_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
@@ -1047,6 +1062,10 @@ class VirtualInstrumentEngine {
     if (outputNode) {
       try { outputNode.disconnect(destination); } catch {}
       try { outputNode.connect(destination); } catch {}
+      const masterNode = audioEngine.getMasterGainNode();
+      if (masterNode && masterNode !== destination) {
+        try { outputNode.connect(masterNode); } catch {}
+      }
       if (vi.analyserNode) {
         try { outputNode.disconnect(vi.analyserNode); } catch {}
         try { outputNode.connect(vi.analyserNode); } catch {}

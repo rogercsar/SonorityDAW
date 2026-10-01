@@ -107,10 +107,10 @@ const ReaperPanKnob: React.FC<{
           <div
             className="absolute top-0.5 rounded-full"
             style={{
-              width: 2,
-              height: 4.5,
-              background: '#ffffff',
-              boxShadow: '0 0 2px rgba(0,0,0,0.9)',
+              width: 2.5,
+              height: 5,
+              background: '#d1fae5',
+              boxShadow: '0 0 3px rgba(16, 185, 129, 0.9)',
             }}
           />
         </div>
@@ -197,10 +197,10 @@ const ReaperVolumeKnob: React.FC<{
           <div
             className="absolute top-0.5 rounded-full"
             style={{
-              width: 2,
-              height: 4.5,
-              background: '#4ade80',
-              boxShadow: '0 0 2px rgba(74, 222, 128, 0.9)',
+              width: 2.5,
+              height: 5,
+              background: '#a7f3d0',
+              boxShadow: '0 0 3px rgba(16, 185, 129, 0.9)',
             }}
           />
         </div>

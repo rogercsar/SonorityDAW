@@ -1,5 +1,6 @@
 import { ProjectData, AudioTrack, AudioClip } from '../types/daw';
-import { supabase, isSupabaseConfigured } from './supabase';
+import { retryWithBackoff, getErrorMessage } from '../utils/retry';
+import { supabase, isSupabaseConfigured, getSupabaseStatus } from './supabase';
 import { audioEngine } from './audioEngine';
 
 import { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl, LOCAL_AUDIO_PREFIX } from './audioStorage';
@@ -332,7 +333,7 @@ function isMissingProjectDataColumnError(err: any): boolean {
 // ─── Supabase – Projects ──────────────────────────────────────────────────────
 
 /** Save project to both localStorage (immediate) and Supabase JSONB (remote) */
-export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string }> {
+export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string; warning?: string; localOnly?: boolean }> {
   try {
     // 0. Garante persistência permanente em IndexedDB para qualquer clip com áudio em memória sem URL persistente
     if (project.tracks && Array.isArray(project.tracks)) {
@@ -355,79 +356,128 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
     // 1. Always write local copy first (fast, offline-safe)
     storeLocalProject(project);
 
-    // 2. Sync full project JSON to Supabase
-
-    if (isSupabaseConfigured) {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const serialized = serializeProject(project);
-          let savedToCloud = false;
-
-          // Attempt full JSONB snapshot if column is supported or status is still unknown
-          if (hasProjectDataColumn !== false) {
-            const { error } = await supabase.from('projects').upsert(
-              {
-                id: project.id,
-                user_id: user.id,
-                name: project.name,
-                bpm: project.bpm,
-                time_signature: project.timeSignature,
-                duration_seconds: project.duration,
-                project_mode: project.projectMode ?? null,
-                project_data: serialized as any,  // full JSONB snapshot
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'id' }
-            );
-
-            if (!error) {
-              hasProjectDataColumn = true;
-              savedToCloud = true;
-            } else if (isMissingProjectDataColumnError(error)) {
-              console.warn(
-                '[Supabase] Coluna "project_data" ainda não existe na tabela "projects".\n' +
-                'Salvando metadados básicos no Supabase e mantendo os canais e áudios salvos localmente.\n' +
-                'Para habilitar o salvamento em nuvem completo, execute no SQL Editor do Supabase:\n' +
-                'ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB DEFAULT \'{}\'::jsonb;\n' +
-                'NOTIFY pgrst, \'reload schema\';'
-              );
-              hasProjectDataColumn = false;
-            } else {
-              console.warn('[Supabase] saveProject cloud sync warning:', error.message);
-              return { success: true, error: `Local salvo. Nuvem: ${error.message}` };
-            }
-          }
-
-          // Fallback: save standard metadata without project_data column so project is still tracked
-          if (!savedToCloud && hasProjectDataColumn === false) {
-            const { error: metaError } = await supabase.from('projects').upsert(
-              {
-                id: project.id,
-                user_id: user.id,
-                name: project.name,
-                bpm: project.bpm,
-                time_signature: project.timeSignature,
-                duration_seconds: project.duration,
-                project_mode: project.projectMode ?? null,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'id' }
-            );
-
-            if (metaError && !isMissingProjectDataColumnError(metaError)) {
-              console.warn('[Supabase] saveProject metadata fallback warning:', metaError.message);
-            }
-          }
-        }
-      } catch (e: any) {
-        console.warn('[Supabase] Falha ao sincronizar nuvem, mantido local:', e?.message || e);
-      }
+    // 2. Sync full project JSON to Supabase with retry + graceful local fallback
+    const supabaseStatus = getSupabaseStatus();
+    if (!supabaseStatus.configured) {
+      return {
+        success: true,
+        localOnly: true,
+        warning: `${supabaseStatus.reason ?? 'Supabase não configurado.'} O projeto foi salvo apenas localmente.`,
+      };
     }
 
-    return { success: true };
+    try {
+      const { data: { user } } = await retryWithBackoff(() => supabase.auth.getUser(), {
+        retries: 2,
+        initialDelayMs: 300,
+        shouldRetry: (error) => {
+          const message = getErrorMessage(error).toLowerCase();
+          return !message.includes('auth') && !message.includes('not found');
+        },
+      });
+
+      if (!user) {
+        return {
+          success: true,
+          localOnly: true,
+          warning: 'Usuário não autenticado; o projeto foi salvo apenas localmente.',
+        };
+      }
+
+      const serialized = serializeProject(project);
+      let savedToCloud = false;
+
+      // Attempt full JSONB snapshot if column is supported or status is still unknown
+      if (hasProjectDataColumn !== false) {
+        const { error } = await retryWithBackoff(() => supabase.from('projects').upsert(
+          {
+            id: project.id,
+            user_id: user.id,
+            name: project.name,
+            bpm: project.bpm,
+            time_signature: project.timeSignature,
+            duration_seconds: project.duration,
+            project_mode: project.projectMode ?? null,
+            project_data: serialized as any,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        ), {
+          retries: 2,
+          initialDelayMs: 400,
+          shouldRetry: (error) => {
+            const message = getErrorMessage(error).toLowerCase();
+            return !message.includes('permission denied') && !message.includes('schema cache');
+          },
+        });
+
+        if (!error) {
+          hasProjectDataColumn = true;
+          savedToCloud = true;
+        } else if (isMissingProjectDataColumnError(error)) {
+          console.warn(
+            '[Supabase] Coluna "project_data" ainda não existe na tabela "projects".\n' +
+            'Salvando metadados básicos no Supabase e mantendo os canais e áudios salvos localmente.\n' +
+            'Para habilitar o salvamento em nuvem completo, execute no SQL Editor do Supabase:\n' +
+            'ALTER TABLE public.projects ADD COLUMN IF NOT EXISTS project_data JSONB DEFAULT \'{}\'::jsonb;\n' +
+            'NOTIFY pgrst, \'reload schema\';'
+          );
+          hasProjectDataColumn = false;
+        } else {
+          console.warn('[Supabase] saveProject cloud sync warning:', error.message);
+          return {
+            success: true,
+            localOnly: true,
+            warning: `Projeto salvo localmente. A sincronização com o Supabase falhou: ${error.message}`,
+          };
+        }
+      }
+
+      // Fallback: save standard metadata without project_data column so project is still tracked
+      if (!savedToCloud && hasProjectDataColumn === false) {
+        const { error: metaError } = await retryWithBackoff(() => supabase.from('projects').upsert(
+          {
+            id: project.id,
+            user_id: user.id,
+            name: project.name,
+            bpm: project.bpm,
+            time_signature: project.timeSignature,
+            duration_seconds: project.duration,
+            project_mode: project.projectMode ?? null,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        ), {
+          retries: 2,
+          initialDelayMs: 400,
+          shouldRetry: (error) => {
+            const message = getErrorMessage(error).toLowerCase();
+            return !message.includes('permission denied') && !message.includes('schema cache');
+          },
+        });
+
+        if (metaError && !isMissingProjectDataColumnError(metaError)) {
+          console.warn('[Supabase] saveProject metadata fallback warning:', metaError.message);
+          return {
+            success: true,
+            localOnly: true,
+            warning: `Projeto salvo localmente. A sincronização de metadados falhou: ${metaError.message}`,
+          };
+        }
+      }
+
+      return { success: true };
+    } catch (e: any) {
+      const message = getErrorMessage(e);
+      console.warn('[Supabase] Falha ao sincronizar nuvem, mantido local:', message);
+      return {
+        success: true,
+        localOnly: true,
+        warning: `Projeto salvo localmente. A nuvem ficou indisponível: ${message}`,
+      };
+    }
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -436,115 +486,140 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
  * Falls back to localStorage if Supabase is not configured or user not logged in.
  */
 export async function loadUserProjects(): Promise<ProjectData[]> {
-  if (isSupabaseConfigured) {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        // 1. Try querying with project_data if not known to be missing
-        if (hasProjectDataColumn !== false) {
-          const { data, error } = await supabase
-            .from('projects')
-            .select('project_data, id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
-            .eq('user_id', user.id)
-            .order('updated_at', { ascending: false });
-
-          if (!error && data && data.length > 0) {
-            hasProjectDataColumn = true;
-            const remoteProjects: ProjectData[] = [];
-
-            for (const row of data) {
-              const p = (row.project_data && typeof row.project_data === 'object') ? row.project_data : {};
-              const id = row.id || p.id;
-              const name = (row.name || p.name || '').trim();
-              const tracks = Array.isArray(p.tracks) ? p.tracks : [];
-
-              // Se a linha for um registro fantasma/vazio (sem nome e sem faixas), faz a faxina no banco
-              if (!name && tracks.length === 0) {
-                if (row.id) {
-                  void supabase.from('projects').delete().eq('id', row.id);
-                }
-                continue;
-              }
-
-              remoteProjects.push({
-                ...p,
-                id: id || `proj-${Date.now()}`,
-                name: name || 'Projeto Sem Título',
-                bpm: Number(p.bpm || row.bpm) || 120,
-                timeSignature: p.timeSignature || row.time_signature || '4/4',
-                duration: Number(p.duration || row.duration_seconds) || 180,
-                projectMode: p.projectMode || row.project_mode || 'recording',
-                tracks,
-                createdAt: p.createdAt || row.created_at || new Date().toISOString(),
-                updatedAt: p.updatedAt || row.updated_at || new Date().toISOString(),
-              });
-            }
-
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
-            return remoteProjects;
-          } else if (isMissingProjectDataColumnError(error)) {
-            hasProjectDataColumn = false;
-          }
-        }
-
-        // 2. Fallback query: fetch standard columns without project_data
-        if (hasProjectDataColumn === false) {
-          const { data, error } = await supabase
-            .from('projects')
-            .select('id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
-            .eq('user_id', user.id)
-            .order('updated_at', { ascending: false });
-
-          if (!error && data && data.length > 0) {
-            // Reconcile with local projects: use full track data from localStorage for any matching id
-            const localProjects = getStoredLocalProjects();
-            const localMap = new Map(localProjects.map((p) => [p.id, p]));
-
-            const merged: ProjectData[] = [];
-            for (const row of data) {
-              const name = (row.name || '').trim();
-              if (!name && !localMap.has(row.id)) {
-                if (row.id) {
-                  void supabase.from('projects').delete().eq('id', row.id);
-                }
-                continue;
-              }
-
-              const local = localMap.get(row.id);
-              if (local) {
-                merged.push({
-                  ...local,
-                  name: name || local.name,
-                  bpm: row.bpm || local.bpm,
-                  timeSignature: row.time_signature || local.timeSignature,
-                  duration: Number(row.duration_seconds) || local.duration,
-                  projectMode: row.project_mode || local.projectMode,
-                });
-              } else {
-                merged.push({
-                  id: row.id,
-                  name: name || 'Projeto Sem Título',
-                  bpm: row.bpm || 120,
-                  timeSignature: row.time_signature || '4/4',
-                  duration: Number(row.duration_seconds) || 180,
-                  projectMode: row.project_mode || 'recording',
-                  tracks: [],
-                  createdAt: row.created_at || new Date().toISOString(),
-                  updatedAt: row.updated_at || new Date().toISOString(),
-                });
-              }
-            }
-
-            return merged;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[Supabase] loadUserProjects fallback para local:', err);
-    }
+  if (!isSupabaseConfigured) {
+    return getStoredLocalProjects();
   }
 
-  // Fallback to localStorage
+  try {
+    const { data: { user } } = await retryWithBackoff(() => supabase.auth.getUser(), {
+      retries: 2,
+      initialDelayMs: 300,
+      shouldRetry: (error) => {
+        const message = getErrorMessage(error).toLowerCase();
+        return !message.includes('auth') && !message.includes('not found');
+      },
+    });
+
+    if (!user) {
+      return getStoredLocalProjects();
+    }
+
+    // 1. Try querying with project_data if not known to be missing
+    if (hasProjectDataColumn !== false) {
+      const { data, error } = await retryWithBackoff(() => supabase
+        .from('projects')
+        .select('project_data, id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
+        .eq('user_id', user.id)
+        .order('updated_at', { ascending: false }), {
+        retries: 2,
+        initialDelayMs: 300,
+        shouldRetry: (retryError) => {
+          const message = getErrorMessage(retryError).toLowerCase();
+          return !message.includes('permission denied') && !message.includes('schema cache');
+        },
+      });
+
+      if (!error && data && data.length > 0) {
+        hasProjectDataColumn = true;
+        const remoteProjects: ProjectData[] = [];
+
+        for (const row of data) {
+          const p = (row.project_data && typeof row.project_data === 'object') ? row.project_data : {};
+          const id = row.id || p.id;
+          const name = (row.name || p.name || '').trim();
+          const tracks = Array.isArray(p.tracks) ? p.tracks : [];
+
+          if (!name && tracks.length === 0) {
+            if (row.id) {
+              void supabase.from('projects').delete().eq('id', row.id);
+            }
+            continue;
+          }
+
+          remoteProjects.push({
+            ...p,
+            id: id || `proj-${Date.now()}`,
+            name: name || 'Projeto Sem Título',
+            bpm: Number(p.bpm || row.bpm) || 120,
+            timeSignature: p.timeSignature || row.time_signature || '4/4',
+            duration: Number(p.duration || row.duration_seconds) || 180,
+            projectMode: p.projectMode || row.project_mode || 'recording',
+            tracks,
+            createdAt: p.createdAt || row.created_at || new Date().toISOString(),
+            updatedAt: p.updatedAt || row.updated_at || new Date().toISOString(),
+          });
+        }
+
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remoteProjects));
+        return remoteProjects;
+      } else if (isMissingProjectDataColumnError(error)) {
+        hasProjectDataColumn = false;
+      }
+    }
+
+    if (hasProjectDataColumn === false) {
+      const { data, error } = await retryWithBackoff(() => supabase
+        .from('projects')
+        .select('id, name, bpm, time_signature, duration_seconds, project_mode, created_at, updated_at')
+        .eq('user_id', user.id)
+        .order('updated_at', { ascending: false }), {
+        retries: 2,
+        initialDelayMs: 300,
+        shouldRetry: (retryError) => {
+          const message = getErrorMessage(retryError).toLowerCase();
+          return !message.includes('permission denied') && !message.includes('schema cache');
+        },
+      });
+
+      if (!error && data && data.length > 0) {
+        const localProjects = getStoredLocalProjects();
+        const localMap = new Map(localProjects.map((p) => [p.id, p]));
+
+        const merged: ProjectData[] = [];
+        for (const row of data) {
+          const name = (row.name || '').trim();
+          if (!name && !localMap.has(row.id)) {
+            if (row.id) {
+              void supabase.from('projects').delete().eq('id', row.id);
+            }
+            continue;
+          }
+
+          const local = localMap.get(row.id);
+          if (local) {
+            merged.push({
+              ...local,
+              name: name || local.name,
+              bpm: row.bpm || local.bpm,
+              timeSignature: row.time_signature || local.timeSignature,
+              duration: Number(row.duration_seconds) || local.duration,
+              projectMode: row.project_mode || local.projectMode,
+              createdAt: row.created_at || local.createdAt,
+              updatedAt: row.updated_at || local.updatedAt,
+            });
+          } else {
+            merged.push({
+              id: row.id,
+              name: name || 'Projeto Sem Título',
+              bpm: Number(row.bpm) || 120,
+              timeSignature: row.time_signature || '4/4',
+              duration: Number(row.duration_seconds) || 180,
+              projectMode: row.project_mode || 'recording',
+              tracks: [],
+              createdAt: row.created_at || new Date().toISOString(),
+              updatedAt: row.updated_at || new Date().toISOString(),
+            });
+          }
+        }
+
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      }
+    }
+  } catch (error) {
+    console.warn('[Supabase] loadUserProjects fallback para local:', error);
+  }
+
   return getStoredLocalProjects();
 }
 

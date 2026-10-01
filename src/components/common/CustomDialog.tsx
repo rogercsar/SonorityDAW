@@ -36,6 +36,26 @@ export const CustomDialog: React.FC<CustomDialogProps> = ({
     }
   }, [options]);
 
+  useEffect(() => {
+    if (!isOpen || !options) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleCancel();
+        return;
+      }
+
+      if (event.key === 'Enter' && (options.type === 'confirm' || options.type === 'prompt')) {
+        event.preventDefault();
+        handleConfirm();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, options]);
+
   useEscapeKey(() => {
     options?.onCancel?.();
     onClose();

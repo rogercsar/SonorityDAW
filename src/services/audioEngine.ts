@@ -273,6 +273,23 @@ export class AudioEngine {
     } catch { /* not critical */ }
   }
 
+  public async ensureAudioReady(): Promise<AudioContext> {
+    this.init();
+    if (!this.ctx) {
+      throw new Error('AudioContext não inicializado.');
+    }
+
+    if (this.ctx.state === 'suspended') {
+      try {
+        await this.ctx.resume();
+      } catch (error) {
+        console.warn('[AudioEngine] Falha ao resumir AudioContext:', error);
+      }
+    }
+
+    return this.ctx;
+  }
+
   public getContext(): AudioContext {
     this.init();
     return this.ctx!;
@@ -1439,11 +1456,20 @@ export class AudioEngine {
     isInstrumentTrack?: boolean,
     inputChannel?: number
   ): Promise<{ isVirtual: boolean; error?: string; channelCount?: number }> {
-    const ctx = this.getContext();
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
+    const ctx = await this.ensureAudioReady();
+    if (!ctx) {
+      throw new Error('AudioContext indisponível para gravação.');
     }
-    await this.ensureRecordingWorklet(ctx);
+
+    try {
+      await this.ensureRecordingWorklet(ctx);
+    } catch (error) {
+      throw new Error(
+        error instanceof Error
+          ? `AudioWorklet não pôde ser inicializado: ${error.message}`
+          : 'AudioWorklet não pôde ser inicializado neste navegador.'
+      );
+    }
 
     let stream: MediaStream | null = null;
     let streamToRecord: MediaStream | null = null;
