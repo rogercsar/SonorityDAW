@@ -94,32 +94,47 @@ const MenuItem: React.FC<{ item: MenuItemDef; onClose: () => void }> = ({ item, 
   );
 };
 
-const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label, items }) => {
-  const [isOpen, setIsOpen] = useState(false);
+interface MenuDropdownProps {
+  label: string;
+  items: MenuItemDef[];
+  openMenuLabel: string | null;
+  setOpenMenuLabel: (label: string | null) => void;
+}
+
+/**
+ * MenuDropdown usa estado compartilhado (openMenuLabel) para que ao passar o mouse
+ * de um menu para outro a troca seja instantânea — sem delay de fechamento.
+ */
+const MenuDropdown: React.FC<MenuDropdownProps> = ({ label, items, openMenuLabel, setOpenMenuLabel }) => {
+  const isOpen = openMenuLabel === label;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
-  const cancelLeave = () => {
-    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
-  };
-
-  const scheduleClose = () => {
-    leaveTimerRef.current = setTimeout(() => setIsOpen(false), 100);
-  };
+  const cancelLeave = useCallback(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  }, []);
 
   const open = useCallback(() => {
+    cancelLeave();
     if (buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
       setPosition({ top: rect.bottom + 1, left: rect.left });
     }
-    setIsOpen(true);
-  }, []);
+    setOpenMenuLabel(label);
+  }, [label, setOpenMenuLabel, cancelLeave]);
 
   const close = useCallback(() => {
     cancelLeave();
-    setIsOpen(false);
-  }, []);
+    setOpenMenuLabel(null);
+  }, [setOpenMenuLabel, cancelLeave]);
+
+  const scheduleClose = useCallback(() => {
+    leaveTimerRef.current = setTimeout(() => setOpenMenuLabel(null), 150);
+  }, [setOpenMenuLabel]);
 
   useEscapeKey(close, isOpen);
 
@@ -128,10 +143,7 @@ const MenuDropdown: React.FC<{ label: string; items: MenuItemDef[] }> = ({ label
       <button
         ref={buttonRef}
         onClick={() => (isOpen ? close() : open())}
-        onMouseEnter={() => {
-          cancelLeave();
-          open();
-        }}
+        onMouseEnter={open}
         onMouseLeave={scheduleClose}
         className={
           "px-2.5 py-1 text-[14px] font-medium transition-colors cursor-pointer select-none " +
@@ -203,6 +215,11 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onShowAbout,
   selectedTrackName,
 }) => {
+  // Estado centralizado: qual menu está aberto.
+  // Ao entrar com o mouse em um item diferente, o estado muda imediatamente,
+  // fechando o anterior e abrindo o novo sem delay visível.
+  const [openMenuLabel, setOpenMenuLabel] = useState<string | null>(null);
+
   const menus: MenuDef[] = [
     {
       label: "Arquivo",
@@ -309,7 +326,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   return (
     <div className="daw-menubar h-[30px] bg-[#1a1a1a] border-b border-[#2a2a2a] flex items-center gap-0 px-1 select-none flex-shrink-0 z-40">
       {menus.map((menu) => (
-        <MenuDropdown key={menu.label} label={menu.label} items={menu.items} />
+        <MenuDropdown
+          key={menu.label}
+          label={menu.label}
+          items={menu.items}
+          openMenuLabel={openMenuLabel}
+          setOpenMenuLabel={setOpenMenuLabel}
+        />
       ))}
       <div className="flex-1" />
       <span className="text-[9px] text-zinc-500 font-mono pr-2 hidden lg:block select-none">

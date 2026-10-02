@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { ProjectData } from '../../types/daw';
 import {
   User,
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../services/supabase';
 import { useDialog } from '../../context/DialogContext';
+import { isTauriDesktop, saveDesktopUserProfile, getSonorityRootDirectory } from '../../services/desktopStorage';
 
 interface ProfileViewProps {
   user: any;
@@ -79,6 +80,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newProjectName, setNewProjectName] = useState('');
   const [searchProjectQuery, setSearchProjectQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [desktopStoragePath, setDesktopStoragePath] = useState<string>('Documentos/SonorityDAW');
+
+  useEffect(() => {
+    if (isTauriDesktop()) {
+      getSonorityRootDirectory()
+        .then((dir) => setDesktopStoragePath(dir))
+        .catch(() => {});
+    }
+  }, []);
 
   // Companion download URL
   const [companionUrl, setCompanionUrl] = useState<string>(() => {
@@ -269,6 +279,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       };
       localStorage.setItem('sonority_user', JSON.stringify(parsed));
     } catch {}
+
+    if (isTauriDesktop()) {
+      try {
+        await saveDesktopUserProfile({
+          id: user?.id,
+          email: user?.email,
+          user_metadata: {
+            full_name: userName,
+            avatar_url: avatarUrl,
+            role: userRole,
+            bio: userBio,
+          },
+        });
+      } catch (err) {
+        console.warn('Erro ao atualizar perfil no disco desktop:', err);
+      }
+    }
 
     onUpdateUserName?.(userName);
     showToast('Informações do perfil salvas com sucesso!');
@@ -1002,6 +1029,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <p className="text-sm font-bold text-emerald-400">Tone.js Core + Samplers Reais Ativos</p>
                 <p className="text-xs text-zinc-500">
                   Roteamento polifônico direto para sintetizadores, baterias e soundfonts.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-zinc-950/60 border border-zinc-800 space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block flex items-center gap-1.5">
+                  <HardDrive className="w-3.5 h-3.5 text-indigo-400" />
+                  Armazenamento Local & Modo Offline
+                </span>
+                <p className="text-xs font-mono font-bold text-zinc-200 truncate" title={desktopStoragePath}>
+                  {desktopStoragePath}
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Projetos, mídias de áudio/vídeo e perfis são salvos localmente e funcionam 100% sem internet.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-zinc-950/60 border border-zinc-800 space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-400" />
+                  Dispositivos MIDI & Entrada de Áudio
+                </span>
+                <p className="text-sm font-bold text-cyan-400">CoreMIDI (macOS) + WinMM (Windows)</p>
+                <p className="text-xs text-zinc-500">
+                  Conexão simultânea a múltiplos controladores MIDI USB/Bluetooth e microfones integrados.
                 </p>
               </div>
             </div>

@@ -1,0 +1,221 @@
+/**
+ * native_midi.rs
+ * Subsistema MIDI Nativo Multiplataforma para Sonority.DAW.
+ *
+ * Suporta:
+ * - macOS: Conexão direta de ultra-baixa latência com o subsistema nativo CoreMIDI da Apple.
+ * - Windows: Conexão direta com Windows MIDI / WinMM.
+ * - Linux: Conexão com ALSA MIDI.
+ * - Despacho de mensagens Note On, Note Off, Pitch Bend e Control Change para o frontend Tauri.
+ */
+
+use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
+use midir::{MidiInput, MidiInputConnection, Ignore};
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeMidiPortInfo {
+    pub id: String,
+    pub name: String,
+    pub port_index: usize,
+    pub is_connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeMidiMessagePayload {
+    pub event_type: String, // "noteon" | "noteoff" | "pitchbend" | "controlchange"
+    pub device_id: String,
+    pub device_name: String,
+    pub channel: u8,
+    pub note: Option<u8>,
+    pub velocity: Option<u8>,
+    pub value: Option<f32>,
+    pub controller: Option<u8>,
+    pub raw_bytes: Vec<u8>,
+}
+
+pub struct NativeMidiManager {
+    connections: Vec<MidiInputConnection<()>>,
+}
+
+impl NativeMidiManager {
+    pub fn new() -> Self {
+        Self {
+            connections: Vec::new(),
+        }
+    }
+}
+
+lazy_static_compat::lazy_singleton!(GLOBAL_MIDI_MANAGER, Mutex<NativeMidiManager>, Mutex::new(NativeMidiManager::new()));
+
+mod lazy_static_compat {
+    #[macro_export]
+    macro_rules! lazy_singleton {
+        ($name:ident, $t:ty, $init:expr) => {
+            pub fn $name() -> &'static $t {
+                static INSTANCE: std::sync::OnceLock<$t> = std::sync::OnceLock::new();
+                INSTANCE.get_or_init(|| $init)
+            }
+        };
+    }
+    pub use lazy_singleton;
+}
+
+/// Lista todas as portas MIDI de entrada disponíveis no sistema operacional (CoreMIDI / WinMM)
+pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
+    let mut result = Vec::new();
+    let midi_in = match MidiInput::new("SonorityDAW Scanner") {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("[Native MIDI] Erro ao instanciar MidiInput: {}", e);
+            return result;
+        }
+    };
+
+    let ports = midi_in.ports();
+    for (i, port) in ports.iter().enumerate() {
+        if let Ok(name) = midi_in.port_name(port) {
+            result.push(NativeMidiPortInfo {
+                id: format!("native-midi-{}", i),
+                name,
+                port_index: i,
+                is_connected: true,
+            });
+        }
+    }
+
+    result
+}
+
+/// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
+pub fn init_native_midi_monitoring(app_handle: AppHandle) {
+    let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
+    // Limpa conexões antigas
+    manager.connections.clear();
+
+    let dummy_in = match MidiInput::new("SonorityDAW Listener") {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("[Native MIDI] Falha ao inicializar listener: {}", e);
+            return;
+        }
+    };
+
+    let ports = dummy_in.ports();
+    println!("[Native MIDI] Inicializando monitoramento nativo para {} portas encontradas.", ports.len());
+
+    for (idx, port) in ports.into_iter().enumerate() {
+        let mut midi_in = match MidiInput::new(&format!("SonorityDAW-In-{}", idx)) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        midi_in.ignore(Ignore::None);
+
+        let port_name = midi_in.port_name(&port).unwrap_or_else(|_| format!("Porta MIDI {}", idx));
+        let dev_id = format!("native-midi-{}", idx);
+        let app = app_handle.clone();
+        let dev_name = port_name.clone();
+
+        let conn_res = midi_in.connect(
+            &port,
+            &format!("sonority-port-{}", idx),
+            move |_timestamp, message, _| {
+                if message.is_empty() {
+                    return;
+                }
+
+                let status = message[0];
+                let msg_type = status & 0xF0;
+                let channel = (status & 0x0F) + 1;
+
+                match msg_type {
+                    // Note Off (0x80) ou Note On com velocity 0
+                    0x80 => {
+                        let note = message.get(1).copied().unwrap_or(0);
+                        let payload = NativeMidiMessagePayload {
+                            event_type: "noteoff".to_string(),
+                            device_id: dev_id.clone(),
+                            device_name: dev_name.clone(),
+                            channel,
+                            note: Some(note),
+                            velocity: Some(0),
+                            value: None,
+                            controller: None,
+                            raw_bytes: message.to_vec(),
+                        };
+                        let _ = app.emit_all("native-midi-event", payload);
+                    }
+                    // Note On (0x90)
+                    0x90 => {
+                        let note = message.get(1).copied().unwrap_or(0);
+                        let velocity = message.get(2).copied().unwrap_or(0);
+                        let event_type = if velocity == 0 { "noteoff" } else { "noteon" };
+
+                        let payload = NativeMidiMessagePayload {
+                            event_type: event_type.to_string(),
+                            device_id: dev_id.clone(),
+                            device_name: dev_name.clone(),
+                            channel,
+                            note: Some(note),
+                            velocity: Some(velocity),
+                            value: None,
+                            controller: None,
+                            raw_bytes: message.to_vec(),
+                        };
+                        let _ = app.emit_all("native-midi-event", payload);
+                    }
+                    // Control Change (0xB0)
+                    0xB0 => {
+                        let controller = message.get(1).copied().unwrap_or(0);
+                        let raw_val = message.get(2).copied().unwrap_or(0);
+                        let payload = NativeMidiMessagePayload {
+                            event_type: "controlchange".to_string(),
+                            device_id: dev_id.clone(),
+                            device_name: dev_name.clone(),
+                            channel,
+                            note: None,
+                            velocity: None,
+                            value: Some(raw_val as f32),
+                            controller: Some(controller),
+                            raw_bytes: message.to_vec(),
+                        };
+                        let _ = app.emit_all("native-midi-event", payload);
+                    }
+                    // Pitch Bend (0xE0)
+                    0xE0 => {
+                        let lsb = message.get(1).copied().unwrap_or(0) as u16;
+                        let msb = message.get(2).copied().unwrap_or(0) as u16;
+                        let bend_14bit = (msb << 7) | lsb; // 0 a 16383, 8192 centro
+                        let normalized = ((bend_14bit as f32 - 8192.0) / 8192.0).clamp(-1.0, 1.0);
+
+                        let payload = NativeMidiMessagePayload {
+                            event_type: "pitchbend".to_string(),
+                            device_id: dev_id.clone(),
+                            device_name: dev_name.clone(),
+                            channel,
+                            note: None,
+                            velocity: None,
+                            value: Some(normalized),
+                            controller: None,
+                            raw_bytes: message.to_vec(),
+                        };
+                        let _ = app.emit_all("native-midi-event", payload);
+                    }
+                    _ => {}
+                }
+            },
+            (),
+        );
+
+        match conn_res {
+            Ok(conn) => {
+                println!("[Native MIDI] Conectado com sucesso à porta nativa: {}", port_name);
+                manager.connections.push(conn);
+            }
+            Err(e) => {
+                eprintln!("[Native MIDI] Erro ao conectar na porta {}: {}", port_name, e);
+            }
+        }
+    }
+}

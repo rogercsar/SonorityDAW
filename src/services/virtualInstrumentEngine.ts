@@ -41,7 +41,7 @@ export interface ActiveVI {
   trackId: string;
   preset: VIPreset;
   synth: any;
-  filter?: Tone.Filter | null;
+  filter?: BiquadFilterNode | null;
   params: Record<string, number | string | boolean>;
   channel: Tone.Channel;
   meter: Tone.Meter;
@@ -587,26 +587,15 @@ class VirtualInstrumentEngine {
       outputGain.connect(analyserNode);
     } catch {}
 
-    // ── Filtro Analógico Pós-Síntese (conectado ao volumeGain nativo) ────────────
-    const externalFilter = new Tone.Filter({
-      frequency: Number(mergedParams.cutoff || mergedParams.filter_frequency) || 14000,
-      type: 'lowpass',
-      Q: Number(mergedParams.resonance || mergedParams.filter_Q) || 1.0,
-    });
+    // ── Filtro Analógico Pós-Síntese (BiquadFilterNode nativo — sem dependência de APIs internas do Tone.js) ─
+    // Cadeia: synth → nativeFilter → volumeGain → pannerNode → outputGain → trackInputNode
+    const nativeFilter = dawCtx.createBiquadFilter();
+    nativeFilter.type = 'lowpass';
+    nativeFilter.frequency.value = Number(mergedParams.cutoff || mergedParams.filter_frequency) || 14000;
+    nativeFilter.Q.value = Number(mergedParams.resonance || mergedParams.filter_Q) || 1.0;
 
-    const connectFilterToGain = () => {
-      try {
-        // Conexão explícita em ambos os sentidos para evitar silenciamento por rotas internas do Tone.
-        const filterInput = (externalFilter as any)?.input ?? (externalFilter as any)?.context?.destination ?? externalFilter;
-        const filterOutput = (externalFilter as any)?.output ?? (externalFilter as any)?.output?.output ?? externalFilter;
-        if (filterInput && filterOutput) {
-          try { (filterOutput as any).disconnect?.(); } catch {}
-          try { (filterOutput as any).connect?.(volumeGain); } catch {}
-          try { Tone.connect(externalFilter, volumeGain as unknown as AudioNode); } catch {}
-        }
-      } catch {}
-    };
-    connectFilterToGain();
+    // nativeFilter → volumeGain (rota principal garantida)
+    nativeFilter.connect(volumeGain);
 
     // ── Instanciação Sonora Avançada ─────────────────────────────────────────────
     let synth: any = null;
@@ -636,33 +625,30 @@ class VirtualInstrumentEngine {
       });
     }
 
-    // Synth → Filter (cadeia Tone.js) — a saída do filtro vai ao volumeGain nativo acima.
-    // Conecta também a saída nativa do synth para o filtro para garantir que todos os tipos
-    // (Sampler, PolySynth, DrumKitWrapper) tenham a rota de áudio ativa, mesmo quando a
-    // destination global do Tone estiver silenciada pela DAW.
+    // Conecta synth → nativeFilter usando a interface padrão do Web Audio API.
+    // Para DrumKitSynthWrapper que expõe um GainNode de saída (synth.output),
+    // conectamos diretamente a saída nativa. Para PolySynth e Sampler do Tone.js
+    // tentamos via Tone.connect() que usa a API interna do Tone.
     try {
-      const synthSource = synth?.output ?? synth;
-      if (synthSource && synthSource !== externalFilter) {
-        try { synthSource.disconnect?.(externalFilter); } catch {}
-        try { synthSource.connect?.(externalFilter); } catch {}
-        try { Tone.connect(synthSource as any, externalFilter as any); } catch {}
+      if (typeof synth.output?.connect === 'function') {
+        // DrumKitSynthWrapper — saída é um GainNode nativo
+        synth.output.connect(nativeFilter);
+      } else {
+        // PolySynth / Sampler — usa Tone.connect que respeita o grafo Tone.js
+        Tone.connect(synth, nativeFilter as unknown as Tone.ToneAudioNode);
       }
     } catch {}
 
-    try {
-      synth.disconnect?.(Tone.getDestination());
-    } catch {}
-    try {
-      synth.disconnect?.(Tone.Destination);
-    } catch {}
-    connectFilterToGain();
+    // Remove rota padrão Tone.js → Tone.Destination para evitar sons duplicados
+    try { synth.disconnect?.(Tone.getDestination()); } catch {}
+    try { synth.disconnect?.(Tone.Destination); } catch {}
 
     const activeVI: ActiveVI = {
       id: `vi_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
       trackId,
       preset,
       synth,
-      filter: externalFilter,
+      filter: nativeFilter,
       params: mergedParams,
       channel,
       meter,
@@ -914,28 +900,36 @@ class VirtualInstrumentEngine {
     if (!vi || !vi.synth) return;
 
     vi.params[paramId] = value;
-    const now = Tone.now();
+    const ctx = audioEngine.getContext();
+    const now = ctx ? ctx.currentTime : Tone.now();
 
     try {
       if (vi.filter && (paramId === 'cutoff' || paramId === 'filter_frequency')) {
-        vi.filter.frequency.rampTo(value, 0.02, now);
+        // vi.filter é um BiquadFilterNode nativo
+        vi.filter.frequency.cancelScheduledValues(now);
+        vi.filter.frequency.setTargetAtTime(Math.max(20, Math.min(20000, value)), now, 0.02);
       } else if (vi.filter && (paramId === 'resonance' || paramId === 'filter_Q')) {
-        vi.filter.Q.rampTo(value, 0.02, now);
+        vi.filter.Q.cancelScheduledValues(now);
+        vi.filter.Q.setTargetAtTime(Math.max(0.001, value), now, 0.02);
       } else if (paramId === 'attack' || paramId === 'envelope_attack') {
-        vi.synth.attack = value;
+        try { vi.synth.attack = value; } catch {}
+        try { (vi.synth as any).set?.({ envelope: { attack: value } }); } catch {}
       } else if (paramId === 'release' || paramId === 'envelope_release') {
-        vi.synth.release = value;
+        try { vi.synth.release = value; } catch {}
+        try { (vi.synth as any).set?.({ envelope: { release: value } }); } catch {}
       } else if (paramId === 'volume') {
-        if (vi.volumeGain) {
+        if (vi.volumeGain && ctx) {
+          vi.volumeGain.gain.cancelScheduledValues(now);
+          vi.volumeGain.gain.setValueAtTime(Math.max(0, Math.min(2, value)), now);
+        } else if (vi.volumeGain) {
           vi.volumeGain.gain.value = Math.max(0, Math.min(2, value));
-        } else {
-          vi.channel.volume.rampTo(value, 0.01, now);
         }
       } else if (paramId === 'pan') {
-        if (vi.pannerNode) {
+        if (vi.pannerNode && ctx) {
+          vi.pannerNode.pan.cancelScheduledValues(now);
+          vi.pannerNode.pan.setValueAtTime(Math.max(-1, Math.min(1, value)), now);
+        } else if (vi.pannerNode) {
           vi.pannerNode.pan.value = Math.max(-1, Math.min(1, value));
-        } else {
-          vi.channel.pan.rampTo(value, 0.01, now);
         }
       }
     } catch {}
@@ -1115,7 +1109,6 @@ class VirtualInstrumentEngine {
       }
       if (vi.filter) {
         try { vi.filter.disconnect(); } catch {}
-        try { vi.filter.dispose(); } catch {}
       }
       // Nós nativos (GainNode, StereoPannerNode) — desconecta tudo de uma vez
       if (vi.outputGain) {

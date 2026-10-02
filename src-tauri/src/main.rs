@@ -6,6 +6,7 @@ mod scanner;
 mod ui_schema;
 mod supabase_sync;
 mod native_audio;
+mod native_midi;
 mod ws_bridge;
 
 use scanner::ScannedPluginItem;
@@ -174,6 +175,18 @@ async fn sync_instrument_to_supabase(payload: SupabaseSyncPayload) -> Result<Syn
     supabase_sync::sync_to_supabase(payload).await
 }
 
+// 7. Comandos Tauri de Hardware MIDI Nativo (CoreMIDI no macOS / WinMM no Windows)
+#[tauri::command]
+fn get_native_midi_devices() -> Vec<native_midi::NativeMidiPortInfo> {
+    native_midi::list_midi_inputs()
+}
+
+#[tauri::command]
+fn refresh_native_midi_devices(app: tauri::AppHandle) -> Vec<native_midi::NativeMidiPortInfo> {
+    native_midi::init_native_midi_monitoring(app);
+    native_midi::list_midi_inputs()
+}
+
 /// Servidor HTTP de Background leve (127.0.0.1:4848) para conectar com a DAW Web no navegador
 fn start_local_daemon_bridge() {
     thread::spawn(|| {
@@ -227,6 +240,13 @@ fn start_local_daemon_bridge() {
                 let _ = request.respond(response);
             } else if url.starts_with("/api/native/devices") {
                 let devices = native_audio::NativeAudioEngine::get_available_devices();
+                let json = serde_json::json!({ "devices": devices });
+                let response = tiny_http::Response::from_string(json.to_string())
+                    .with_header(cors_header)
+                    .with_header(content_type);
+                let _ = request.respond(response);
+            } else if url.starts_with("/api/midi/devices") {
+                let devices = native_midi::list_midi_inputs();
                 let json = serde_json::json!({ "devices": devices });
                 let response = tiny_http::Response::from_string(json.to_string())
                     .with_header(cors_header)
@@ -442,6 +462,10 @@ async fn main() {
 
     // 3. Execução do app Desktop Tauri
     tauri::Builder::default()
+        .setup(|app| {
+            native_midi::init_native_midi_monitoring(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             inspect_vst_dll,
             vst_load_session,
@@ -462,7 +486,9 @@ async fn main() {
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,
-            sync_instrument_to_supabase
+            sync_instrument_to_supabase,
+            get_native_midi_devices,
+            refresh_native_midi_devices
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar aplicativo Tauri RecDAW Companion");

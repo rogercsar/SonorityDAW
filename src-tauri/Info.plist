@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Sonority.DAW precisa de acesso ao microfone e entradas de áudio para gravação de instrumentos e faixas vocais.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Sonority.DAW precisa de acesso à câmera para gravação de vídeo sincronizado nas faixas da DAW.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Sonority.DAW precisa de acesso ao Bluetooth para conectar controladores e teclados MIDI sem fio.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>Sonority.DAW precisa de acesso ao Bluetooth para conectar periféricos e interfaces MIDI.</string>
+</dict>
+</plist>

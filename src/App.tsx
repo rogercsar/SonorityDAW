@@ -5,6 +5,7 @@ import { videoSyncEngine } from './services/videoSyncEngine';
 import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage } from './services/projectService';
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
+import { isTauriDesktop, listDesktopUserProfiles, saveDesktopUserProfile } from './services/desktopStorage';
 
 // Pages
 const LandingPage = lazy(() => import('./components/landing/LandingPage').then((module) => ({ default: module.LandingPage })));
@@ -773,11 +774,44 @@ export function App() {
     }
   }, [project.id, project.tracks.map((track) => `${track.id}:${track.viPresetId || track.instrument || ''}`).join('|')]);
 
-  // ─── Auth side effects & Cloud Sync ───────────────────────────────────────────
+  // ─── Auth side effects & Cloud/Offline Sync ───────────────────────────────────
   useEffect(() => {
+    // 1. Restauração imediata de perfil local / offline
+    try {
+      const storedUser = localStorage.getItem('sonority_user');
+      if (storedUser) {
+        setUser(JSON.parse(storedUser));
+      } else if (isTauriDesktop()) {
+        listDesktopUserProfiles().then((profiles) => {
+          if (profiles.length > 0) {
+            const latest = profiles[0];
+            const offlineUser = {
+              id: latest.id,
+              email: latest.email,
+              user_metadata: { full_name: latest.fullName, avatar_url: latest.avatarUrl },
+              offline_mode: true,
+              offlineProfileFolder: latest.localProfileFolder,
+            };
+            setUser(offlineUser);
+            localStorage.setItem('sonority_user', JSON.stringify(offlineUser));
+          }
+        }).catch(() => {});
+      }
+    } catch {}
+
+    // 2. Carregar projetos locais imediatamente (offline-first)
+    loadUserProjects().then((projects) => {
+      if (projects && projects.length > 0) {
+        setSavedProjectsList(projects);
+      }
+    }).catch(() => {
+      const fallbackList = getStoredLocalProjects();
+      if (fallbackList.length > 0) setSavedProjectsList(fallbackList);
+    });
+
     const syncUserData = async (currentUser: any) => {
       let finalUser = currentUser;
-      if (isSupabaseConfigured && currentUser?.id) {
+      if (isSupabaseConfigured && currentUser?.id && navigator.onLine) {
         try {
           const profile = await fetchUserProfile(currentUser.id);
           if (profile?.full_name) {
@@ -791,13 +825,18 @@ export function App() {
             };
           }
         } catch (e) {
-          console.warn('[Sync] Erro ao buscar perfil:', e);
+          console.warn('[Sync] Erro ao buscar perfil na nuvem:', e);
         }
       }
+
       setUser(finalUser);
       localStorage.setItem('sonority_user', JSON.stringify(finalUser));
 
-      // Carregar projetos sincronizados (Supabase primeiro, depois localStorage)
+      if (isTauriDesktop() && finalUser) {
+        saveDesktopUserProfile(finalUser).catch(() => {});
+      }
+
+      // Re-sincroniza lista de projetos
       try {
         const projects = await loadUserProjects();
         if (projects && projects.length > 0) {
@@ -809,24 +848,24 @@ export function App() {
     };
 
     if (isSupabaseConfigured) {
-      supabase.auth.getSession().then(({ data: { session } }) => {
+      if (navigator.onLine) {
+        supabase.auth.getSession().then(({ data: { session } }) => {
+          if (session?.user) {
+            syncUserData(session.user);
+          }
+        }).catch(() => {});
+      }
+
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
         if (session?.user) {
           syncUserData(session.user);
-        }
-      });
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (session?.user) {
-          syncUserData(session.user);
-        } else {
+        } else if (event === 'SIGNED_OUT') {
+          // Apenas limpa usuário se foi um logout explícito
           setUser(null);
           localStorage.removeItem('sonority_user');
         }
       });
       return () => subscription.unsubscribe();
-    } else {
-      // Offline / Local fallback inicial
-      const list = getStoredLocalProjects();
-      setSavedProjectsList(list.length > 0 ? list : [project]);
     }
   }, []);
 
@@ -1726,6 +1765,9 @@ export function App() {
   const handleLoginSuccess = (u: any) => {
     localStorage.setItem('sonority_user', JSON.stringify(u));
     setUser(u);
+    if (isTauriDesktop() && u) {
+      saveDesktopUserProfile(u).catch(() => {});
+    }
     setAuthModalConfig({ isOpen: false, mode: 'login' });
     setCurrentView('dashboard');
   };

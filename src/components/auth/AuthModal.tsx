@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase, isSupabaseConfigured } from '../../services/supabase';
-import { X, Lock, Mail, User, AlertCircle, CheckCircle, Sparkles, Eye, EyeOff, ArrowLeft, KeyRound } from 'lucide-react';
+import { X, Lock, Mail, User, AlertCircle, CheckCircle, Sparkles, Eye, EyeOff, ArrowLeft, KeyRound, HardDrive, WifiOff } from 'lucide-react';
+import {
+  isTauriDesktop,
+  saveDesktopUserProfile,
+  verifyDesktopOfflineLogin,
+  listDesktopUserProfiles,
+  DesktopUserProfile,
+} from '../../services/desktopStorage';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -25,10 +32,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [localProfiles, setLocalProfiles] = useState<DesktopUserProfile[]>([]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setScreen(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (isOpen && isTauriDesktop()) {
+      listDesktopUserProfiles().then((profiles) => {
+        setLocalProfiles(profiles);
+        if (profiles.length > 0 && !email) {
+          setEmail(profiles[0].email);
+          if (profiles[0].fullName) {
+            setFullName(profiles[0].fullName);
+          }
+        }
+      }).catch(() => {});
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -87,21 +109,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    if (!isSupabaseConfigured) {
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+
+    // Se estiver sem internet ou em modo local sem Supabase
+    if (!isSupabaseConfigured || (isOffline && screen === 'login')) {
+      if (screen === 'login' && isTauriDesktop()) {
+        const offlineUser = await verifyDesktopOfflineLogin(email, password);
+        if (offlineUser) {
+          setSuccessMsg('Conectado em Modo Studio Offline (Perfil Local no Desktop)!');
+          setTimeout(() => {
+            onSuccess(offlineUser);
+            onClose();
+          }, 400);
+          setLoading(false);
+          return;
+        } else if (isOffline) {
+          setErrorMsg('Computador offline. Verifique a senha ou conecte à internet para sincronizar.');
+          setLoading(false);
+          return;
+        }
+      }
+
       const mockUser = {
         id: 'user-local-' + Date.now(),
         email,
         user_metadata: { full_name: fullName || 'Produtor Sonority' },
       };
-      try {
-        localStorage.setItem('sonority_user', JSON.stringify(mockUser));
-      } catch (e) {
-        console.warn('Erro ao salvar usuário localmente:', e);
+
+      if (isTauriDesktop()) {
+        try {
+          await saveDesktopUserProfile(mockUser, password);
+        } catch (e) {
+          console.warn('Erro ao salvar pasta de perfil local:', e);
+        }
+      } else {
+        try {
+          localStorage.setItem('sonority_user', JSON.stringify(mockUser));
+        } catch (e) {
+          console.warn('Erro ao salvar usuário localmente:', e);
+        }
       }
+
       setSuccessMsg(
         screen === 'login'
           ? 'Login efetuado com sucesso (Modo Studio Local)!'
-          : 'Conta criada com sucesso! Bem-vindo ao Sonority DAW.'
+          : 'Conta criada com sucesso! Pasta de perfil configurada no desktop.'
       );
       setTimeout(() => {
         onSuccess(mockUser);
@@ -112,10 +164,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       if (screen === 'login') {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        let authUser: any = null;
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          authUser = data.user;
+        } catch (onlineErr: any) {
+          const errMsg = (onlineErr?.message || '').toLowerCase();
+          // Se falhou por motivo de rede/timeout/offline, tenta validar contra o perfil local do desktop
+          if (isTauriDesktop() && (errMsg.includes('fetch') || errMsg.includes('network') || errMsg.includes('failed') || !navigator.onLine)) {
+            const offlineUser = await verifyDesktopOfflineLogin(email, password);
+            if (offlineUser) {
+              setSuccessMsg('Conectado em Modo Offline (Perfil Local do Desktop)!');
+              setTimeout(() => { onSuccess(offlineUser); onClose(); }, 500);
+              return;
+            }
+          }
+          throw onlineErr;
+        }
+
+        // Salva/atualiza pasta de perfil local com credenciais offline
+        if (isTauriDesktop() && authUser) {
+          await saveDesktopUserProfile(authUser, password);
+        }
+
         setSuccessMsg('Login efetuado com sucesso!');
-        setTimeout(() => { onSuccess(data.user); onClose(); }, 500);
+        setTimeout(() => { onSuccess(authUser); onClose(); }, 500);
       } else {
         const { data, error } = await supabase.auth.signUp({
           email,
@@ -128,7 +202,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           },
         });
         if (error) throw error;
-        setSuccessMsg('Conta criada! Você já pode acessar seus projetos.');
+
+        // Cria pasta de perfil local no desktop logo após cadastro
+        if (isTauriDesktop() && data.user) {
+          await saveDesktopUserProfile(data.user, password);
+        }
+
+        setSuccessMsg('Conta criada! Perfil local configurado no computador.');
         setTimeout(() => { onSuccess(data.user); onClose(); }, 500);
       }
     } catch (err: any) {
@@ -141,6 +221,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         friendlyMsg = 'Este e-mail já está cadastrado. Alterne para a aba de Login.';
       } else if (friendlyMsg.includes('Password should be at least')) {
         friendlyMsg = 'A senha deve conter no mínimo 6 caracteres.';
+      } else if (friendlyMsg.includes('Failed to fetch') || friendlyMsg.includes('network')) {
+        friendlyMsg = 'Sem conexão com a internet e nenhum perfil local compatível encontrado.';
       }
       setErrorMsg(friendlyMsg);
     } finally {
@@ -241,6 +323,46 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               }}
               className={`${inputBase} pl-9 pr-4`}
             />
+          </div>
+        </div>
+      )}
+
+      {typeof navigator !== 'undefined' && !navigator.onLine && (
+        <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-800/60 flex items-center gap-2 text-xs text-amber-300">
+          <WifiOff className="w-4 h-4 flex-shrink-0" />
+          <span>Modo Offline: Você pode acessar diretamente utilizando o perfil salvo neste computador.</span>
+        </div>
+      )}
+
+      {screen === 'login' && localProfiles.length > 0 && (
+        <div className="space-y-1.5 p-3 rounded-xl bg-neutral-900/80 border border-neutral-800">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-neutral-400">
+            <HardDrive className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Perfis salvos neste computador (Desktop):</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {localProfiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setEmail(p.email);
+                  if (p.fullName) setFullName(p.fullName);
+                }}
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all border ${
+                  email.toLowerCase() === p.email.toLowerCase()
+                    ? 'bg-indigo-600/30 border-indigo-500 text-white font-medium'
+                    : 'bg-neutral-800/60 border-neutral-700/60 text-neutral-300 hover:bg-neutral-700/60'
+                }`}
+              >
+                <img
+                  src={p.avatarUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(p.email)}`}
+                  alt={p.fullName}
+                  className="w-4 h-4 rounded-full bg-neutral-700 flex-shrink-0"
+                />
+                <span className="truncate max-w-[140px]">{p.fullName || p.email}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}

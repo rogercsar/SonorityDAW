@@ -1557,7 +1557,14 @@ export class AudioEngine {
             };
             stream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
           } catch (e2: any) {
-            capturedError = e2?.message || e?.message || 'Interface de áudio não acessível';
+            // Fallback 2 (Crítico para macOS e microfones integrados): tenta áudio padrão sem forçar 4 canais
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: selectedDeviceId ? { deviceId: selectedDeviceId } : true,
+              });
+            } catch (e3: any) {
+              capturedError = e3?.message || e2?.message || e?.message || 'Interface de áudio não acessível';
+            }
           }
         }
       }

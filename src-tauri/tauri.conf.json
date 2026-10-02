@@ -56,12 +56,16 @@
       "identifier": "com.sonority.daw",
       "longDescription": "Sonority.DAW - Estação de Trabalho de Áudio Digital Profissional com motor de baixa latência nativo e suporte a VST",
       "macOS": {
-        "frameworks": [],
-        "minimumSystemVersion": "",
+        "frameworks": [
+          "CoreAudio",
+          "AudioToolbox",
+          "CoreMIDI"
+        ],
+        "minimumSystemVersion": "10.13",
         "exceptionDomain": "",
         "signingIdentity": null,
         "providerShortName": null,
-        "entitlements": null
+        "entitlements": "Entitlements.plist"
       },
       "resources": [],
       "shortDescription": "Sonority.DAW Professional Audio Workstation",
@@ -73,10 +77,6 @@
       }
     },
     "security": {
-      "assetProtocol": {
-        "enable": true,
-        "scope": ["$DOCUMENT/SonorityDAW/Projects/**"]
-      },
       "csp": null
     },
     "windows": [

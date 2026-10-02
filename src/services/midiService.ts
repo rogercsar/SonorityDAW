@@ -11,6 +11,7 @@
  */
 
 import { WebMidi, Input, PortEvent, NoteMessageEvent, ControlChangeMessageEvent, MessageEvent } from 'webmidi';
+import { isTauriDesktop } from './desktopStorage';
 
 export interface MIDIDeviceInfo {
   id: string;
@@ -19,6 +20,7 @@ export interface MIDIDeviceInfo {
   type?: 'input' | 'output';
   state?: string;
   connection?: string;
+  isNative?: boolean;
 }
 
 export type MidiNoteOnCallback = (note: number, velocity: number, deviceId: string, channel: number) => void;
@@ -48,7 +50,14 @@ class MidiService {
   // Estado atual do pitch bend por dispositivo (valor entre -1.0 e 1.0)
   private currentPitchBend: Record<string, number> = {};
 
+  // Dispositivos MIDI nativos descobertos via CoreMIDI (macOS) / WinMM (Windows) pelo backend Tauri
+  private nativeInputs: MIDIDeviceInfo[] = [];
+  private isNativeListening = false;
+
   constructor() {
+    if (isTauriDesktop()) {
+      this.supported = true;
+    }
     // Auto-iniciar em ambiente cliente se disponível
     if (typeof window !== 'undefined') {
       this.init().catch(() => {});
@@ -56,10 +65,12 @@ class MidiService {
   }
 
   /**
-   * Inicializa o WebMidi.js com suporte a mensagens de canal e controladores.
+   * Inicializa o suporte a MIDI:
+   * 1. No Desktop (macOS / Windows), ativa o subsistema nativo via CoreMIDI/WinMM do Tauri.
+   * 2. Na Web ou browsers com suporte, ativa o WebMidi.js.
    */
   public async init(): Promise<boolean> {
-    if (this.isInitialized && WebMidi.enabled) {
+    if (this.isInitialized && (WebMidi.enabled || this.nativeInputs.length > 0)) {
       return true;
     }
     if (this.isInitializing && this.initPromise) {
@@ -71,50 +82,53 @@ class MidiService {
       try {
         if (typeof window === 'undefined') return false;
 
-        // Se WebMidi já estiver ativo, re-sincroniza portas
-        if (WebMidi.enabled) {
-          this.isInitialized = true;
-          this.isInitializing = false;
-          this.syncInputs();
-          this.notifyDevicesChange();
-          return true;
+        let nativeSuccess = false;
+        if (isTauriDesktop()) {
+          nativeSuccess = await this.initNativeTauriMidi();
         }
 
-        await WebMidi.enable({ sysex: false });
-        this.isInitialized = true;
-        this.supported = true;
+        // Tenta também WebMidi.js (se suportado pelo navegador ou WebView)
+        let webMidiSuccess = false;
+        if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+          try {
+            await WebMidi.enable({ sysex: false });
+            webMidiSuccess = true;
+            console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
 
-        console.info('[WebMidi.js] Interface de hardware MIDI ativada com sucesso.');
+            WebMidi.addListener('connected', (event: PortEvent) => {
+              console.info(`[WebMidi.js] Dispositivo conectado: ${event.port.name} (${event.port.type})`);
+              if (event.port.type === 'input') {
+                this.bindInputListeners(event.port as Input);
+              }
+              this.notifyDevicesChange();
+            });
 
-        // ─── Reconexão Automática de Hardware (USB & Bluetooth) ─────────────────────
-        WebMidi.addListener('connected', (event: PortEvent) => {
-          console.info(`[WebMidi.js] Dispositivo conectado: ${event.port.name} (${event.port.type})`);
-          if (event.port.type === 'input') {
-            this.bindInputListeners(event.port as Input);
+            WebMidi.addListener('disconnected', (event: PortEvent) => {
+              console.warn(`[WebMidi.js] Dispositivo desconectado: ${event.port.name} (${event.port.type})`);
+              if (event.port.type === 'input') {
+                this.handleDeviceDisconnected(event.port.id);
+              }
+              this.notifyDevicesChange();
+            });
+
+            WebMidi.addListener('portschanged', () => {
+              this.syncInputs();
+              this.notifyDevicesChange();
+            });
+
+            this.syncInputs();
+          } catch (webErr) {
+            console.warn('[WebMidi.js] Web MIDI não disponível ou bloqueado:', webErr);
           }
-          this.notifyDevicesChange();
-        });
+        }
 
-        WebMidi.addListener('disconnected', (event: PortEvent) => {
-          console.warn(`[WebMidi.js] Dispositivo desconectado: ${event.port.name} (${event.port.type})`);
-          if (event.port.type === 'input') {
-            this.handleDeviceDisconnected(event.port.id);
-          }
-          this.notifyDevicesChange();
-        });
-
-        WebMidi.addListener('portschanged', () => {
-          this.syncInputs();
-          this.notifyDevicesChange();
-        });
-
-        // Configura inputs já disponíveis inicialmente
-        this.syncInputs();
+        const success = nativeSuccess || webMidiSuccess;
+        this.isInitialized = success;
+        this.supported = success || isTauriDesktop();
         this.notifyDevicesChange();
-
-        return true;
+        return success;
       } catch (err) {
-        console.warn('[WebMidi.js] Não foi possível ativar o subsistema MIDI:', err);
+        console.warn('[MidiService] Não foi possível ativar subsistema MIDI:', err);
         this.isInitialized = false;
         return false;
       } finally {
@@ -123,6 +137,78 @@ class MidiService {
     })();
 
     return this.initPromise;
+  }
+
+  /**
+   * Conecta ao subsistema MIDI nativo do backend Tauri (CoreMIDI no Mac / WinMM no Windows)
+   */
+  private async initNativeTauriMidi(): Promise<boolean> {
+    if (!isTauriDesktop()) return false;
+    try {
+      const tauri = (window as any).__TAURI__;
+      if (!tauri?.invoke) return false;
+
+      // 1. Carrega portas nativas de entrada do SO
+      const nativePorts: Array<{ id: string; name: string; port_index: number }> =
+        await tauri.invoke('get_native_midi_devices');
+
+      this.nativeInputs = (nativePorts || []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        manufacturer: 'Hardware Nativo (CoreMIDI/WinMM)',
+        type: 'input',
+        state: 'connected',
+        connection: 'open',
+        isNative: true,
+      }));
+
+      // 2. Registra ouvinte global de eventos de mensagens MIDI se ainda não ativo
+      if (!this.isNativeListening && tauri.event?.listen) {
+        this.isNativeListening = true;
+        tauri.event.listen('native-midi-event', (event: any) => {
+          const payload = event?.payload;
+          if (!payload) return;
+          this.handleNativeMidiMessage(payload);
+        });
+      }
+
+      console.info(`[Native MIDI] ${this.nativeInputs.length} dispositivo(s) MIDI nativo(s) reconhecido(s) via CoreMIDI/WinMM.`);
+      return true;
+    } catch (err) {
+      console.warn('[Native MIDI] Falha ao comunicar com backend MIDI nativo:', err);
+      return false;
+    }
+  }
+
+  /**
+   * Trata mensagens NoteOn, NoteOff, PitchBend e ControlChange recebidas do CoreMIDI/WinMM
+   */
+  private handleNativeMidiMessage(payload: any) {
+    const { event_type, device_id, channel = 1, note, velocity = 0, value = 0, controller = 0 } = payload;
+    const noteKey = `${device_id}:${channel}:${note}`;
+
+    if (event_type === 'noteon' && typeof note === 'number') {
+      const vel = Math.max(0, Math.min(127, velocity));
+      if (vel === 0) {
+        this.activeNotes.delete(noteKey);
+        this.dispatchNoteOff(note, device_id, channel);
+      } else {
+        if (this.activeNotes.has(noteKey)) {
+          this.dispatchNoteOff(note, device_id, channel);
+          this.activeNotes.delete(noteKey);
+        }
+        this.activeNotes.add(noteKey);
+        this.dispatchNoteOn(note, vel, device_id, channel);
+      }
+    } else if (event_type === 'noteoff' && typeof note === 'number') {
+      this.activeNotes.delete(noteKey);
+      this.dispatchNoteOff(note, device_id, channel);
+    } else if (event_type === 'pitchbend') {
+      this.currentPitchBend[device_id] = typeof value === 'number' ? value : 0;
+      this.dispatchPitchBend(this.currentPitchBend[device_id], device_id, channel);
+    } else if (event_type === 'controlchange') {
+      this.dispatchControlChange(controller, Math.round(value), device_id, channel);
+    }
   }
 
   /**
@@ -297,34 +383,67 @@ class MidiService {
   // ─── API Pública ────────────────────────────────────────────────────────────
 
   public isMidiSupported(): boolean {
-    return this.supported;
+    return this.supported || isTauriDesktop();
   }
 
   public isMidiEnabled(): boolean {
-    return WebMidi.enabled;
+    return WebMidi.enabled || this.nativeInputs.length > 0;
   }
 
   public getInputs(): MIDIDeviceInfo[] {
-    if (!WebMidi.enabled) return [];
-    return WebMidi.inputs.map((input) => ({
-      id: input.id,
-      name: input.name || 'Controlador MIDI',
-      manufacturer: input.manufacturer || 'Genérico',
-      type: 'input',
-      state: input.state,
-      connection: input.connection,
-    }));
+    const webMidiList: MIDIDeviceInfo[] = WebMidi.enabled
+      ? WebMidi.inputs.map((input) => ({
+          id: input.id,
+          name: input.name || 'Controlador MIDI',
+          manufacturer: input.manufacturer || 'Genérico',
+          type: 'input' as const,
+          state: input.state,
+          connection: input.connection,
+          isNative: false,
+        }))
+      : [];
+
+    const map = new Map<string, MIDIDeviceInfo>();
+    // Prioriza entradas nativas (CoreMIDI no macOS / WinMM no Windows)
+    for (const d of this.nativeInputs) {
+      map.set(d.name.toLowerCase().trim(), d);
+    }
+    for (const d of webMidiList) {
+      const key = d.name.toLowerCase().trim();
+      if (!map.has(key)) {
+        map.set(key, d);
+      }
+    }
+    return Array.from(map.values());
   }
 
-  /** Re-lê as portas MIDI atuais e notifica a UI (sem precisar desmontar a tela). */
+  /** Re-lê as portas MIDI atuais (nativas CoreMIDI/WinMM e WebMidi) e notifica a UI */
   public refreshInputs(): MIDIDeviceInfo[] {
+    if (isTauriDesktop()) {
+      const tauri = (window as any).__TAURI__;
+      if (tauri?.invoke) {
+        tauri.invoke('refresh_native_midi_devices').then((ports: any[]) => {
+          this.nativeInputs = (ports || []).map((p) => ({
+            id: p.id,
+            name: p.name,
+            manufacturer: 'Hardware Nativo (CoreMIDI/WinMM)',
+            type: 'input' as const,
+            state: 'connected',
+            connection: 'open',
+            isNative: true,
+          }));
+          this.notifyDevicesChange();
+        }).catch(() => {});
+      }
+    }
+
     this.syncInputs();
     const list = this.getInputs();
     this.devicesChangeListeners.forEach((cb) => {
       try {
         cb(list);
       } catch (err) {
-        console.error('[WebMidi.js] Erro no DevicesChange callback:', err);
+        console.error('[MidiService] Erro no DevicesChange callback:', err);
       }
     });
     return list;

@@ -303,66 +303,73 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     let micAnalyser: AnalyserNode | null = null;
     let isCancelled = false;
 
-    navigator.mediaDevices.enumerateDevices?.()
-      .then((devices) => {
-        if (isCancelled) return;
-        const audioInputs = devices.filter((d) => d.kind === 'audioinput');
-        if (audioInputs.length === 0) {
-          setMicPermission('not_found');
-          setAudioInputDevices([]);
+    const connectMicStream = async () => {
+      try {
+        let stream: MediaStream | null = null;
+        const targetDeviceId = track.inputDeviceId && track.inputDeviceId !== 'virtual' && track.inputDeviceId !== 'default'
+          ? track.inputDeviceId
+          : undefined;
+
+        // 1. Tenta com constraints de estúdio se um dispositivo específico foi escolhido
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: targetDeviceId ? { exact: targetDeviceId } : undefined,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              channelCount: { ideal: 4 },
+              sampleRate: { ideal: 48000 },
+            },
+          });
+        } catch {
+          // 2. Fallback resiliente (essencial para Mac/macOS e microfones integrados)
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: targetDeviceId ? { deviceId: targetDeviceId } : true,
+            });
+          } catch {
+            // 3. Fallback genérico para microfone padrão do sistema
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+        }
+
+        if (isCancelled || !stream) {
+          stream?.getTracks().forEach((t) => t.stop());
           return;
         }
 
-        const audioConstraints: MediaTrackConstraints = {
-          deviceId: track.inputDeviceId && track.inputDeviceId !== 'virtual'
-            ? { exact: track.inputDeviceId }
-            : undefined,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: { ideal: 4 },
-          sampleRate: { ideal: 48000 },
-        };
+        activeStream = stream;
+        setMicPermission('granted');
 
-        return navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
-          .then((stream) => {
-            if (isCancelled) {
-              stream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            activeStream = stream;
-            setMicPermission('granted');
+        try {
+          const ctx = audioEngine.getContext();
+          micSource = ctx.createMediaStreamSource(stream);
+          micAnalyser = ctx.createAnalyser();
+          micAnalyser.fftSize = 256;
+          micAnalyser.smoothingTimeConstant = 0.3;
 
-            try {
-              const ctx = audioEngine.getContext();
-              micSource = ctx.createMediaStreamSource(stream);
-              micAnalyser = ctx.createAnalyser();
-              micAnalyser.fftSize = 256;
-              micAnalyser.smoothingTimeConstant = 0.3;
+          if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
+            const splitter = ctx.createChannelSplitter(4);
+            micSource.connect(splitter);
+            const selCh = Math.min(track.inputChannel, 3);
+            splitter.connect(micAnalyser, selCh, 0);
+          } else {
+            micSource.connect(micAnalyser);
+          }
 
-              if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
-                const splitter = ctx.createChannelSplitter(4);
-                micSource.connect(splitter);
-                const selCh = Math.min(track.inputChannel, 3);
-                splitter.connect(micAnalyser, selCh, 0);
-              } else {
-                micSource.connect(micAnalyser);
-              }
+          audioEngine.setTrackInputMonitor(track.id, micAnalyser);
+        } catch (err) {
+          console.warn('[TrackHeader] Erro ao conectar micAnalyser:', err);
+        }
 
-              audioEngine.setTrackInputMonitor(track.id, micAnalyser);
-            } catch (err) {
-              console.warn('[TrackHeader] Erro ao conectar micAnalyser:', err);
-            }
-
-            return navigator.mediaDevices.enumerateDevices();
-          })
-          .then((devs) => {
-            if (!isCancelled && devs) {
-              setAudioInputDevices(devs.filter((d) => d.kind === 'audioinput'));
-            }
-          });
-      })
-      .catch((err: any) => {
+        // Re-enumera agora que a permissão foi garantida (no macOS os nomes só aparecem aqui)
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        if (!isCancelled && devs) {
+          const audioInputs = devs.filter((d) => d.kind === 'audioinput');
+          setAudioInputDevices(audioInputs);
+        }
+      } catch (err: any) {
         if (isCancelled) return;
         if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
           setMicPermission('not_found');
@@ -370,7 +377,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           setMicPermission('denied');
         }
         setAudioInputDevices([]);
-      });
+      }
+    };
+
+    connectMicStream();
 
     return () => {
       isCancelled = true;

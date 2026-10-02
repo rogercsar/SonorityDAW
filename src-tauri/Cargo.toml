@@ -24,6 +24,7 @@ chrono = { version = "0.4", features = ["serde"] }
 cpal = "0.15"
 tokio-tungstenite = "0.20"
 futures-util = "0.3"
+midir = "0.9"
 
 [features]
 default = ["custom-protocol", "vst-loading"]
