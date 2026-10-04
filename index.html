@@ -15,6 +15,31 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet">
+  <script>
+    // Limpeza automatica de Service Workers orfaos e caches de outros projetos no localhost
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (registrations) {
+        if (registrations.length > 0) {
+          Promise.all(registrations.map(function (r) { return r.unregister(); }))
+            .then(function () {
+              if ('caches' in window) {
+                return caches.keys().then(function (names) {
+                  return Promise.all(names.map(function (n) { return caches.delete(n); }));
+                });
+              }
+            })
+            .then(function () {
+              if (navigator.serviceWorker.controller) {
+                window.location.reload();
+              }
+            })
+            .catch(function (err) {
+              console.warn('Erro ao limpar Service Worker orfao:', err);
+            });
+        }
+      });
+    }
+  </script>
 </head>
 
 <body

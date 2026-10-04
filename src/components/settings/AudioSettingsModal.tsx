@@ -63,9 +63,27 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     message: string;
   } | null>(null);
 
+  const NATIVE_SETTINGS_STORAGE_KEY = 'sonority_native_audio_settings';
+
   useEffect(() => {
     setLocalSettings(settings);
   }, [settings]);
+
+  // Carrega preferências de hardware nativo salvas anteriormente
+  useEffect(() => {
+    try {
+      const savedNative = localStorage.getItem(NATIVE_SETTINGS_STORAGE_KEY);
+      if (savedNative) {
+        const parsed = JSON.parse(savedNative);
+        if (parsed.hostApi) setSelectedHostApi(parsed.hostApi);
+        if (parsed.outputDevice) setSelectedNativeOut(parsed.outputDevice);
+        if (parsed.inputDevice) setSelectedNativeIn(parsed.inputDevice);
+        if (parsed.bufferSize) setNativeBufferSize(parsed.bufferSize);
+        if (parsed.sampleRate) setNativeSampleRate(parsed.sampleRate);
+        if (parsed.directMonitoring !== undefined) setDirectMonitoring(parsed.directMonitoring);
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,8 +98,10 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       navigator.mediaDevices
         .enumerateDevices()
         .then((devices) => {
-          setInputDevices(devices.filter((d) => d.kind === 'audioinput'));
-          setOutputDevices(devices.filter((d) => d.kind === 'audiooutput'));
+          const inputs = devices.filter((d) => d.kind === 'audioinput');
+          const outputs = devices.filter((d) => d.kind === 'audiooutput');
+          setInputDevices(inputs);
+          setOutputDevices(outputs);
         })
         .catch((err) => {
           console.warn('[AudioSettingsModal] Falha ao enumerar dispositivos web:', err);
@@ -142,11 +162,112 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     };
   }, [isOpen]);
 
+  // Monitor de Entrada de Áudio ao Vivo em Tempo Real no próprio Modal
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let active = true;
+    let stream: MediaStream | null = null;
+    let sourceNode: MediaStreamAudioSourceNode | null = null;
+    let analyserNode: AnalyserNode | null = null;
+    let animId: number;
+
+    const setupLiveInputMeter = async () => {
+      try {
+        const targetDevId = (localSettings.inputDeviceId && localSettings.inputDeviceId !== 'default')
+          ? localSettings.inputDeviceId
+          : selectedNativeIn;
+
+        stream = await audioEngine.getAudioInputStream(targetDevId);
+        if (!active || !stream) return;
+
+        const ctx = audioEngine.getContext();
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+
+        sourceNode = ctx.createMediaStreamSource(stream);
+        analyserNode = ctx.createAnalyser();
+        analyserNode.fftSize = 256;
+        analyserNode.smoothingTimeConstant = 0.2;
+        sourceNode.connect(analyserNode);
+
+        const dataArray = new Uint8Array(analyserNode.frequencyBinCount);
+
+        const updateMeter = () => {
+          if (!active) return;
+          if (analyserNode) {
+            analyserNode.getByteTimeDomainData(dataArray);
+            let peak = 0;
+            for (let i = 0; i < dataArray.length; i++) {
+              const val = Math.abs(dataArray[i] - 128) / 128;
+              if (val > peak) peak = val;
+            }
+
+            const db = peak > 0.0001 ? 20 * Math.log10(peak) : -96;
+            setNativeMeter((prev) => ({
+              ...prev,
+              inPeak: Math.max(-96, Math.min(0, db)),
+            }));
+          }
+          animId = requestAnimationFrame(updateMeter);
+        };
+
+        animId = requestAnimationFrame(updateMeter);
+      } catch (err) {
+        console.warn('[AudioSettingsModal] Medidor de entrada ao vivo:', err);
+      }
+    };
+
+    setupLiveInputMeter();
+
+    return () => {
+      active = false;
+      cancelAnimationFrame(animId);
+      if (sourceNode) {
+        try { sourceNode.disconnect(); } catch {}
+      }
+      if (stream) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+      }
+    };
+  }, [isOpen, localSettings.inputDeviceId, selectedNativeIn]);
+
   if (!isOpen) return null;
 
   const handleApplyNativeAudio = async () => {
     setIsStartingNative(true);
     try {
+      const nativePrefs = {
+        hostApi: selectedHostApi,
+        outputDevice: selectedNativeOut,
+        inputDevice: selectedNativeIn,
+        bufferSize: nativeBufferSize,
+        sampleRate: nativeSampleRate,
+        directMonitoring,
+      };
+      localStorage.setItem(NATIVE_SETTINGS_STORAGE_KEY, JSON.stringify(nativePrefs));
+
+      // Sincroniza com as configurações gerais de áudio
+      let updatedSettings = { ...localSettings };
+      if (selectedNativeIn) {
+        const matched = inputDevices.find(
+          (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
+        );
+        if (matched) {
+          updatedSettings.inputDeviceId = matched.deviceId;
+        }
+      }
+      if (selectedNativeOut) {
+        const matched = outputDevices.find(
+          (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
+        );
+        if (matched) {
+          updatedSettings.outputDeviceId = matched.deviceId;
+        }
+      }
+      onUpdateSettings(updatedSettings);
+
       const res = await companionService.startNativeAudio({
         host_api: selectedHostApi,
         output_device_name: selectedNativeOut || null,
@@ -197,7 +318,53 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   };
 
   const handleSaveGeneral = () => {
-    onUpdateSettings(localSettings);
+    // 1. Salva preferências do motor nativo no localStorage
+    const nativePrefs = {
+      hostApi: selectedHostApi,
+      outputDevice: selectedNativeOut,
+      inputDevice: selectedNativeIn,
+      bufferSize: nativeBufferSize,
+      sampleRate: nativeSampleRate,
+      directMonitoring,
+    };
+    try {
+      localStorage.setItem(NATIVE_SETTINGS_STORAGE_KEY, JSON.stringify(nativePrefs));
+    } catch {}
+
+    // 2. Sincroniza dispositivo selecionado na aba nativa com o inputDeviceId da DAW
+    let updatedSettings = { ...localSettings };
+    if (selectedNativeIn) {
+      const matched = inputDevices.find(
+        (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
+      );
+      if (matched) {
+        updatedSettings.inputDeviceId = matched.deviceId;
+      }
+    }
+    if (selectedNativeOut) {
+      const matched = outputDevices.find(
+        (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
+      );
+      if (matched) {
+        updatedSettings.outputDeviceId = matched.deviceId;
+      }
+    }
+
+    // 3. Atualiza configurações gerais e salva
+    onUpdateSettings(updatedSettings);
+
+    // 4. Se companion estiver ativo, envia para o backend
+    if (companionConn?.connected) {
+      companionService.startNativeAudio({
+        host_api: selectedHostApi,
+        output_device_name: selectedNativeOut || null,
+        input_device_name: selectedNativeIn || null,
+        sample_rate: nativeSampleRate,
+        buffer_size: nativeBufferSize,
+        direct_monitoring: directMonitoring,
+      }).catch(() => null);
+    }
+
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
@@ -369,8 +536,15 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   </div>
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
-                      <span>Entrada de Linha/Mic</span>
-                      <span>
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                            nativeMeter.inPeak > -60 ? 'bg-emerald-400 shadow-[0_0_5px_#34d399] animate-pulse' : 'bg-zinc-600'
+                          }`}
+                        />
+                        Entrada de Linha/Mic
+                      </span>
+                      <span className={nativeMeter.inPeak > -60 ? 'text-emerald-400 font-bold' : ''}>
                         {nativeMeter.inPeak > -90
                           ? `${nativeMeter.inPeak.toFixed(1)} dBFS`
                           : '-∞ dB'}
@@ -426,16 +600,34 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 </label>
                 <select
                   value={selectedNativeOut}
-                  onChange={(e) => setSelectedNativeOut(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedNativeOut(val);
+                    const matched = outputDevices.find((d) => d.deviceId === val || d.label === val);
+                    if (matched) {
+                      setLocalSettings((prev) => ({ ...prev, outputDeviceId: matched.deviceId }));
+                    }
+                  }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
-                  {nativeDevices
-                    .filter((d) => d.max_output_channels > 0 || d.is_default_output)
-                    .map((dev) => (
-                      <option key={dev.id} value={dev.name}>
-                        {dev.name} ({dev.host_api} - {dev.max_output_channels} canais)
-                      </option>
-                    ))}
+                  {outputDevices.length > 0 && (
+                    <optgroup label="Dispositivos Físicos Conectados (Detectados)">
+                      {outputDevices.map((dev, idx) => (
+                        <option key={dev.deviceId || idx} value={dev.deviceId}>
+                          {dev.label || `Saída de Áudio ${idx + 1}`} (Hardware Conectado)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Drivers ASIO / Hardware">
+                    {nativeDevices
+                      .filter((d) => d.max_output_channels > 0 || d.is_default_output)
+                      .map((dev) => (
+                        <option key={dev.id} value={dev.name}>
+                          {dev.name} ({dev.host_api} - {dev.max_output_channels} canais)
+                        </option>
+                      ))}
+                  </optgroup>
                 </select>
               </div>
 
@@ -447,16 +639,34 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 </label>
                 <select
                   value={selectedNativeIn}
-                  onChange={(e) => setSelectedNativeIn(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedNativeIn(val);
+                    const matched = inputDevices.find((d) => d.deviceId === val || d.label === val);
+                    if (matched) {
+                      setLocalSettings((prev) => ({ ...prev, inputDeviceId: matched.deviceId }));
+                    }
+                  }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
-                  {nativeDevices
-                    .filter((d) => d.max_input_channels > 0 || d.is_default_input)
-                    .map((dev) => (
-                      <option key={dev.id} value={dev.name}>
-                        {dev.name} ({dev.host_api} - {dev.max_input_channels} canais de entrada)
-                      </option>
-                    ))}
+                  {inputDevices.length > 0 && (
+                    <optgroup label="Interfaces e Microfones Físicos Conectados (Detectados)">
+                      {inputDevices.map((dev, idx) => (
+                        <option key={dev.deviceId || idx} value={dev.deviceId}>
+                          {dev.label || `Interface de Entrada ${idx + 1}`} (Hardware Conectado)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Drivers ASIO / Hardware">
+                    {nativeDevices
+                      .filter((d) => d.max_input_channels > 0 || d.is_default_input)
+                      .map((dev) => (
+                        <option key={dev.id} value={dev.name}>
+                          {dev.name} ({dev.host_api} - {dev.max_input_channels} canais de entrada)
+                        </option>
+                      ))}
+                  </optgroup>
                 </select>
               </div>
 

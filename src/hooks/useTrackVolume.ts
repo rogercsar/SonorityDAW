@@ -93,10 +93,18 @@ export function useTrackVolume(
         if (viPeak > rawPeak) rawPeak = viPeak;
       }
 
+      // ── Mapeamento Logarítmico dBFS Profissional (-60 dBFS a 0 dBFS) ──
+      // Converte a amplitude linear (0..1) em escala perceptual de estúdio idêntica a DAWs de mercado
+      let targetLevel = 0;
+      if (rawPeak > 0.001) {
+        const db = 20 * Math.log10(rawPeak); // -60 a 0 dBFS
+        targetLevel = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+      }
+
       // ── Smooth Decay (coefficient 0.85 ≈ ~83ms half-life @ 60fps) ──────────
       const DECAY = 0.85;
-      const newLevel = rawPeak > 0
-        ? Math.max(rawPeak * 100, levelRef.current * DECAY)
+      const newLevel = targetLevel > 0
+        ? Math.max(targetLevel, levelRef.current * DECAY)
         : levelRef.current * DECAY;
 
       levelRef.current = Math.min(100, newLevel);

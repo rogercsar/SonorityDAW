@@ -1450,6 +1450,131 @@ export class AudioEngine {
   }
 
   // --- Audio Recording via Microphone/Interface or Isolated Virtual Instrument ---
+  /**
+   * Obtém o MediaStream de entrada de áudio de forma resiliente e com fidelidade profissional.
+   * - Preserva canais multicanal/estéreo da interface física (evitando que o navegador force mono).
+   * - Desativa cancelamento de eco (AEC), controle automático de ganho (AGC) e supressão de ruído (NS)
+   *   do WebRTC, que destroem o sinal de guitarras, microfones de estúdio e linhas de instrumentos.
+   * - Evita que falhas de restrição em uma interface selecionada causem fallback silencioso para outro dispositivo.
+   */
+  public async getAudioInputStream(deviceId?: string): Promise<MediaStream> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Navegador não possui suporte à API navigator.mediaDevices.getUserMedia.');
+    }
+
+    const ctx = this.getContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
+
+    const selectedDeviceId = (deviceId && deviceId !== 'virtual' && deviceId !== 'default')
+      ? deviceId
+      : undefined;
+
+    let stream: MediaStream | null = null;
+    let lastError: any = null;
+
+    if (selectedDeviceId) {
+      // 1. Tenta alta fidelidade com 4 canais e deviceId exato (sem filtros WebRTC)
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: { exact: selectedDeviceId },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: { ideal: 4, min: 1 },
+          },
+        });
+      } catch (err1) {
+        lastError = err1;
+        // 2. Tenta estéreo de estúdio (2 canais - formato da grande maioria das interfaces USB no Windows)
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: { exact: selectedDeviceId },
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              channelCount: { ideal: 2, min: 1 },
+            },
+          });
+        } catch (err2) {
+          lastError = err2;
+          // 3. Tenta com deviceId ideal (evita rejeição por restrição rígida no Windows)
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: { ideal: selectedDeviceId },
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                channelCount: { ideal: 2, min: 1 },
+              },
+            });
+          } catch (err3) {
+            lastError = err3;
+            // 4. Tenta com deviceId direto desativando processamento
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  deviceId: selectedDeviceId,
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false,
+                },
+              });
+            } catch (err4) {
+              lastError = err4;
+              // 5. Fallback com o deviceId selecionado
+              try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                  audio: { deviceId: selectedDeviceId },
+                });
+              } catch (err5) {
+                lastError = err5;
+                console.warn('[AudioEngine] Todas as tentativas para o dispositivo selecionado falharam:', selectedDeviceId, err5);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Se nenhum dispositivo específico foi selecionado (dispositivo padrão do sistema)
+    if (!stream && !selectedDeviceId) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: { ideal: 4, min: 1 },
+          },
+        });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              channelCount: { ideal: 2, min: 1 },
+            },
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+      }
+    }
+
+    if (!stream) {
+      throw lastError || new Error('Não foi possível inicializar o dispositivo de entrada de áudio.');
+    }
+
+    return stream;
+  }
+
   public async startRecording(
     inputDeviceId?: string,
     targetTrackId?: string,
@@ -1519,53 +1644,16 @@ export class AudioEngine {
         }
       }
     } else {
-      // ── GRAVAÇÃO DE INTERFACE FÍSICA DE ÁUDIO (Behringer UMC404HD 24-bit / 4 Canais) ──
+      // ── GRAVAÇÃO DE INTERFACE FÍSICA DE ÁUDIO (Multicanal / Estéreo / Mono) ──
       this.isInstrumentRecording = false;
       this.instrumentRecordingTrackId = null;
 
       if (inputDeviceId !== 'virtual' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-        const selectedDeviceId = (inputDeviceId && inputDeviceId !== 'default') ? inputDeviceId : undefined;
-
-        // Configuração de Constraints de Hardware Profissional
-        // Impede re-amostragem forçada para 16-bit e desativa todo processamento degradante de voz
-        const studioConstraints: MediaStreamConstraints = {
-          audio: {
-            deviceId: selectedDeviceId ? { exact: selectedDeviceId } : undefined,
-            // DESATIVAR PROCESSAMENTO WEB: Crítico para interfaces de estúdio e instrumentos
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            // FORÇAR PARÂMETROS DA BEHRINGER:
-            channelCount: { ideal: 4 }, // Permite mapear os 4 canais físicos (Inputs 1, 2, 3 e 4)
-            sampleRate: { ideal: 48000 }, // Taxa ideal estável para 24-bit nos navegadores
-          },
-        };
-
         try {
-          stream = await navigator.mediaDevices.getUserMedia(studioConstraints);
+          stream = await this.getAudioInputStream(inputDeviceId);
         } catch (e: any) {
-          // Fallback não-destrutivo: tenta sem o deviceId exato mas mantendo os parâmetros profissionais de estúdio
-          try {
-            const fallbackConstraints: MediaStreamConstraints = {
-              audio: {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                channelCount: { ideal: 4 },
-                sampleRate: { ideal: ctx.sampleRate || 48000 },
-              },
-            };
-            stream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
-          } catch (e2: any) {
-            // Fallback 2 (Crítico para macOS e microfones integrados): tenta áudio padrão sem forçar 4 canais
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({
-                audio: selectedDeviceId ? { deviceId: selectedDeviceId } : true,
-              });
-            } catch (e3: any) {
-              capturedError = e3?.message || e2?.message || e?.message || 'Interface de áudio não acessível';
-            }
-          }
+          capturedError = e?.message || 'Interface de áudio não acessível';
+          console.warn('[AudioEngine] Falha ao capturar stream da interface física:', e);
         }
       }
 
@@ -1590,7 +1678,7 @@ export class AudioEngine {
         stream = dest.stream;
       }
 
-      // Criação do Buffer de Captura com Alta Resolução e Roteamento Multicanal da Behringer
+      // Criação do Buffer de Captura com Alta Resolução e Roteamento Multicanal da Interface
       streamToRecord = stream;
 
       try {
@@ -1599,7 +1687,7 @@ export class AudioEngine {
 
         const audioTrack = stream.getAudioTracks()[0];
         const settings = audioTrack?.getSettings?.();
-        hardwareChannelCount = settings?.channelCount || 4;
+        hardwareChannelCount = settings?.channelCount || 2;
 
         if (typeof inputChannel === 'number' && inputChannel >= 0 && !isVirtual) {
           // Mapeia e isola o canal físico selecionado (Input 1=0, Input 2=1, Input 3=2, Input 4=3)
@@ -1615,7 +1703,7 @@ export class AudioEngine {
           channelGain.gain.value = 1.0;
           splitter.connect(channelGain, selectedCh, 0);
 
-          // Roteia para par estéreo L/R limpo no destino de gravação
+          // Roteia para par estéreo L/R limpo no destino de gravação (centrado no estéreo)
           const merger = ctx.createChannelMerger(2);
           this.recordingChannelMerger = merger;
           channelGain.connect(merger, 0, 0); // L
@@ -1625,7 +1713,7 @@ export class AudioEngine {
           this.recordingDestinationNode = dest;
           merger.connect(dest);
 
-          // Analisador alimentado exclusivamente pelo canal físico selecionado da Behringer
+          // Analisador alimentado exclusivamente pelo canal físico selecionado da interface
           this.recordingAnalyser = ctx.createAnalyser();
           this.recordingAnalyser.fftSize = 512;
           this.recordingAnalyser.smoothingTimeConstant = 0.25;
@@ -1649,7 +1737,11 @@ export class AudioEngine {
     this.recordingInputStream = isInstrumentTrack ? null : stream;
     const captureSource = isInstrumentTrack
       ? this.instrumentRecordingBus
-      : streamToRecord ? ctx.createMediaStreamSource(streamToRecord) : null;
+      : streamToRecord
+        ? (streamToRecord === stream && this.recordingSourceNode
+            ? this.recordingSourceNode
+            : ctx.createMediaStreamSource(streamToRecord))
+        : null;
     if (!captureSource) throw new Error('Não foi possível conectar a entrada ao gravador AudioWorklet.');
 
     const worklet = new AudioWorkletNode(ctx, 'sonority-recorder', {

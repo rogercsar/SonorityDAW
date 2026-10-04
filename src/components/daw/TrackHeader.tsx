@@ -256,21 +256,22 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     return unsub;
   }, []);
 
-  // Enumeração contínua de interfaces de áudio e microfones do sistema
-  useEffect(() => {
+  // Enumeração contínua e sob demanda de interfaces de áudio e microfones do sistema
+  const refreshDevices = useCallback(() => {
     if (!navigator?.mediaDevices?.enumerateDevices) return;
-    const fetchInputs = () => {
-      navigator.mediaDevices.enumerateDevices().then((devices) => {
-        const audioInputs = devices.filter((d) => d.kind === 'audioinput');
-        setAudioInputDevices(audioInputs);
-      }).catch(() => { });
-    };
-    fetchInputs();
-    navigator.mediaDevices.addEventListener?.('devicechange', fetchInputs);
-    return () => {
-      navigator.mediaDevices.removeEventListener?.('devicechange', fetchInputs);
-    };
+    navigator.mediaDevices.enumerateDevices().then((devices) => {
+      const audioInputs = devices.filter((d) => d.kind === 'audioinput');
+      setAudioInputDevices(audioInputs);
+    }).catch(() => { });
   }, []);
+
+  useEffect(() => {
+    refreshDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
+    };
+  }, [refreshDevices]);
 
   const openInstrumentPicker = useCallback(() => {
     if (!pickerBtnRef.current) return;
@@ -306,32 +307,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     const connectMicStream = async () => {
       try {
         let stream: MediaStream | null = null;
-        const targetDeviceId = track.inputDeviceId && track.inputDeviceId !== 'virtual' && track.inputDeviceId !== 'default'
-          ? track.inputDeviceId
-          : undefined;
-
-        // 1. Tenta com constraints de estúdio se um dispositivo específico foi escolhido
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: targetDeviceId ? { exact: targetDeviceId } : undefined,
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-              channelCount: { ideal: 4 },
-              sampleRate: { ideal: 48000 },
-            },
-          });
-        } catch {
-          // 2. Fallback resiliente (essencial para Mac/macOS e microfones integrados)
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: targetDeviceId ? { deviceId: targetDeviceId } : true,
-            });
-          } catch {
-            // 3. Fallback genérico para microfone padrão do sistema
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream = await audioEngine.getAudioInputStream(track.inputDeviceId);
+        } catch (err: any) {
+          console.warn('[TrackHeader] Erro ao obter stream de áudio da interface:', err);
+          if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
+            setMicPermission('not_found');
+          } else {
+            setMicPermission('denied');
           }
+          return;
         }
 
         if (isCancelled || !stream) {
@@ -344,15 +329,24 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
         try {
           const ctx = audioEngine.getContext();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
+
           micSource = ctx.createMediaStreamSource(stream);
           micAnalyser = ctx.createAnalyser();
           micAnalyser.fftSize = 256;
           micAnalyser.smoothingTimeConstant = 0.3;
 
+          const audioTrack = stream.getAudioTracks()[0];
+          const settings = audioTrack?.getSettings?.();
+          const channelCount = settings?.channelCount || 2;
+
           if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
-            const splitter = ctx.createChannelSplitter(4);
+            const splitterChannels = Math.max(channelCount, 4);
+            const splitter = ctx.createChannelSplitter(splitterChannels);
             micSource.connect(splitter);
-            const selCh = Math.min(track.inputChannel, 3);
+            const selCh = Math.min(track.inputChannel, splitterChannels - 1);
             splitter.connect(micAnalyser, selCh, 0);
           } else {
             micSource.connect(micAnalyser);
@@ -363,20 +357,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           console.warn('[TrackHeader] Erro ao conectar micAnalyser:', err);
         }
 
-        // Re-enumera agora que a permissão foi garantida (no macOS os nomes só aparecem aqui)
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        if (!isCancelled && devs) {
-          const audioInputs = devs.filter((d) => d.kind === 'audioinput');
-          setAudioInputDevices(audioInputs);
-        }
+        // Re-enumera agora que a permissão foi garantida (no Windows e macOS os nomes só aparecem aqui)
+        try {
+          const devs = await navigator.mediaDevices.enumerateDevices();
+          if (!isCancelled && devs) {
+            const audioInputs = devs.filter((d) => d.kind === 'audioinput');
+            setAudioInputDevices(audioInputs);
+          }
+        } catch {}
       } catch (err: any) {
         if (isCancelled) return;
-        if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
-          setMicPermission('not_found');
-        } else {
-          setMicPermission('denied');
-        }
-        setAudioInputDevices([]);
+        setMicPermission('denied');
       }
     };
 
@@ -719,22 +710,28 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 border: '1px solid #2a2c36',
               }}
             >
-              {/* Botão IN FX: Seletor de Interface de Áudio (Dispositivo Físico / Placa de Som) */}
+              {/* Botão IN: Seletor de Interface de Áudio (Dispositivo Físico / Placa de Som) */}
               <div
                 className="relative h-full flex items-center justify-center border-r border-[#2a2c36] hover:bg-zinc-800 transition-colors cursor-pointer group"
                 style={{ background: '#16171d' }}
                 title={`Interface de Áudio: ${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || 'Padrão do Sistema'} (Clique para selecionar a Interface)`}
               >
-                <div className="px-1.5 h-full flex items-center justify-center gap-0.5 text-[7.5px] font-mono font-black select-none pointer-events-none" style={{ color: '#4ade80' }}>
+                <div className="px-1.5 h-full flex items-center justify-center gap-1 text-[7.5px] font-mono font-black select-none pointer-events-none" style={{ color: '#4ade80' }}>
+                  {track.inputDeviceId && (
+                    <span className="w-1 h-1 rounded-full bg-emerald-400 shadow-[0_0_3px_#4ade80]" />
+                  )}
                   <span>IN</span>
                   <ChevronDown className="w-2 h-2 text-emerald-400/80 group-hover:text-emerald-300" />
                 </div>
                 {/* Select nativo sobreposto para abrir a lista de Interfaces de Áudio */}
                 <select
                   value={track.inputDeviceId || ''}
+                  onFocus={refreshDevices}
+                  onMouseDown={refreshDevices}
                   onChange={(e) => onUpdateTrack({
                     ...track,
                     inputDeviceId: e.target.value || undefined,
+                    isArmed: true,
                   })}
                   onClick={(e) => e.stopPropagation()}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[8px]"
@@ -755,16 +752,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 onChange={(e) => onUpdateTrack({
                   ...track,
                   inputChannel: e.target.value === '' ? undefined : Number(e.target.value),
+                  isArmed: true,
                 })}
                 onClick={(e) => e.stopPropagation()}
                 className="flex-1 min-w-0 bg-transparent text-[8.5px] font-semibold text-zinc-300 outline-none cursor-pointer px-1.5 truncate appearance-none hover:text-white transition-colors"
                 title={`Canal de Entrada da Interface (${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || 'Interface Padrão'})`}
               >
-                <option value="" className="bg-zinc-800 text-white">In 1/2 (Estéreo)</option>
-                <option value="0" className="bg-zinc-800 text-white">In 1 (Mono L)</option>
-                <option value="1" className="bg-zinc-800 text-white">In 2 (Mono R)</option>
-                <option value="2" className="bg-zinc-800 text-white">In 3 (Mono)</option>
-                <option value="3" className="bg-zinc-800 text-white">In 4 (Mono)</option>
+                <option value="" className="bg-zinc-800 text-white">In 1/2 (Estéreo L+R)</option>
+                <option value="0" className="bg-zinc-800 text-white">In 1 (Mono - Canal 1 / L)</option>
+                <option value="1" className="bg-zinc-800 text-white">In 2 (Mono - Canal 2 / R)</option>
+                <option value="2" className="bg-zinc-800 text-white">In 3 (Mono - Canal 3)</option>
+                <option value="3" className="bg-zinc-800 text-white">In 4 (Mono - Canal 4)</option>
               </select>
               <ChevronDown className="w-2.5 h-2.5 text-zinc-400 mr-1.5 shrink-0 pointer-events-none" />
             </div>
