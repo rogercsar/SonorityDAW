@@ -342,6 +342,8 @@ class MidiService {
     }
   }
 
+  private lastDispatchedNoteEvent = new Map<string, number>();
+
   private bindRawInputListener(port: any) {
     if (!port || port.type !== 'input' || this.boundRawInputs.has(port.id)) return;
     this.boundRawInputs.add(port.id);
@@ -350,12 +352,7 @@ class MidiService {
       if (typeof port.open === 'function' && port.connection !== 'open') {
         port.open().catch(() => {});
       }
-      port.onmidimessage = (event: any) => {
-        // Se este dispositivo já está conectado e monitorado via WebMidi.js, evita duplicação
-        if (WebMidi.enabled && WebMidi.inputs && WebMidi.inputs.some((i) => i.id === port.id)) {
-          return;
-        }
-
+      const handleMidiMessage = (event: any) => {
         const data = event?.data;
         if (!data || data.length < 2) return;
 
@@ -396,6 +393,12 @@ class MidiService {
           this.dispatchControlChange(controller, val, deviceId, channel);
         }
       };
+
+      if (typeof port.addEventListener === 'function') {
+        port.addEventListener('midimessage', handleMidiMessage);
+      } else {
+        port.onmidimessage = handleMidiMessage;
+      }
     } catch (err) {
       console.warn('[Raw MIDI] Erro ao associar porta:', err);
     }
@@ -443,6 +446,14 @@ class MidiService {
   // ─── Despachadores de Eventos ───────────────────────────────────────────────
 
   private dispatchNoteOn(note: number, velocity: number, deviceId: string, channel: number) {
+    const key = `on:${deviceId}:${channel}:${note}`;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const last = this.lastDispatchedNoteEvent.get(key) || 0;
+    if (now - last < 15) {
+      return; // Ignora duplicatas idênticas disparadas simultaneamente por WebMidi + Raw API
+    }
+    this.lastDispatchedNoteEvent.set(key, now);
+
     this.noteOnListeners.forEach((cb) => {
       try {
         cb(note, velocity, deviceId, channel);
@@ -453,6 +464,14 @@ class MidiService {
   }
 
   private dispatchNoteOff(note: number, deviceId: string, channel: number) {
+    const key = `off:${deviceId}:${channel}:${note}`;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const last = this.lastDispatchedNoteEvent.get(key) || 0;
+    if (now - last < 15) {
+      return;
+    }
+    this.lastDispatchedNoteEvent.set(key, now);
+
     this.noteOffListeners.forEach((cb) => {
       try {
         cb(note, deviceId, channel);
@@ -534,21 +553,44 @@ class MidiService {
     }
 
     // 3. Entradas diretas do MIDIAccess nativo do navegador (captura portas secundárias/múltiplas)
-    if (this.rawMidiAccess?.inputs) {
-      this.rawMidiAccess.inputs.forEach((port: any) => {
-        if (!seenIds.has(port.id)) {
-          seenIds.add(port.id);
-          list.push({
-            id: port.id,
-            name: port.name || 'Dispositivo MIDI USB',
-            manufacturer: port.manufacturer || 'Genérico',
-            type: 'input',
-            state: port.state,
-            connection: port.connection,
-            isNative: false,
+    const rawAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
+    if (rawAccess?.inputs) {
+      try {
+        const ports = typeof rawAccess.inputs.values === 'function'
+          ? Array.from(rawAccess.inputs.values())
+          : [];
+        if (ports.length > 0) {
+          ports.forEach((port: any) => {
+            if (port && !seenIds.has(port.id)) {
+              seenIds.add(port.id);
+              list.push({
+                id: port.id,
+                name: port.name || 'Dispositivo MIDI USB',
+                manufacturer: port.manufacturer || 'Genérico',
+                type: 'input',
+                state: port.state,
+                connection: port.connection,
+                isNative: false,
+              });
+            }
+          });
+        } else if (typeof rawAccess.inputs.forEach === 'function') {
+          rawAccess.inputs.forEach((port: any) => {
+            if (port && !seenIds.has(port.id)) {
+              seenIds.add(port.id);
+              list.push({
+                id: port.id,
+                name: port.name || 'Dispositivo MIDI USB',
+                manufacturer: port.manufacturer || 'Genérico',
+                type: 'input',
+                state: port.state,
+                connection: port.connection,
+                isNative: false,
+              });
+            }
           });
         }
-      });
+      } catch {}
     }
 
     return list;
@@ -587,10 +629,12 @@ class MidiService {
         .catch(() => {});
     }
 
-    this.syncInputs();
-    if (this.rawMidiAccess) {
-      this.bindRawMidiAccess(this.rawMidiAccess);
+    const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
+    if (currentAccess) {
+      this.bindRawMidiAccess(currentAccess);
     }
+    this.syncInputs();
+
     const list = this.getInputs();
     this.devicesChangeListeners.forEach((cb) => {
       try {

@@ -37,7 +37,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   onUpdateSettings,
   selectedTrackId,
 }) => {
-  const [activeTab, setActiveTab] = useState<'native' | 'standard' | 'midi' | 'theme'>('native');
+  const [activeTab, setActiveTab] = useState<'native' | 'standard' | 'midi' | 'theme'>('standard');
   const [localSettings, setLocalSettings] = useState<AudioDeviceSettings>(settings);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -47,8 +47,8 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   const [nativeDevices, setNativeDevices] = useState<NativeDeviceInfo[]>([]);
   const [nativeStatus, setNativeStatus] = useState<NativeEngineStatus | null>(null);
   const [selectedHostApi, setSelectedHostApi] = useState<string>('ASIO');
-  const [selectedNativeOut, setSelectedNativeOut] = useState<string>('');
-  const [selectedNativeIn, setSelectedNativeIn] = useState<string>('');
+  const [selectedNativeOut, setSelectedNativeOut] = useState<string>(() => settings.outputDeviceId || '');
+  const [selectedNativeIn, setSelectedNativeIn] = useState<string>(() => settings.inputDeviceId || '');
   const [nativeBufferSize, setNativeBufferSize] = useState<number>(128);
   const [nativeSampleRate, setNativeSampleRate] = useState<number>(48000);
   const [directMonitoring, setDirectMonitoring] = useState<boolean>(false);
@@ -67,6 +67,12 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
   useEffect(() => {
     setLocalSettings(settings);
+    if (settings.inputDeviceId && settings.inputDeviceId !== 'default') {
+      setSelectedNativeIn((prev) => prev || settings.inputDeviceId);
+    }
+    if (settings.outputDeviceId && settings.outputDeviceId !== 'default') {
+      setSelectedNativeOut((prev) => prev || settings.outputDeviceId);
+    }
   }, [settings]);
 
   // Carrega preferências de hardware nativo salvas anteriormente
@@ -76,8 +82,8 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       if (savedNative) {
         const parsed = JSON.parse(savedNative);
         if (parsed.hostApi) setSelectedHostApi(parsed.hostApi);
-        if (parsed.outputDevice) setSelectedNativeOut(parsed.outputDevice);
-        if (parsed.inputDevice) setSelectedNativeIn(parsed.inputDevice);
+        if (parsed.outputDevice) setSelectedNativeOut((prev) => prev || parsed.outputDevice);
+        if (parsed.inputDevice) setSelectedNativeIn((prev) => prev || parsed.inputDevice);
         if (parsed.bufferSize) setNativeBufferSize(parsed.bufferSize);
         if (parsed.sampleRate) setNativeSampleRate(parsed.sampleRate);
         if (parsed.directMonitoring !== undefined) setDirectMonitoring(parsed.directMonitoring);
@@ -91,6 +97,9 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     // 0. Verifica conexão com o Companion App
     companionService.checkConnection().then((conn) => {
       setCompanionConn(conn);
+      if (conn?.connected) {
+        setActiveTab('native');
+      }
     });
 
     // 1. Enumera dispositivos do navegador com probe para revelar nomes reais
@@ -123,8 +132,8 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       setNativeDevices(devs);
       const defaultOut = devs.find((d) => d.is_default_output) || devs[0];
       const defaultIn = devs.find((d) => d.is_default_input) || devs[0];
-      if (defaultOut && !selectedNativeOut) setSelectedNativeOut(defaultOut.name);
-      if (defaultIn && !selectedNativeIn) setSelectedNativeIn(defaultIn.name);
+      setSelectedNativeOut((prev) => prev || defaultOut?.name || '');
+      setSelectedNativeIn((prev) => prev || defaultIn?.name || '');
     });
 
     // 3. Obtém status atual do motor nativo
@@ -648,6 +657,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
+                  {selectedNativeOut && !outputDevices.some((d) => d.deviceId === selectedNativeOut) && !nativeDevices.some((d) => d.name === selectedNativeOut) && (
+                    <option value={selectedNativeOut}>
+                      {selectedNativeOut} (Dispositivo Selecionado)
+                    </option>
+                  )}
                   {outputDevices.length > 0 && (
                     <optgroup label="Dispositivos Físicos Conectados (Detectados)">
                       {outputDevices.map((dev, idx) => (
@@ -689,6 +703,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
+                  {selectedNativeIn && !inputDevices.some((d) => d.deviceId === selectedNativeIn) && !nativeDevices.some((d) => d.name === selectedNativeIn) && (
+                    <option value={selectedNativeIn}>
+                      {selectedNativeIn} (Dispositivo Selecionado)
+                    </option>
+                  )}
                   {inputDevices.length > 0 && (
                     <optgroup label="Interfaces e Microfones Físicos Conectados (Detectados)">
                       {inputDevices.map((dev, idx) => (
@@ -889,12 +908,19 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 </label>
                 <select
                   value={localSettings.inputDeviceId}
-                  onChange={(e) =>
-                    setLocalSettings({ ...localSettings, inputDeviceId: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLocalSettings({ ...localSettings, inputDeviceId: val });
+                    setSelectedNativeIn(val);
+                  }}
                   className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
                   <option value="default">Padrão do Sistema Operacional</option>
+                  {localSettings.inputDeviceId && localSettings.inputDeviceId !== 'default' && !inputDevices.some((d) => d.deviceId === localSettings.inputDeviceId) && (
+                    <option value={localSettings.inputDeviceId}>
+                      {localSettings.inputDeviceId} (Dispositivo Selecionado)
+                    </option>
+                  )}
                   {inputDevices.map((dev) => (
                     <option key={dev.deviceId} value={dev.deviceId}>
                       {dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`}
@@ -911,12 +937,19 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                 </label>
                 <select
                   value={localSettings.outputDeviceId}
-                  onChange={(e) =>
-                    setLocalSettings({ ...localSettings, outputDeviceId: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLocalSettings({ ...localSettings, outputDeviceId: val });
+                    setSelectedNativeOut(val);
+                  }}
                   className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
                 >
                   <option value="default">Padrão do Sistema Operacional</option>
+                  {localSettings.outputDeviceId && localSettings.outputDeviceId !== 'default' && !outputDevices.some((d) => d.deviceId === localSettings.outputDeviceId) && (
+                    <option value={localSettings.outputDeviceId}>
+                      {localSettings.outputDeviceId} (Dispositivo Selecionado)
+                    </option>
+                  )}
                   {outputDevices.map((dev) => (
                     <option key={dev.deviceId} value={dev.deviceId}>
                       {dev.label || `Monitores / Alto-falantes (${dev.deviceId.slice(0, 8)})`}

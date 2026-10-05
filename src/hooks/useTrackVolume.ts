@@ -55,42 +55,37 @@ export function useTrackVolume(
 
       let rawPeak = 0;
 
-      if (isActive) {
-        // ── Source 1: Web Audio AnalyserNode (audio clips + playback) ────────
-        const analyser = audioEngine.getTrackAnalyser(trackId);
-        if (analyser) {
-          const binCount = analyser.frequencyBinCount;
-          if (!dataArray || dataArray.length !== binCount) {
-            dataArray = new Uint8Array(binCount);
-          }
-          analyser.getByteTimeDomainData(dataArray);
-          for (let i = 0; i < binCount; i++) {
-            const v = Math.abs(dataArray[i] - 128) / 128;
-            if (v > rawPeak) rawPeak = v;
-          }
+      // ── Source 1: Input Monitor Analyser (Microphone / Real-Time Input when armed) ──
+      // Monitora o sinal físico da interface em tempo real independente do transporte estar tocando ou parado
+      const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
+      if (inputAnalyser) {
+        const binCount = inputAnalyser.frequencyBinCount;
+        if (!dataArray || dataArray.length !== binCount) {
+          dataArray = new Uint8Array(binCount);
         }
-
-        // ── Source 2: Input Monitor Analyser (Microphone / Real-Time Input when armed) ──
-        const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
-        if (inputAnalyser) {
-          const binCount = inputAnalyser.frequencyBinCount;
-          if (!dataArray || dataArray.length !== binCount) {
-            dataArray = new Uint8Array(binCount);
-          }
-          inputAnalyser.getByteTimeDomainData(dataArray);
-          for (let i = 0; i < binCount; i++) {
-            const v = Math.abs(dataArray[i] - 128) / 128;
-            if (v > rawPeak) rawPeak = v;
-          }
+        inputAnalyser.getByteTimeDomainData(dataArray);
+        for (let i = 0; i < binCount; i++) {
+          const v = Math.abs(dataArray[i] - 128) / 128;
+          if (v > rawPeak) rawPeak = v;
         }
+      }
 
-        // ── Source 3: Virtual Instrument Engine (Tone.js synths / Live MIDI) ─────────────
-        const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
-        if (viPeak > rawPeak) rawPeak = viPeak;
-      } else {
-        // Monitoramento ao vivo quando o transporte está parado (teclado MIDI / instrumentos virtuais)
-        const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
-        if (viPeak > rawPeak) rawPeak = viPeak;
+      // ── Source 2: Virtual Instrument Engine (Tone.js synths / Live MIDI) ─────────────
+      const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
+      if (viPeak > rawPeak) rawPeak = viPeak;
+
+      // ── Source 3: Web Audio AnalyserNode (audio clips, playback, and live synths) ──
+      const analyser = audioEngine.getTrackAnalyser(trackId);
+      if (analyser) {
+        const binCount = analyser.frequencyBinCount;
+        if (!dataArray || dataArray.length !== binCount) {
+          dataArray = new Uint8Array(binCount);
+        }
+        analyser.getByteTimeDomainData(dataArray);
+        for (let i = 0; i < binCount; i++) {
+          const v = Math.abs(dataArray[i] - 128) / 128;
+          if (v > rawPeak) rawPeak = v;
+        }
       }
 
       // ── Mapeamento Logarítmico dBFS Profissional (-60 dBFS a 0 dBFS) ──

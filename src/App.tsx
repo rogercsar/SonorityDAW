@@ -567,26 +567,50 @@ export function App() {
         const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
         targetTracks = [found];
       } else {
-        const armed = project.tracks.filter((t) => t.isArmed);
-        if (armed.length > 0) {
-          targetTracks = armed;
+        // Prioridade 1: Faixas de instrumentos virtuais armadas com REC
+        const armedVI = project.tracks.filter(
+          (t) => t.isArmed && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+        );
+        if (armedVI.length > 0) {
+          targetTracks = armedVI;
         } else if (selectedTrackId) {
+          // Prioridade 2: Faixa selecionada se for um instrumento virtual
           const selected = project.tracks.find((t) => t.id === selectedTrackId);
-          if (selected) {
+          if (selected && Boolean(selected.viPresetId || selected.instrument || virtualInstrumentEngine.hasInstrument(selected.id))) {
             targetTracks = [selected];
+          }
+        }
+
+        // Prioridade 3: Qualquer faixa armada no projeto
+        if (targetTracks.length === 0) {
+          const anyArmed = project.tracks.filter((t) => t.isArmed);
+          if (anyArmed.length > 0) {
+            targetTracks = anyArmed;
+          }
+        }
+
+        // Prioridade 4: Primeira faixa de instrumento virtual do projeto
+        if (targetTracks.length === 0) {
+          const firstInst = project.tracks.find(
+            (t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+          );
+          if (firstInst) {
+            targetTracks = [firstInst];
+          } else if (selectedTrackId) {
+            const selected = project.tracks.find((t) => t.id === selectedTrackId);
+            if (selected) targetTracks = [selected];
+          } else if (project.tracks[0]) {
+            targetTracks = [project.tracks[0]];
           }
         }
       }
 
       if (targetTracks.length === 0) {
-        const firstInst = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
-        if (firstInst) targetTracks = [firstInst];
-        else if (project.tracks[0]) targetTracks = [project.tracks[0]];
-      }
-
-      if (targetTracks.length === 0) {
         return;
       }
+
+      // Desperta o AudioContext se estiver suspenso
+      audioEngine.resumeContext().catch(() => {});
 
       targetTracks.forEach(async (track) => {
         // 1. Verificação de correspondência de dispositivo MIDI
@@ -650,21 +674,38 @@ export function App() {
         const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
         targetTracks = [found];
       } else {
-        const armed = project.tracks.filter((t) => t.isArmed);
-        if (armed.length > 0) {
-          targetTracks = armed;
+        const armedVI = project.tracks.filter(
+          (t) => t.isArmed && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+        );
+        if (armedVI.length > 0) {
+          targetTracks = armedVI;
         } else if (selectedTrackId) {
           const selected = project.tracks.find((t) => t.id === selectedTrackId);
-          if (selected) {
+          if (selected && Boolean(selected.viPresetId || selected.instrument || virtualInstrumentEngine.hasInstrument(selected.id))) {
             targetTracks = [selected];
           }
         }
-      }
 
-      if (targetTracks.length === 0) {
-        const firstInst = project.tracks.find((t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id)));
-        if (firstInst) targetTracks = [firstInst];
-        else if (project.tracks[0]) targetTracks = [project.tracks[0]];
+        if (targetTracks.length === 0) {
+          const anyArmed = project.tracks.filter((t) => t.isArmed);
+          if (anyArmed.length > 0) {
+            targetTracks = anyArmed;
+          }
+        }
+
+        if (targetTracks.length === 0) {
+          const firstInst = project.tracks.find(
+            (t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+          );
+          if (firstInst) {
+            targetTracks = [firstInst];
+          } else if (selectedTrackId) {
+            const selected = project.tracks.find((t) => t.id === selectedTrackId);
+            if (selected) targetTracks = [selected];
+          } else if (project.tracks[0]) {
+            targetTracks = [project.tracks[0]];
+          }
+        }
       }
 
       if (targetTracks.length === 0) {
@@ -696,12 +737,35 @@ export function App() {
         const found = project.tracks.find((t) => t.id === activeVITrack.id) || activeVITrack;
         targetTracks = [found];
       } else {
-        const armed = project.tracks.filter((t) => t.isArmed);
-        if (armed.length > 0) {
-          targetTracks = armed;
+        const armedVI = project.tracks.filter(
+          (t) => t.isArmed && Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+        );
+        if (armedVI.length > 0) {
+          targetTracks = armedVI;
         } else if (selectedTrackId) {
           const selected = project.tracks.find((t) => t.id === selectedTrackId);
-          if (selected) targetTracks = [selected];
+          if (selected && Boolean(selected.viPresetId || selected.instrument || virtualInstrumentEngine.hasInstrument(selected.id))) {
+            targetTracks = [selected];
+          }
+        }
+
+        if (targetTracks.length === 0) {
+          const anyArmed = project.tracks.filter((t) => t.isArmed);
+          if (anyArmed.length > 0) {
+            targetTracks = anyArmed;
+          }
+        }
+
+        if (targetTracks.length === 0) {
+          const firstInst = project.tracks.find(
+            (t) => Boolean(t.viPresetId || t.instrument || virtualInstrumentEngine.hasInstrument(t.id))
+          );
+          if (firstInst) {
+            targetTracks = [firstInst];
+          } else if (selectedTrackId) {
+            const selected = project.tracks.find((t) => t.id === selectedTrackId);
+            if (selected) targetTracks = [selected];
+          }
         }
       }
 

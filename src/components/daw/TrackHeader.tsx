@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
-import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X } from 'lucide-react';
+import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X, Piano } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 import { audioEngine, matchAudioDevice } from '../../services/audioEngine';
 import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
@@ -9,6 +9,7 @@ import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
 import { TrackVUMeter } from './TrackVUMeter';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
+import { useMIDIDevices } from '../../hooks/useMIDI';
 
 interface TrackHeaderProps {
   track: AudioTrack;
@@ -297,6 +298,18 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     return 'Padrão do Sistema';
   }, [audioInputDevices]);
 
+  const { devices: midiDevices } = useMIDIDevices();
+
+  const cleanLabel = useCallback((label?: string) => {
+    if (!label) return 'Interface de Áudio';
+    return label
+      .replace(/^Microfone\s*\((.*)\)$/i, '$1')
+      .replace(/^Linha\s*\((.*)\)$/i, '$1')
+      .replace(/^Line\s*In\s*\((.*)\)$/i, '$1')
+      .replace(/\s*\([0-9a-fA-F:-]+\)$/, '')
+      .trim();
+  }, []);
+
   useEffect(() => {
     refreshDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
@@ -372,10 +385,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
           const audioTrack = stream.getAudioTracks()[0];
           const settings = audioTrack?.getSettings?.();
-          const channelCount = settings?.channelCount || 2;
+          const channelCount = settings?.channelCount || 1;
 
-          if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
-            const splitterChannels = Math.max(channelCount, 4);
+          if (typeof track.inputChannel === 'number' && track.inputChannel >= 0 && channelCount > 1) {
+            const splitterChannels = Math.max(channelCount, 2);
             const splitter = ctx.createChannelSplitter(splitterChannels);
             micSource.connect(splitter);
             const selCh = Math.min(track.inputChannel, splitterChannels - 1);
@@ -729,11 +742,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           </div>
         </div>
 
-        {/* ROW 2: Input Channel / VI Selector */}
+        {/* ROW 2: Unified Audio Input / MIDI & VI Selector */}
         <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0" style={{ height: 18 }}>
-          {/* Input selector pill */}
           {!track.viPresetId && !track.instrument ? (
-            // Faixa de ÁUDIO PURO
+            // Faixa de ÁUDIO PURO - Seletor Unificado de Interface e Canal
             <div
               className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
               style={{
@@ -742,116 +754,175 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 border: '1px solid #2a2c36',
               }}
             >
-              {/* Botão IN: Seletor de Interface de Áudio (Dispositivo Físico / Placa de Som) */}
+              {/* Badge IN com status de monitoramento ativo */}
               <div
-                className="relative h-full flex items-center justify-center border-r border-[#2a2c36] hover:bg-zinc-800 transition-colors cursor-pointer group"
-                style={{ background: '#16171d' }}
-                title={`Interface de Áudio: ${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || defaultDeviceLabel} (Clique para selecionar a Interface)`}
+                className="px-1.5 h-full flex items-center justify-center gap-1 border-r border-[#2a2c36] select-none flex-shrink-0"
+                style={{ background: '#16171d', color: track.isArmed ? '#4ade80' : '#8c909c' }}
+                title={track.isArmed ? 'Canal Armado e Monitorando Áudio' : 'Entrada de Áudio'}
               >
-                <div className="px-1.5 h-full flex items-center justify-center gap-1 text-[7.5px] font-mono font-black select-none pointer-events-none" style={{ color: '#4ade80' }}>
-                  {track.inputDeviceId && (
-                    <span className="w-1 h-1 rounded-full bg-emerald-400 shadow-[0_0_3px_#4ade80]" />
-                  )}
-                  <span>IN</span>
-                  <ChevronDown className="w-2 h-2 text-emerald-400/80 group-hover:text-emerald-300" />
-                </div>
-                {/* Select nativo sobreposto para abrir a lista de Interfaces de Áudio */}
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    track.isArmed
+                      ? 'bg-emerald-400 shadow-[0_0_5px_#4ade80] animate-pulse'
+                      : 'bg-zinc-600'
+                  }`}
+                />
+                <span className="text-[7.5px] font-mono font-black">IN</span>
+              </div>
+
+              {/* Seletor Unificado de Hardware + Canal de Entrada (Mono / Estéreo) */}
+              <div className="relative flex-1 min-w-0 h-full flex items-center">
                 <select
-                  value={track.inputDeviceId || ''}
+                  value={`${track.inputDeviceId || 'default'}:${track.inputChannel !== undefined ? track.inputChannel : 'stereo'}`}
                   onFocus={refreshDevices}
                   onMouseDown={refreshDevices}
-                  onChange={(e) => onUpdateTrack({
-                    ...track,
-                    inputDeviceId: e.target.value || undefined,
-                    isArmed: true,
-                  })}
+                  onChange={(e) => {
+                    const [devId, chStr] = e.target.value.split(':');
+                    onUpdateTrack({
+                      ...track,
+                      inputDeviceId: devId === 'default' ? undefined : devId,
+                      inputChannel: chStr === 'stereo' ? undefined : Number(chStr),
+                      isArmed: true,
+                    });
+                  }}
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[8px]"
-                  title="Selecionar Interface de Áudio / Placa de Som"
+                  className="w-full h-full bg-transparent text-[8px] font-semibold text-zinc-300 outline-none cursor-pointer pl-1.5 pr-4 truncate appearance-none hover:text-white transition-colors"
+                  title="Selecionar Interface de Áudio e Canal de Entrada Físico"
                 >
-                  <option value="" className="bg-zinc-800 text-white">Usar Padrão ({defaultDeviceLabel})</option>
-                  {audioInputDevices.map((device, idx) => (
-                    <option key={device.deviceId || idx} value={device.deviceId} className="bg-zinc-800 text-white">
-                      {device.label || `Interface de Áudio ${idx + 1}`}
+                  {track.inputDeviceId && !audioInputDevices.some((d) => d.deviceId === track.inputDeviceId) && (
+                    <optgroup label="Interface de Entrada Selecionada" className="bg-zinc-900 text-zinc-400 font-bold">
+                      <option value={`${track.inputDeviceId}:0`} className="bg-zinc-800 text-white font-normal">
+                        Interface Selecionada — In 1 (Mono / L)
+                      </option>
+                      <option value={`${track.inputDeviceId}:1`} className="bg-zinc-800 text-white font-normal">
+                        Interface Selecionada — In 2 (Mono / R)
+                      </option>
+                      <option value={`${track.inputDeviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
+                        Interface Selecionada — In 1/2 (Estéreo L+R)
+                      </option>
+                    </optgroup>
+                  )}
+                  {audioInputDevices.length > 0 ? (
+                    audioInputDevices.map((device, idx) => {
+                      const name = cleanLabel(device.label || `Interface ${idx + 1}`);
+                      return (
+                        <optgroup key={device.deviceId || idx} label={device.label || `Interface de Áudio ${idx + 1}`} className="bg-zinc-900 text-zinc-400 font-bold">
+                          <option value={`${device.deviceId}:0`} className="bg-zinc-800 text-white font-normal">
+                            {name} — In 1 (Mono / L)
+                          </option>
+                          <option value={`${device.deviceId}:1`} className="bg-zinc-800 text-white font-normal">
+                            {name} — In 2 (Mono / R)
+                          </option>
+                          <option value={`${device.deviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
+                            {name} — In 1/2 (Estéreo L+R)
+                          </option>
+                          <option value={`${device.deviceId}:2`} className="bg-zinc-800 text-white font-normal">
+                            {name} — In 3 (Mono)
+                          </option>
+                          <option value={`${device.deviceId}:3`} className="bg-zinc-800 text-white font-normal">
+                            {name} — In 4 (Mono)
+                          </option>
+                        </optgroup>
+                      );
+                    })
+                  ) : (
+                    <optgroup label="Entrada Padrão do Sistema" className="bg-zinc-900 text-zinc-400 font-bold">
+                      <option value="default:0" className="bg-zinc-800 text-white">Padrão — In 1 (Mono / L)</option>
+                      <option value="default:1" className="bg-zinc-800 text-white">Padrão — In 2 (Mono / R)</option>
+                      <option value="default:stereo" className="bg-zinc-800 text-white">Padrão — In 1/2 (Estéreo)</option>
+                    </optgroup>
+                  )}
+                  {audioInputDevices.length > 0 && (
+                    <optgroup label="Dispositivo Padrão do Sistema Operacional" className="bg-zinc-900 text-zinc-400 font-bold">
+                      <option value="default:0" className="bg-zinc-800 text-white">Padrão — In 1 (Mono / L)</option>
+                      <option value="default:1" className="bg-zinc-800 text-white">Padrão — In 2 (Mono / R)</option>
+                      <option value="default:stereo" className="bg-zinc-800 text-white">Padrão — In 1/2 (Estéreo)</option>
+                    </optgroup>
+                  )}
+                </select>
+                <ChevronDown className="w-2.5 h-2.5 text-zinc-400 absolute right-1 pointer-events-none" />
+              </div>
+            </div>
+          ) : (
+            // Faixa de INSTRUMENTO VIRTUAL
+            <div className="flex-1 min-w-0 flex items-center gap-1">
+              <div
+                ref={pickerBtnRef}
+                className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
+                style={{
+                  height: 18,
+                  background: '#1c1d24',
+                  border: '1px solid #2a2c36',
+                }}
+              >
+                {/* Botão VI: Abre a Janela de Rack de Instrumentos */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenVI?.(track);
+                  }}
+                  className="px-1.5 h-full flex items-center justify-center text-[7.5px] font-mono font-black border-r border-[#2a2c36] cursor-pointer hover:bg-indigo-900/60 hover:text-white transition-colors"
+                  style={{ color: '#818cf8', background: '#16171d' }}
+                  title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
+                >
+                  VI
+                </button>
+
+                {/* Nome do Instrumento: Clicar também abre o Rack */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenVI?.(track);
+                  }}
+                  className="flex-1 min-w-0 px-1.5 text-left text-[8.5px] font-semibold text-zinc-200 truncate cursor-pointer hover:text-white hover:bg-zinc-800/40 h-full flex items-center transition-colors"
+                  title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
+                >
+                  {activeVIPreset
+                    ? `${activeVIPreset.icon} ${activeVIPreset.name}`
+                    : preset
+                      ? `${preset.icon} ${preset.name}`
+                      : '🎵 Instrumento'}
+                </button>
+
+                {/* Seta Chevron: Abre o seletor rápido de Presets */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openInstrumentPicker();
+                  }}
+                  className="h-full px-1 flex items-center justify-center cursor-pointer hover:bg-zinc-800/80 text-zinc-400 hover:text-white transition-colors border-l border-zinc-800/60"
+                  title="Alterar Preset de Instrumento"
+                >
+                  <ChevronDown className="w-2.5 h-2.5 shrink-0" />
+                </button>
+              </div>
+
+              {/* Seletor Rápido de Teclado/Dispositivo MIDI para a Faixa */}
+              <div
+                className="flex items-center rounded-xs overflow-hidden flex-shrink-0"
+                style={{ height: 18, background: '#1c1d24', border: '1px solid #2a2c36', maxWidth: 75 }}
+                title={`Dispositivo MIDI de Entrada: ${midiDevices.find((d) => d.id === track.midiInputDeviceId)?.name || 'Todos os Dispositivos (Omni)'}`}
+              >
+                <div className="px-1 h-full flex items-center justify-center text-indigo-400 bg-[#16171d] border-r border-[#2a2c36] pointer-events-none">
+                  <Piano className="w-2 h-2" />
+                </div>
+                <select
+                  value={track.midiInputDeviceId || 'all'}
+                  onChange={(e) => onUpdateTrack({ ...track, midiInputDeviceId: e.target.value })}
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-transparent text-[7.5px] font-mono font-semibold text-zinc-300 outline-none cursor-pointer px-1 truncate w-full hover:text-white appearance-none"
+                >
+                  <option value="all" className="bg-zinc-850 text-white">Omni</option>
+                  {midiDevices.map((d) => (
+                    <option key={d.id} value={d.id} className="bg-zinc-850 text-white">
+                      {d.name}
                     </option>
                   ))}
                 </select>
               </div>
-
-              {/* Seletor dos Canais de Entrada (Inputs disponíveis na interface) */}
-              <select
-                value={track.inputChannel !== undefined ? String(track.inputChannel) : ''}
-                onChange={(e) => onUpdateTrack({
-                  ...track,
-                  inputChannel: e.target.value === '' ? undefined : Number(e.target.value),
-                  isArmed: true,
-                })}
-                onClick={(e) => e.stopPropagation()}
-                className="flex-1 min-w-0 bg-transparent text-[8.5px] font-semibold text-zinc-300 outline-none cursor-pointer px-1.5 truncate appearance-none hover:text-white transition-colors"
-                title={`Canal de Entrada da Interface (${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || 'Interface Padrão'})`}
-              >
-                <option value="" className="bg-zinc-800 text-white">In 1/2 (Estéreo L+R)</option>
-                <option value="0" className="bg-zinc-800 text-white">In 1 (Mono - Canal 1 / L)</option>
-                <option value="1" className="bg-zinc-800 text-white">In 2 (Mono - Canal 2 / R)</option>
-                <option value="2" className="bg-zinc-800 text-white">In 3 (Mono - Canal 3)</option>
-                <option value="3" className="bg-zinc-800 text-white">In 4 (Mono - Canal 4)</option>
-              </select>
-              <ChevronDown className="w-2.5 h-2.5 text-zinc-400 mr-1.5 shrink-0 pointer-events-none" />
-            </div>
-          ) : (
-            // Faixa de INSTRUMENTO VIRTUAL
-            <div
-              ref={pickerBtnRef}
-              className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
-              style={{
-                height: 18,
-                background: '#1c1d24',
-                border: '1px solid #2a2c36',
-              }}
-            >
-              {/* Botão VI: Abre a Janela de Rack de Instrumentos */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenVI?.(track);
-                }}
-                className="px-1.5 h-full flex items-center justify-center text-[7.5px] font-mono font-black border-r border-[#2a2c36] cursor-pointer hover:bg-indigo-900/60 hover:text-white transition-colors"
-                style={{ color: '#818cf8', background: '#16171d' }}
-                title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
-              >
-                VI
-              </button>
-
-              {/* Nome do Instrumento: Clicar também abre o Rack */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenVI?.(track);
-                }}
-                className="flex-1 min-w-0 px-1.5 text-left text-[8.5px] font-semibold text-zinc-200 truncate cursor-pointer hover:text-white hover:bg-zinc-800/40 h-full flex items-center transition-colors"
-                title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
-              >
-                {activeVIPreset
-                  ? `${activeVIPreset.icon} ${activeVIPreset.name}`
-                  : preset
-                    ? `${preset.icon} ${preset.name}`
-                    : '🎵 Instrumento'}
-              </button>
-
-              {/* Seta Chevron: Abre o seletor rápido de Presets */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openInstrumentPicker();
-                }}
-                className="h-full px-1 flex items-center justify-center cursor-pointer hover:bg-zinc-800/80 text-zinc-400 hover:text-white transition-colors border-l border-zinc-800/60"
-                title="Alterar Preset de Instrumento"
-              >
-                <ChevronDown className="w-2.5 h-2.5 shrink-0" />
-              </button>
             </div>
           )}
         </div>

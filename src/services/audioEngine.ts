@@ -1573,7 +1573,7 @@ export class AudioEngine {
     let lastError: any = null;
 
     if (resolvedDeviceId) {
-      // 1. Tenta estéreo de estúdio com o dispositivo específico (padrão de interfaces USB Focusrite/Behringer/Universal Audio no Windows)
+      // 1. Tenta abrir a interface de áudio selecionada sem restrições conflitantes no Windows WASAPI
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -1581,66 +1581,48 @@ export class AudioEngine {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
-            channelCount: { ideal: 2, min: 1 },
           },
         });
       } catch (err1) {
         lastError = err1;
-        // 2. Tenta com deviceId ideal (evita rejeição por restrição rígida 'exact' no Windows)
+        // 2. Tenta apenas com exact deviceId puro (drivers ASIO/WASAPI em navegadores Windows rejeitam flags de DSP)
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
-              deviceId: { ideal: resolvedDeviceId },
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-              channelCount: { ideal: 2, min: 1 },
+              deviceId: { exact: resolvedDeviceId },
             },
           });
         } catch (err2) {
           lastError = err2;
-          // 3. Tenta com 4 canais caso seja interface multicanal (ex: Scarlett 4i4 / U-Phoria UMC404)
+          // 3. Tenta com deviceId direto e validação estrita para não abrir microfone errado
           try {
-            stream = await navigator.mediaDevices.getUserMedia({
+            const candidate = await navigator.mediaDevices.getUserMedia({
               audio: {
-                deviceId: { ideal: resolvedDeviceId },
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false,
-                channelCount: { ideal: 4, min: 1 },
+                deviceId: resolvedDeviceId,
               },
             });
+            const openedId = candidate.getAudioTracks()[0]?.getSettings?.()?.deviceId;
+            if (openedId && openedId !== resolvedDeviceId) {
+              candidate.getTracks().forEach((t) => t.stop());
+              throw new Error(`O navegador tentou substituir a interface ${resolvedDeviceId} pelo microfone ${openedId}.`);
+            }
+            stream = candidate;
           } catch (err3) {
             lastError = err3;
-            // 4. Tenta com deviceId direto
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                  deviceId: resolvedDeviceId,
-                  echoCancellation: false,
-                  noiseSuppression: false,
-                  autoGainControl: false,
-                },
-              });
-            } catch (err4) {
-              lastError = err4;
-              // 5. Fallback com o deviceId selecionado sem restrições
-              try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                  audio: { deviceId: resolvedDeviceId },
-                });
-              } catch (err5) {
-                lastError = err5;
-                console.warn('[AudioEngine] Todas as tentativas para a interface selecionada falharam:', resolvedDeviceId, err5);
-              }
-            }
+            console.warn('[AudioEngine] Falha ao abrir interface selecionada:', resolvedDeviceId, err3);
           }
         }
       }
     }
 
-    // Se nenhum dispositivo específico foi selecionado ou se a interface falhou, usa a entrada padrão
+    // Se nenhum dispositivo específico foi selecionado (ou se todas as tentativas falharam)
     if (!stream) {
+      if (resolvedDeviceId) {
+        console.warn('[AudioEngine] O hardware de áudio selecionado (' + resolvedDeviceId + ') não pôde ser aberto:', lastError);
+        // Não substitui silenciosamente pelo Kinect se o usuário escolheu uma interface específica
+        throw lastError || new Error('Não foi possível conectar à interface de áudio selecionada. Verifique se outro aplicativo está utilizando-a exclusivamente.');
+      }
+
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
