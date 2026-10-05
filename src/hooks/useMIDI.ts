@@ -118,7 +118,7 @@ export function useMIDI(
       const inputs = midiService.getInputs();
       setDevices(inputs);
       if (inputs.length > 0) {
-        setSelectedDevice((prev) => prev || inputs[0].id);
+        setSelectedDevice((prev) => prev || 'all');
       }
     });
 
@@ -127,7 +127,7 @@ export function useMIDI(
       setDevices(updatedList);
       setIsEnabled(midiService.isMidiEnabled());
       if (updatedList.length > 0) {
-        setSelectedDevice((prev) => (prev && updatedList.some((d) => d.id === prev) ? prev : updatedList[0].id));
+        setSelectedDevice((prev) => (prev && (prev === 'all' || updatedList.some((d) => d.id === prev)) ? prev : 'all'));
       } else {
         setSelectedDevice(null);
       }

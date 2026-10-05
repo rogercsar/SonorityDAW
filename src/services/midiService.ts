@@ -54,6 +54,10 @@ class MidiService {
   private nativeInputs: MIDIDeviceInfo[] = [];
   private isNativeListening = false;
 
+  // Acesso direto à Web MIDI API nativa (navigator.requestMIDIAccess) para garantir detecção de múltiplos controladores
+  private rawMidiAccess: any = null;
+  private boundRawInputs = new Set<string>();
+
   constructor() {
     if (isTauriDesktop()) {
       this.supported = true;
@@ -87,47 +91,66 @@ class MidiService {
           nativeSuccess = await this.initNativeTauriMidi();
         }
 
-        // Tenta também WebMidi.js (se suportado pelo navegador ou WebView)
+        // 1. Tenta WebMidi.js com sysex: false (para não disparar prompt de segurança desnecessário e bloquear portas)
         let webMidiSuccess = false;
         if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
             if (!WebMidi.enabled) {
-              await WebMidi.enable({ sysex: false });
+              try {
+                await WebMidi.enable({ sysex: false });
+              } catch {
+                await WebMidi.enable({ sysex: true }).catch(() => {});
+              }
             }
-            webMidiSuccess = true;
-            console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
+            webMidiSuccess = WebMidi.enabled;
+            if (WebMidi.enabled) {
+              console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
 
-            // Limpa ouvintes antigos para evitar acúmulo
-            try {
-              WebMidi.removeListener('connected');
-              WebMidi.removeListener('disconnected');
-              WebMidi.removeListener('portschanged');
-            } catch {}
+              // Limpa ouvintes antigos para evitar acúmulo
+              try {
+                WebMidi.removeListener('connected');
+                WebMidi.removeListener('disconnected');
+                WebMidi.removeListener('portschanged');
+              } catch {}
 
-            WebMidi.addListener('connected', (event: PortEvent) => {
-              console.info(`[WebMidi.js] Dispositivo conectado: ${event.port.name} (${event.port.type})`);
-              if (event.port.type === 'input') {
-                this.bindInputListeners(event.port as Input);
-              }
-              this.notifyDevicesChange();
-            });
+              WebMidi.addListener('connected', (event: PortEvent) => {
+                console.info(`[WebMidi.js] Dispositivo conectado: ${event.port.name} (${event.port.type})`);
+                if (event.port.type === 'input') {
+                  this.bindInputListeners(event.port as Input);
+                }
+                this.notifyDevicesChange();
+              });
 
-            WebMidi.addListener('disconnected', (event: PortEvent) => {
-              console.warn(`[WebMidi.js] Dispositivo desconectado: ${event.port.name} (${event.port.type})`);
-              if (event.port.type === 'input') {
-                this.handleDeviceDisconnected(event.port.id);
-              }
-              this.notifyDevicesChange();
-            });
+              WebMidi.addListener('disconnected', (event: PortEvent) => {
+                console.warn(`[WebMidi.js] Dispositivo desconectado: ${event.port.name} (${event.port.type})`);
+                if (event.port.type === 'input') {
+                  this.handleDeviceDisconnected(event.port.id);
+                }
+                this.notifyDevicesChange();
+              });
 
-            WebMidi.addListener('portschanged', () => {
+              WebMidi.addListener('portschanged', () => {
+                this.syncInputs();
+                this.notifyDevicesChange();
+              });
+
               this.syncInputs();
-              this.notifyDevicesChange();
-            });
-
-            this.syncInputs();
+            }
           } catch (webErr) {
-            console.warn('[WebMidi.js] Web MIDI não disponível ou bloqueado:', webErr);
+            console.warn('[WebMidi.js] Web MIDI inicialização:', webErr);
+          }
+
+          // 2. Acesso direto ao MIDIAccess nativo para garantir detecção de múltiplos controladores
+          try {
+            const rawAccess = await (navigator as any).requestMIDIAccess({ sysex: false }).catch(() =>
+              (navigator as any).requestMIDIAccess({ sysex: true }).catch(() => null)
+            );
+            if (rawAccess) {
+              this.rawMidiAccess = rawAccess;
+              this.bindRawMidiAccess(rawAccess);
+            }
+          } catch (rawErr) {
+            console.warn('[Native Web MIDI] Acesso direto:', rawErr);
           }
         }
 
@@ -228,6 +251,9 @@ class MidiService {
     this.boundInputs.add(input.id);
 
     try {
+      if (typeof (input as any).open === 'function' && (input as any).connection !== 'open') {
+        (input as any).open().catch(() => {});
+      }
       // 1. Note On
       input.addListener('noteon', (e: NoteMessageEvent) => {
         const note = e.note.number;
@@ -294,6 +320,84 @@ class MidiService {
       });
     } catch (err) {
       console.error(`[WebMidi.js] Erro ao associar eventos ao input ${input.name}:`, err);
+    }
+  }
+
+  /**
+   * Vincula ouvintes diretamente via Web MIDI API nativa para controladores que o WebMidi.js não mapeou
+   */
+  private bindRawMidiAccess(access: any) {
+    if (!access) return;
+    access.onstatechange = (e: any) => {
+      if (e.port?.type === 'input') {
+        this.bindRawInputListener(e.port);
+      }
+      this.notifyDevicesChange();
+    };
+
+    if (access.inputs?.forEach) {
+      access.inputs.forEach((port: any) => {
+        this.bindRawInputListener(port);
+      });
+    }
+  }
+
+  private bindRawInputListener(port: any) {
+    if (!port || port.type !== 'input' || this.boundRawInputs.has(port.id)) return;
+    this.boundRawInputs.add(port.id);
+
+    try {
+      if (typeof port.open === 'function' && port.connection !== 'open') {
+        port.open().catch(() => {});
+      }
+      port.onmidimessage = (event: any) => {
+        // Se este dispositivo já está conectado e monitorado via WebMidi.js, evita duplicação
+        if (WebMidi.enabled && WebMidi.inputs && WebMidi.inputs.some((i) => i.id === port.id)) {
+          return;
+        }
+
+        const data = event?.data;
+        if (!data || data.length < 2) return;
+
+        const status = data[0] & 0xf0;
+        const channel = (data[0] & 0x0f) + 1;
+        const deviceId = port.id;
+
+        if (status === 0x90) {
+          const note = data[1];
+          const velocity = data[2] || 0;
+          const noteKey = `${deviceId}:${channel}:${note}`;
+          if (velocity === 0) {
+            this.activeNotes.delete(noteKey);
+            this.dispatchNoteOff(note, deviceId, channel);
+          } else {
+            if (this.activeNotes.has(noteKey)) {
+              this.dispatchNoteOff(note, deviceId, channel);
+              this.activeNotes.delete(noteKey);
+            }
+            this.activeNotes.add(noteKey);
+            this.dispatchNoteOn(note, velocity, deviceId, channel);
+          }
+        } else if (status === 0x80) {
+          const note = data[1];
+          const noteKey = `${deviceId}:${channel}:${note}`;
+          this.activeNotes.delete(noteKey);
+          this.dispatchNoteOff(note, deviceId, channel);
+        } else if (status === 0xe0) {
+          const lsb = data[1] || 0;
+          const msb = data[2] || 0;
+          const bend14 = (msb << 7) | lsb;
+          const normalized = (bend14 - 8192) / 8192;
+          this.currentPitchBend[deviceId] = normalized;
+          this.dispatchPitchBend(normalized, deviceId, channel);
+        } else if (status === 0xb0) {
+          const controller = data[1];
+          const val = data[2] || 0;
+          this.dispatchControlChange(controller, val, deviceId, channel);
+        }
+      };
+    } catch (err) {
+      console.warn('[Raw MIDI] Erro ao associar porta:', err);
     }
   }
 
@@ -400,30 +504,54 @@ class MidiService {
   }
 
   public getInputs(): MIDIDeviceInfo[] {
-    const webMidiList: MIDIDeviceInfo[] = WebMidi.enabled
-      ? WebMidi.inputs.map((input) => ({
-          id: input.id,
-          name: input.name || 'Controlador MIDI',
-          manufacturer: input.manufacturer || 'Genérico',
-          type: 'input' as const,
-          state: input.state,
-          connection: input.connection,
-          isNative: false,
-        }))
-      : [];
+    const list: MIDIDeviceInfo[] = [];
+    const seenIds = new Set<string>();
 
-    const map = new Map<string, MIDIDeviceInfo>();
-    // Prioriza entradas nativas (CoreMIDI no macOS / WinMM no Windows)
+    // 1. Entradas de Hardware Nativo (CoreMIDI / WinMM)
     for (const d of this.nativeInputs) {
-      map.set(d.name.toLowerCase().trim(), d);
-    }
-    for (const d of webMidiList) {
-      const key = d.name.toLowerCase().trim();
-      if (!map.has(key)) {
-        map.set(key, d);
+      if (!seenIds.has(d.id)) {
+        seenIds.add(d.id);
+        list.push(d);
       }
     }
-    return Array.from(map.values());
+
+    // 2. Entradas do WebMidi.js
+    if (WebMidi.enabled && Array.isArray(WebMidi.inputs)) {
+      for (const input of WebMidi.inputs) {
+        if (!seenIds.has(input.id)) {
+          seenIds.add(input.id);
+          list.push({
+            id: input.id,
+            name: input.name || 'Controlador MIDI USB',
+            manufacturer: input.manufacturer || 'Genérico',
+            type: 'input',
+            state: input.state,
+            connection: input.connection,
+            isNative: false,
+          });
+        }
+      }
+    }
+
+    // 3. Entradas diretas do MIDIAccess nativo do navegador (captura portas secundárias/múltiplas)
+    if (this.rawMidiAccess?.inputs) {
+      this.rawMidiAccess.inputs.forEach((port: any) => {
+        if (!seenIds.has(port.id)) {
+          seenIds.add(port.id);
+          list.push({
+            id: port.id,
+            name: port.name || 'Dispositivo MIDI USB',
+            manufacturer: port.manufacturer || 'Genérico',
+            type: 'input',
+            state: port.state,
+            connection: port.connection,
+            isNative: false,
+          });
+        }
+      });
+    }
+
+    return list;
   }
 
   /** Re-lê as portas MIDI atuais (nativas CoreMIDI/WinMM e WebMidi) e notifica a UI */
@@ -446,7 +574,23 @@ class MidiService {
       }
     }
 
+    if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+      (navigator as any).requestMIDIAccess({ sysex: false })
+        .catch(() => (navigator as any).requestMIDIAccess().catch(() => null))
+        .then((access: any) => {
+          if (access) {
+            this.rawMidiAccess = access;
+            this.bindRawMidiAccess(access);
+            this.notifyDevicesChange();
+          }
+        })
+        .catch(() => {});
+    }
+
     this.syncInputs();
+    if (this.rawMidiAccess) {
+      this.bindRawMidiAccess(this.rawMidiAccess);
+    }
     const list = this.getInputs();
     this.devicesChangeListeners.forEach((cb) => {
       try {

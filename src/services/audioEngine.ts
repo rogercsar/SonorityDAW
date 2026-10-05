@@ -52,6 +52,58 @@ interface ActiveMidiVoice {
   releaseTime: number;
 }
 
+/**
+ * Localiza de forma inteligente um dispositivo real do navegador a partir de um ID,
+ * nome de driver ASIO ou rótulo do sistema operacional.
+ */
+export function matchAudioDevice(
+  target?: string,
+  devices: MediaDeviceInfo[] = []
+): MediaDeviceInfo | undefined {
+  if (!target || !devices.length) return undefined;
+  const targetLower = target.toLowerCase().trim();
+
+  // 1. Casamento exato por deviceId
+  let match = devices.find((d) => d.deviceId === target);
+  if (match) return match;
+
+  // 2. Casamento exato por label
+  match = devices.find((d) => d.label && d.label.toLowerCase().trim() === targetLower);
+  if (match) return match;
+
+  // 3. Casamento por inclusão direta
+  match = devices.find((d) => d.label && (
+    d.label.toLowerCase().includes(targetLower) ||
+    targetLower.includes(d.label.toLowerCase())
+  ));
+  if (match) return match;
+
+  // 4. Casamento por marcas de interfaces de estúdio
+  const brandKeywords = [
+    'focusrite', 'scarlett', 'behringer', 'umc', 'audiobox', 'presonus',
+    'steinberg', 'ur22', 'ur44', 'm-audio', 'realtek', 'komplete',
+    'universal audio', 'volt', 'audient', 'evo', 'motu', 'arturia',
+    'minifuse', 'rodecaster', 'shure', 'yeti', 'quadcast', 'usb audio', 'kinect'
+  ];
+
+  for (const kw of brandKeywords) {
+    if (targetLower.includes(kw)) {
+      match = devices.find((d) => d.label && d.label.toLowerCase().includes(kw));
+      if (match) return match;
+    }
+  }
+
+  // 5. Casamento por palavras relevantes (excluindo termos genéricos como asio/driver)
+  const words = targetLower.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter((w) => w.length >= 4);
+  for (const word of words) {
+    if (['asio', 'driver', 'canais', 'canal', 'porta', 'input', 'output', 'padrao'].includes(word)) continue;
+    match = devices.find((d) => d.label && d.label.toLowerCase().includes(word));
+    if (match) return match;
+  }
+
+  return undefined;
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -1497,14 +1549,20 @@ export class AudioEngine {
     let resolvedDeviceId = targetDeviceId;
     if (targetDeviceId && navigator.mediaDevices.enumerateDevices) {
       try {
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        const audioInputs = devs.filter((d) => d.kind === 'audioinput');
-        const matched = audioInputs.find((d) =>
-          d.deviceId === targetDeviceId ||
-          (d.label && d.label.toLowerCase() === targetDeviceId.toLowerCase()) ||
-          (d.label && d.label.toLowerCase().includes(targetDeviceId.toLowerCase())) ||
-          (d.label && targetDeviceId.toLowerCase().includes(d.label.toLowerCase()))
-        );
+        let devs = await navigator.mediaDevices.enumerateDevices();
+        let audioInputs = devs.filter((d) => d.kind === 'audioinput');
+
+        // Se os nomes das interfaces estiverem ocultos pelo navegador, faz probe rápido
+        if (audioInputs.some((d) => !d.label)) {
+          try {
+            const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+            probe.getTracks().forEach((t) => t.stop());
+            devs = await navigator.mediaDevices.enumerateDevices();
+            audioInputs = devs.filter((d) => d.kind === 'audioinput');
+          } catch {}
+        }
+
+        const matched = matchAudioDevice(targetDeviceId, audioInputs);
         if (matched && matched.deviceId) {
           resolvedDeviceId = matched.deviceId;
         }

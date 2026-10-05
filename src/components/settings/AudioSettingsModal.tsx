@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { MIDIControllerSelector } from './MIDIControllerSelector';
 import { companionService } from '../../services/companionService';
-import { audioEngine } from '../../services/audioEngine';
+import { audioEngine, matchAudioDevice } from '../../services/audioEngine';
 import { NativeDeviceInfo, NativeEngineStatus } from '../../types/companion';
 
 interface AudioSettingsModalProps {
@@ -93,19 +93,29 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       setCompanionConn(conn);
     });
 
-    // 1. Enumera dispositivos do navegador
+    // 1. Enumera dispositivos do navegador com probe para revelar nomes reais
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((devices) => {
-          const inputs = devices.filter((d) => d.kind === 'audioinput');
-          const outputs = devices.filter((d) => d.kind === 'audiooutput');
+      const loadDevices = async () => {
+        try {
+          let devices = await navigator.mediaDevices.enumerateDevices();
+          let inputs = devices.filter((d) => d.kind === 'audioinput');
+          let outputs = devices.filter((d) => d.kind === 'audiooutput');
+          if (inputs.some((d) => !d.label)) {
+            try {
+              const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+              probe.getTracks().forEach((t) => t.stop());
+              devices = await navigator.mediaDevices.enumerateDevices();
+              inputs = devices.filter((d) => d.kind === 'audioinput');
+              outputs = devices.filter((d) => d.kind === 'audiooutput');
+            } catch {}
+          }
           setInputDevices(inputs);
           setOutputDevices(outputs);
-        })
-        .catch((err) => {
+        } catch (err) {
           console.warn('[AudioSettingsModal] Falha ao enumerar dispositivos web:', err);
-        });
+        }
+      };
+      loadDevices();
     }
 
     // 2. Enumera dispositivos de hardware nativo do Companion App (ASIO / WASAPI / CoreAudio)
@@ -251,21 +261,22 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       // Sincroniza com as configurações gerais de áudio
       let updatedSettings = { ...localSettings };
       if (selectedNativeIn) {
-        const matched = inputDevices.find(
-          (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
-        );
+        const matched = matchAudioDevice(selectedNativeIn, inputDevices);
         if (matched) {
           updatedSettings.inputDeviceId = matched.deviceId;
+        } else {
+          updatedSettings.inputDeviceId = selectedNativeIn;
         }
       }
       if (selectedNativeOut) {
-        const matched = outputDevices.find(
-          (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
-        );
+        const matched = matchAudioDevice(selectedNativeOut, outputDevices);
         if (matched) {
           updatedSettings.outputDeviceId = matched.deviceId;
+        } else {
+          updatedSettings.outputDeviceId = selectedNativeOut;
         }
       }
+      setLocalSettings(updatedSettings);
       onUpdateSettings(updatedSettings);
 
       const res = await companionService.startNativeAudio({
@@ -336,19 +347,19 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
     if (activeTab === 'native') {
       if (selectedNativeIn) {
-        const matched = inputDevices.find(
-          (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
-        );
+        const matched = matchAudioDevice(selectedNativeIn, inputDevices);
         if (matched) {
           updatedSettings.inputDeviceId = matched.deviceId;
+        } else {
+          updatedSettings.inputDeviceId = selectedNativeIn;
         }
       }
       if (selectedNativeOut) {
-        const matched = outputDevices.find(
-          (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
-        );
+        const matched = matchAudioDevice(selectedNativeOut, outputDevices);
         if (matched) {
           updatedSettings.outputDeviceId = matched.deviceId;
+        } else {
+          updatedSettings.outputDeviceId = selectedNativeOut;
         }
       }
     } else {
@@ -628,9 +639,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   onChange={(e) => {
                     const val = e.target.value;
                     setSelectedNativeOut(val);
-                    const matched = outputDevices.find((d) => d.deviceId === val || d.label === val);
+                    const matched = matchAudioDevice(val, outputDevices);
                     if (matched) {
                       setLocalSettings((prev) => ({ ...prev, outputDeviceId: matched.deviceId }));
+                    } else {
+                      setLocalSettings((prev) => ({ ...prev, outputDeviceId: val }));
                     }
                   }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"
@@ -667,9 +680,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   onChange={(e) => {
                     const val = e.target.value;
                     setSelectedNativeIn(val);
-                    const matched = inputDevices.find((d) => d.deviceId === val || d.label === val);
+                    const matched = matchAudioDevice(val, inputDevices);
                     if (matched) {
                       setLocalSettings((prev) => ({ ...prev, inputDeviceId: matched.deviceId }));
+                    } else {
+                      setLocalSettings((prev) => ({ ...prev, inputDeviceId: val }));
                     }
                   }}
                   className="bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2.5 w-full transition-all focus:ring-1 focus:ring-indigo-500 outline-none"

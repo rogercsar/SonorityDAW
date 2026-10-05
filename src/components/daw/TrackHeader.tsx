@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
 import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
-import { audioEngine } from '../../services/audioEngine';
+import { audioEngine, matchAudioDevice } from '../../services/audioEngine';
 import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
 import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
@@ -257,12 +257,21 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   }, []);
 
   // Enumeração contínua e sob demanda de interfaces de áudio e microfones do sistema
-  const refreshDevices = useCallback(() => {
+  const refreshDevices = useCallback(async () => {
     if (!navigator?.mediaDevices?.enumerateDevices) return;
-    navigator.mediaDevices.enumerateDevices().then((devices) => {
-      const audioInputs = devices.filter((d) => d.kind === 'audioinput');
+    try {
+      let devices = await navigator.mediaDevices.enumerateDevices();
+      let audioInputs = devices.filter((d) => d.kind === 'audioinput');
+      if (audioInputs.some((d) => !d.label)) {
+        try {
+          const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+          probe.getTracks().forEach((t) => t.stop());
+          devices = await navigator.mediaDevices.enumerateDevices();
+          audioInputs = devices.filter((d) => d.kind === 'audioinput');
+        } catch {}
+      }
       setAudioInputDevices(audioInputs);
-    }).catch(() => { });
+    } catch {}
   }, []);
 
   const defaultDeviceLabel = useMemo(() => {
@@ -271,7 +280,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.inputDeviceId && parsed.inputDeviceId !== 'default') {
-          const match = audioInputDevices.find((d) => d.deviceId === parsed.inputDeviceId);
+          const match = matchAudioDevice(parsed.inputDeviceId, audioInputDevices);
           if (match?.label) return match.label;
         }
       }
@@ -279,6 +288,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       if (nativeRaw) {
         const nativeParsed = JSON.parse(nativeRaw);
         if (nativeParsed?.inputDevice && nativeParsed.inputDevice !== 'default') {
+          const matchNative = matchAudioDevice(nativeParsed.inputDevice, audioInputDevices);
+          if (matchNative?.label) return matchNative.label;
           return nativeParsed.inputDevice;
         }
       }
@@ -367,7 +378,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             const splitterChannels = Math.max(channelCount, 4);
             const splitter = ctx.createChannelSplitter(splitterChannels);
             micSource.connect(splitter);
-            const selCh = track.inputChannel < channelCount ? track.inputChannel : 0;
+            const selCh = Math.min(track.inputChannel, splitterChannels - 1);
             splitter.connect(micAnalyser, selCh, 0);
           } else {
             micSource.connect(micAnalyser);
