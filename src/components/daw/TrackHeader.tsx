@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
 import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X } from 'lucide-react';
@@ -265,6 +265,27 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     }).catch(() => { });
   }, []);
 
+  const defaultDeviceLabel = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('sonority_audio_settings');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.inputDeviceId && parsed.inputDeviceId !== 'default') {
+          const match = audioInputDevices.find((d) => d.deviceId === parsed.inputDeviceId);
+          if (match?.label) return match.label;
+        }
+      }
+      const nativeRaw = localStorage.getItem('sonority_native_audio_settings');
+      if (nativeRaw) {
+        const nativeParsed = JSON.parse(nativeRaw);
+        if (nativeParsed?.inputDevice && nativeParsed.inputDevice !== 'default') {
+          return nativeParsed.inputDevice;
+        }
+      }
+    } catch {}
+    return 'Padrão do Sistema';
+  }, [audioInputDevices]);
+
   useEffect(() => {
     refreshDevices();
     navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
@@ -346,7 +367,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             const splitterChannels = Math.max(channelCount, 4);
             const splitter = ctx.createChannelSplitter(splitterChannels);
             micSource.connect(splitter);
-            const selCh = Math.min(track.inputChannel, splitterChannels - 1);
+            const selCh = track.inputChannel < channelCount ? track.inputChannel : 0;
             splitter.connect(micAnalyser, selCh, 0);
           } else {
             micSource.connect(micAnalyser);
@@ -714,7 +735,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               <div
                 className="relative h-full flex items-center justify-center border-r border-[#2a2c36] hover:bg-zinc-800 transition-colors cursor-pointer group"
                 style={{ background: '#16171d' }}
-                title={`Interface de Áudio: ${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || 'Padrão do Sistema'} (Clique para selecionar a Interface)`}
+                title={`Interface de Áudio: ${audioInputDevices.find((d) => d.deviceId === track.inputDeviceId)?.label || defaultDeviceLabel} (Clique para selecionar a Interface)`}
               >
                 <div className="px-1.5 h-full flex items-center justify-center gap-1 text-[7.5px] font-mono font-black select-none pointer-events-none" style={{ color: '#4ade80' }}>
                   {track.inputDeviceId && (
@@ -737,7 +758,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[8px]"
                   title="Selecionar Interface de Áudio / Placa de Som"
                 >
-                  <option value="" className="bg-zinc-800 text-white">Interface Padrão do Sistema</option>
+                  <option value="" className="bg-zinc-800 text-white">Usar Padrão ({defaultDeviceLabel})</option>
                   {audioInputDevices.map((device, idx) => (
                     <option key={device.deviceId || idx} value={device.deviceId} className="bg-zinc-800 text-white">
                       {device.label || `Interface de Áudio ${idx + 1}`}

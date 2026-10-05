@@ -91,9 +91,18 @@ class MidiService {
         let webMidiSuccess = false;
         if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
-            await WebMidi.enable({ sysex: false });
+            if (!WebMidi.enabled) {
+              await WebMidi.enable({ sysex: false });
+            }
             webMidiSuccess = true;
             console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
+
+            // Limpa ouvintes antigos para evitar acúmulo
+            try {
+              WebMidi.removeListener('connected');
+              WebMidi.removeListener('disconnected');
+              WebMidi.removeListener('portschanged');
+            } catch {}
 
             WebMidi.addListener('connected', (event: PortEvent) => {
               console.info(`[WebMidi.js] Dispositivo conectado: ${event.port.name} (${event.port.type})`);
@@ -455,8 +464,14 @@ class MidiService {
    * entre sessões, então também compara pelo nome do dispositivo.
    */
   public deviceMatchesTrack(trackDeviceId: string | undefined, eventDeviceId?: string): boolean {
-    const target = trackDeviceId || 'all';
-    if (target === 'all' || !eventDeviceId || eventDeviceId === 'computer') return true;
+    const target = (trackDeviceId || '').trim();
+    if (!target || target === 'all' || target === 'default' || !eventDeviceId || eventDeviceId === 'computer') {
+      return true;
+    }
+
+    const inputs = this.getInputs();
+    // Se há apenas um ou nenhum controlador conectado, aceita sempre para evitar silêncio
+    if (inputs.length <= 1) return true;
 
     const normalize = (value?: string) =>
       (value || '')
@@ -470,11 +485,10 @@ class MidiService {
 
     const targetNorm = normalize(target);
     const eventNorm = normalize(eventDeviceId);
-    if (!targetNorm || !eventNorm) return false;
+    if (!targetNorm || !eventNorm) return true;
     if (targetNorm === eventNorm) return true;
     if (targetNorm.includes(eventNorm) || eventNorm.includes(targetNorm)) return true;
 
-    const inputs = this.getInputs();
     const selected = inputs.find((d) => normalize(d.id) === targetNorm || normalize(d.name) === targetNorm || normalize(d.name).includes(targetNorm) || targetNorm.includes(normalize(d.name)));
     const incoming = inputs.find((d) => normalize(d.id) === eventNorm || normalize(d.name) === eventNorm || normalize(d.name).includes(eventNorm) || eventNorm.includes(normalize(d.name)));
 
@@ -485,10 +499,14 @@ class MidiService {
       if (match) return true;
     }
 
-    console.warn('[MIDI Match] Dispositivo rejeitado pela faixa:', {
+    // Se o dispositivo configurado na faixa não está mais conectado, permite que o controlador ativo toque
+    if (!selected) {
+      return true;
+    }
+
+    console.info('[MIDI Match] Dispositivo filtrado pela faixa (roteamento dedicado):', {
       targetDeviceId: trackDeviceId,
       eventDeviceId,
-      inputs: this.getInputs().map((device) => ({ id: device.id, name: device.name })),
     });
     return false;
   }

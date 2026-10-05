@@ -331,24 +331,49 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       localStorage.setItem(NATIVE_SETTINGS_STORAGE_KEY, JSON.stringify(nativePrefs));
     } catch {}
 
-    // 2. Sincroniza dispositivo selecionado na aba nativa com o inputDeviceId da DAW
+    // 2. Sincroniza dispositivos respeitando a aba ativa
     let updatedSettings = { ...localSettings };
-    if (selectedNativeIn) {
-      const matched = inputDevices.find(
-        (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
-      );
-      if (matched) {
-        updatedSettings.inputDeviceId = matched.deviceId;
+
+    if (activeTab === 'native') {
+      if (selectedNativeIn) {
+        const matched = inputDevices.find(
+          (d) => d.deviceId === selectedNativeIn || d.label === selectedNativeIn
+        );
+        if (matched) {
+          updatedSettings.inputDeviceId = matched.deviceId;
+        }
+      }
+      if (selectedNativeOut) {
+        const matched = outputDevices.find(
+          (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
+        );
+        if (matched) {
+          updatedSettings.outputDeviceId = matched.deviceId;
+        }
+      }
+    } else {
+      // Na aba Geral / Web Audio, localSettings.inputDeviceId é a fonte da verdade
+      if (updatedSettings.inputDeviceId && updatedSettings.inputDeviceId !== 'default') {
+        const matched = inputDevices.find((d) => d.deviceId === updatedSettings.inputDeviceId);
+        if (matched?.label) {
+          nativePrefs.inputDevice = matched.label;
+          setSelectedNativeIn(matched.label);
+        }
+      }
+      if (updatedSettings.outputDeviceId && updatedSettings.outputDeviceId !== 'default') {
+        const matched = outputDevices.find((d) => d.deviceId === updatedSettings.outputDeviceId);
+        if (matched?.label) {
+          nativePrefs.outputDevice = matched.label;
+          setSelectedNativeOut(matched.label);
+        }
       }
     }
-    if (selectedNativeOut) {
-      const matched = outputDevices.find(
-        (d) => d.deviceId === selectedNativeOut || d.label === selectedNativeOut
-      );
-      if (matched) {
-        updatedSettings.outputDeviceId = matched.deviceId;
-      }
-    }
+
+    // Salva preferências atualizadas no localStorage
+    try {
+      localStorage.setItem('sonority_audio_settings', JSON.stringify(updatedSettings));
+      localStorage.setItem(NATIVE_SETTINGS_STORAGE_KEY, JSON.stringify(nativePrefs));
+    } catch {}
 
     // 3. Atualiza configurações gerais e salva
     onUpdateSettings(updatedSettings);

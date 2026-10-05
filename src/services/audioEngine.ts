@@ -1467,32 +1467,72 @@ export class AudioEngine {
       await ctx.resume().catch(() => {});
     }
 
-    const selectedDeviceId = (deviceId && deviceId !== 'virtual' && deviceId !== 'default')
+    // 1. Resolução do ID do dispositivo (ou busca das preferências salvas)
+    let targetDeviceId = (deviceId && deviceId !== 'virtual' && deviceId !== 'default')
       ? deviceId
       : undefined;
+
+    if (!targetDeviceId && typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('sonority_audio_settings');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.inputDeviceId && parsed.inputDeviceId !== 'default' && parsed.inputDeviceId !== 'virtual') {
+            targetDeviceId = parsed.inputDeviceId;
+          }
+        }
+        if (!targetDeviceId) {
+          const nativeRaw = localStorage.getItem('sonority_native_audio_settings');
+          if (nativeRaw) {
+            const nativeParsed = JSON.parse(nativeRaw);
+            if (nativeParsed?.inputDevice && nativeParsed.inputDevice !== 'default') {
+              targetDeviceId = nativeParsed.inputDevice;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Tenta casar o deviceId ou nome com as portas de hardware reais do SO
+    let resolvedDeviceId = targetDeviceId;
+    if (targetDeviceId && navigator.mediaDevices.enumerateDevices) {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const audioInputs = devs.filter((d) => d.kind === 'audioinput');
+        const matched = audioInputs.find((d) =>
+          d.deviceId === targetDeviceId ||
+          (d.label && d.label.toLowerCase() === targetDeviceId.toLowerCase()) ||
+          (d.label && d.label.toLowerCase().includes(targetDeviceId.toLowerCase())) ||
+          (d.label && targetDeviceId.toLowerCase().includes(d.label.toLowerCase()))
+        );
+        if (matched && matched.deviceId) {
+          resolvedDeviceId = matched.deviceId;
+        }
+      } catch {}
+    }
 
     let stream: MediaStream | null = null;
     let lastError: any = null;
 
-    if (selectedDeviceId) {
-      // 1. Tenta alta fidelidade com 4 canais e deviceId exato (sem filtros WebRTC)
+    if (resolvedDeviceId) {
+      // 1. Tenta estéreo de estúdio com o dispositivo específico (padrão de interfaces USB Focusrite/Behringer/Universal Audio no Windows)
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            deviceId: { exact: selectedDeviceId },
+            deviceId: { exact: resolvedDeviceId },
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
-            channelCount: { ideal: 4, min: 1 },
+            channelCount: { ideal: 2, min: 1 },
           },
         });
       } catch (err1) {
         lastError = err1;
-        // 2. Tenta estéreo de estúdio (2 canais - formato da grande maioria das interfaces USB no Windows)
+        // 2. Tenta com deviceId ideal (evita rejeição por restrição rígida 'exact' no Windows)
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
-              deviceId: { exact: selectedDeviceId },
+              deviceId: { ideal: resolvedDeviceId },
               echoCancellation: false,
               noiseSuppression: false,
               autoGainControl: false,
@@ -1501,24 +1541,24 @@ export class AudioEngine {
           });
         } catch (err2) {
           lastError = err2;
-          // 3. Tenta com deviceId ideal (evita rejeição por restrição rígida no Windows)
+          // 3. Tenta com 4 canais caso seja interface multicanal (ex: Scarlett 4i4 / U-Phoria UMC404)
           try {
             stream = await navigator.mediaDevices.getUserMedia({
               audio: {
-                deviceId: { ideal: selectedDeviceId },
+                deviceId: { ideal: resolvedDeviceId },
                 echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
-                channelCount: { ideal: 2, min: 1 },
+                channelCount: { ideal: 4, min: 1 },
               },
             });
           } catch (err3) {
             lastError = err3;
-            // 4. Tenta com deviceId direto desativando processamento
+            // 4. Tenta com deviceId direto
             try {
               stream = await navigator.mediaDevices.getUserMedia({
                 audio: {
-                  deviceId: selectedDeviceId,
+                  deviceId: resolvedDeviceId,
                   echoCancellation: false,
                   noiseSuppression: false,
                   autoGainControl: false,
@@ -1526,14 +1566,14 @@ export class AudioEngine {
               });
             } catch (err4) {
               lastError = err4;
-              // 5. Fallback com o deviceId selecionado
+              // 5. Fallback com o deviceId selecionado sem restrições
               try {
                 stream = await navigator.mediaDevices.getUserMedia({
-                  audio: { deviceId: selectedDeviceId },
+                  audio: { deviceId: resolvedDeviceId },
                 });
               } catch (err5) {
                 lastError = err5;
-                console.warn('[AudioEngine] Todas as tentativas para o dispositivo selecionado falharam:', selectedDeviceId, err5);
+                console.warn('[AudioEngine] Todas as tentativas para a interface selecionada falharam:', resolvedDeviceId, err5);
               }
             }
           }
@@ -1541,29 +1581,22 @@ export class AudioEngine {
       }
     }
 
-    // Se nenhum dispositivo específico foi selecionado (dispositivo padrão do sistema)
-    if (!stream && !selectedDeviceId) {
+    // Se nenhum dispositivo específico foi selecionado ou se a interface falhou, usa a entrada padrão
+    if (!stream) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
-            channelCount: { ideal: 4, min: 1 },
+            channelCount: { ideal: 2, min: 1 },
           },
         });
       } catch {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-              channelCount: { ideal: 2, min: 1 },
-            },
-          });
-        } catch {
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (errFallback) {
+          lastError = errFallback;
         }
       }
     }

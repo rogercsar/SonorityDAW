@@ -2405,7 +2405,20 @@ export function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         settings={audioSettings}
-        onUpdateSettings={(s) => setAudioSettings(s)}
+        onUpdateSettings={(s) => {
+          setAudioSettings(s);
+          if (s.inputDeviceId && s.inputDeviceId !== 'default') {
+            setProject((prev) => ({
+              ...prev,
+              tracks: prev.tracks.map((t) => {
+                if (t.id === selectedTrackId || t.isArmed || !t.inputDeviceId) {
+                  return { ...t, inputDeviceId: s.inputDeviceId };
+                }
+                return t;
+              }),
+            }));
+          }
+        }}
         selectedTrackId={selectedTrackId}
       />
 

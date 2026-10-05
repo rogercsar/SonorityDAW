@@ -139,6 +139,19 @@ export function useMIDI(
 
       if (onNoteOnRef.current) {
         onNoteOnRef.current(note, velocity, deviceId);
+      } else {
+        // Fallback: quando usado em modais ou sem callback customizado,
+        // garante feedback sonoro imediato na trilha selecionada ou sintetizador de preview
+        const targetId = selectedTrackIdRef.current || 'preview_track';
+        try {
+          audioEngine.init();
+          audioEngine.resume();
+          if (virtualInstrumentEngine.hasInstrument(targetId)) {
+            virtualInstrumentEngine.triggerMidiNoteOn(targetId, note, velocity);
+          } else {
+            audioEngine.playMidiNoteOn(note, velocity, targetId, 'synth');
+          }
+        } catch {}
       }
     });
 
@@ -146,6 +159,15 @@ export function useMIDI(
     const unsubNoteOff = midiService.onNoteOff((note, deviceId) => {
       if (onNoteOffRef.current) {
         onNoteOffRef.current(note, deviceId);
+      } else {
+        const targetId = selectedTrackIdRef.current || 'preview_track';
+        try {
+          if (virtualInstrumentEngine.hasInstrument(targetId)) {
+            virtualInstrumentEngine.triggerMidiNoteOff(targetId, note);
+          } else {
+            audioEngine.playMidiNoteOff(note, targetId);
+          }
+        } catch {}
       }
     });
 
@@ -245,6 +267,12 @@ export function useMIDI(
     }
   };
 
+  const refreshDevices = () => {
+    const list = midiService.refreshInputs();
+    setDevices(list);
+    return list;
+  };
+
   return {
     isSupported,
     isEnabled,
@@ -254,5 +282,6 @@ export function useMIDI(
     lastNote,
     pitchBend,
     panic,
+    refreshDevices,
   };
 }

@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useMIDI } from '../../hooks/useMIDI';
-import { Piano, Radio, AlertTriangle, Activity } from 'lucide-react';
+import { Piano, Radio, AlertTriangle, Activity, RefreshCw, Volume2 } from 'lucide-react';
+import { audioEngine } from '../../services/audioEngine';
+import { virtualInstrumentEngine } from '../../services/virtualInstrumentEngine';
 
 interface MIDIControllerSelectorProps {
   onNoteOn?: (note: number, velocity: number) => void;
@@ -21,11 +23,36 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
   onNoteOff,
   selectedTrackId,
 }) => {
-  const { isSupported, isEnabled, devices, selectedDevice, setSelectedDevice, lastNote, pitchBend, panic } = useMIDI(
+  const { isSupported, isEnabled, devices, selectedDevice, setSelectedDevice, lastNote, pitchBend, panic, refreshDevices } = useMIDI(
     onNoteOn,
     onNoteOff,
     selectedTrackId
   );
+  const [isPlayingTest, setIsPlayingTest] = useState(false);
+
+  const handleTestSound = () => {
+    try {
+      setIsPlayingTest(true);
+      audioEngine.init();
+      audioEngine.resume();
+      const targetId = selectedTrackId || 'preview_synth';
+      if (virtualInstrumentEngine.hasInstrument(targetId)) {
+        virtualInstrumentEngine.triggerMidiNoteOn(targetId, 60, 110);
+        setTimeout(() => {
+          virtualInstrumentEngine.triggerMidiNoteOff(targetId, 60);
+          setIsPlayingTest(false);
+        }, 500);
+      } else {
+        audioEngine.playMidiNoteOn(60, 110, targetId, 'synth');
+        setTimeout(() => {
+          audioEngine.playMidiNoteOff(60, targetId);
+          setIsPlayingTest(false);
+        }, 500);
+      }
+    } catch {
+      setIsPlayingTest(false);
+    }
+  };
 
   if (!isSupported) {
     return (
@@ -55,17 +82,30 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 text-[10px] font-mono">
-            <Radio className={`w-3 h-3 ${devices.length > 0 ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`} />
-            <span className={devices.length > 0 ? 'text-emerald-400 font-semibold' : 'text-zinc-500'}>
-              {devices.length > 0 ? `${devices.length} Conectado(s)` : isEnabled ? 'Aguardando Dispositivo' : 'Iniciando MIDI...'}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={refreshDevices}
+            className="flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-zinc-850 hover:bg-zinc-800 text-zinc-300 border border-zinc-700/60 transition-colors cursor-pointer"
+            title="Escanear controladores MIDI conectados via USB ou Bluetooth"
+          >
+            <RefreshCw className="w-3 h-3 text-indigo-400" />
+            <span>Escanear</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleTestSound}
+            disabled={isPlayingTest}
+            className="flex items-center gap-1 text-[10px] px-2 py-1 rounded bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/50 transition-colors cursor-pointer"
+            title="Testar saída sonora do instrumento virtual (Nota Dó / C4)"
+          >
+            <Volume2 className="w-3 h-3 text-indigo-400" />
+            <span>{isPlayingTest ? 'Tocando...' : 'Testar Som'}</span>
+          </button>
           {devices.length > 0 && (
             <button
               type="button"
               onClick={panic}
-              className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-rose-900/40 text-zinc-400 hover:text-rose-300 border border-zinc-700 transition-colors cursor-pointer"
+              className="text-[10px] px-2 py-1 rounded bg-zinc-800 hover:bg-rose-900/40 text-zinc-400 hover:text-rose-300 border border-zinc-700 transition-colors cursor-pointer"
               title="Pânico MIDI: Silencia todas as vozes e reseta pitch bend imediatamente"
             >
               Panic
@@ -79,22 +119,35 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
       </p>
 
       {devices.length === 0 ? (
-        <div className="text-xs text-amber-300/90 bg-amber-950/20 border border-amber-900/40 p-3 rounded-lg flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-          <span>Nenhum dispositivo MIDI detectado. Conecte um teclado USB ou ative o Bluetooth MIDI no sistema.</span>
+        <div className="text-xs text-amber-300/90 bg-amber-950/20 border border-amber-900/40 p-3 rounded-lg flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+            <span>Nenhum dispositivo MIDI detectado. Conecte um teclado USB ou clique em Escanear.</span>
+          </div>
+          <button
+            type="button"
+            onClick={refreshDevices}
+            className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+          >
+            Escanear Novamente
+          </button>
         </div>
       ) : (
         <div className="space-y-2">
-          <label className="text-[11px] font-semibold text-zinc-400 block">
-            Dispositivo MIDI de Entrada Ativo:
+          <label className="text-[11px] font-semibold text-zinc-400 flex items-center justify-between">
+            <span>Dispositivo MIDI de Entrada Ativo:</span>
+            <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {devices.length} Controlador(es) Detectado(s)
+            </span>
           </label>
           <select
             className="bg-zinc-950 border border-zinc-800 rounded-lg text-zinc-200 text-xs px-3 py-2 w-full focus:outline-none focus:border-indigo-500/80 transition-colors cursor-pointer"
             onChange={(e) => setSelectedDevice(e.target.value)}
-            value={selectedDevice || ''}
+            value={selectedDevice || 'all'}
           >
-            <option value="" disabled>
-              Selecione um controlador...
+            <option value="all">
+              Todos os Dispositivos Conectados (Omni)
             </option>
             {devices.map((device) => (
               <option key={device.id} value={device.id}>

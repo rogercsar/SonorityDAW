@@ -625,23 +625,19 @@ class VirtualInstrumentEngine {
       });
     }
 
-    // Conecta synth → nativeFilter usando a interface padrão do Web Audio API.
-    // Para DrumKitSynthWrapper que expõe um GainNode de saída (synth.output),
-    // conectamos diretamente a saída nativa. Para PolySynth e Sampler do Tone.js
-    // tentamos via Tone.connect() que usa a API interna do Tone.
+    // Conecta synth → nativeFilter e volumeGain usando a interface padrão do Web Audio API.
+    // Conectamos ao filtro e ao volumeGain garantindo fluxo direto e ininterrupto para o inputNode da trilha.
     try {
       if (typeof synth.output?.connect === 'function') {
-        // DrumKitSynthWrapper — saída é um GainNode nativo
         synth.output.connect(nativeFilter);
-      } else {
-        // PolySynth / Sampler — usa Tone.connect que respeita o grafo Tone.js
-        Tone.connect(synth, nativeFilter as unknown as Tone.ToneAudioNode);
+        synth.output.connect(volumeGain);
+      } else if (typeof synth.connect === 'function') {
+        synth.connect(nativeFilter);
+        synth.connect(volumeGain);
       }
-    } catch {}
-
-    // Remove rota padrão Tone.js → Tone.Destination para evitar sons duplicados
-    try { synth.disconnect?.(Tone.getDestination()); } catch {}
-    try { synth.disconnect?.(Tone.Destination); } catch {}
+    } catch (err) {
+      console.warn('[VirtualInstrumentEngine] Conexão do sintetizador:', err);
+    }
 
     const activeVI: ActiveVI = {
       id: `vi_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
@@ -708,7 +704,7 @@ class VirtualInstrumentEngine {
     try {
       if (activeVI.synth && typeof activeVI.synth.triggerAttack === 'function') {
         if ((activeVI.synth as any).loaded !== false) {
-          activeVI.synth.triggerAttack(noteName, now, vel);
+          activeVI.synth.triggerAttack(noteName, undefined, vel);
           didSound = true;
         }
       }
@@ -721,7 +717,7 @@ class VirtualInstrumentEngine {
         ? 'bass'
         : activeVI.preset?.category?.toLowerCase().includes('percuss')
         ? 'drums'
-        : activeVI.preset?.id?.includes('piano')
+        : (activeVI.preset?.id?.includes('piano') || activeVI.preset?.name?.toLowerCase().includes('piano'))
         ? 'piano'
         : 'synth';
       audioEngine.playMidiNoteOn(midiNote, velocity, trackId, instType as any);
