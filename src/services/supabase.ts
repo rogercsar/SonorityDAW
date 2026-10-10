@@ -39,7 +39,6 @@ export function getSupabaseStatus(): SupabaseStatus {
 
 export const isSupabaseConfigured = getSupabaseStatus().configured;
 
-// Create with safe fallbacks so the app doesn't crash if env vars are missing
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
   supabaseAnonKey || 'placeholder-key',
@@ -50,3 +49,15 @@ export const supabase = createClient(
     },
   }
 );
+
+// Limpeza preventiva de tokens expirados ou revogados para evitar chamadas de refresh inválidas (400 Bad Request)
+if (typeof window !== 'undefined' && isSupabaseConfigured) {
+  supabase.auth.getSession().then(({ error }) => {
+    if (error) {
+      void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    }
+  }).catch(() => {
+    void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  });
+}
+

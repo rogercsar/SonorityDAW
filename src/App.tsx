@@ -913,11 +913,17 @@ export function App() {
 
     if (isSupabaseConfigured) {
       if (navigator.onLine) {
-        supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session?.user) {
-            syncUserData(session.user);
+        supabase.auth.getSession().then(({ data, error }) => {
+          if (error) {
+            void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            return;
           }
-        }).catch(() => {});
+          if (data?.session?.user) {
+            syncUserData(data.session.user);
+          }
+        }).catch(() => {
+          void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        });
       }
 
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
