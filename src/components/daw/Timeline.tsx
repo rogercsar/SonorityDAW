@@ -141,6 +141,7 @@ interface TimelineProps {
   videoTracks?: VideoTrackData[];
   onUpdateVideoTrack?: (updated: VideoTrackData | undefined) => void;
   onUpdateVideoTracks?: (updatedTracks: VideoTrackData[]) => void;
+  onImportFiles?: (files: FileList | File[]) => void;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -232,6 +233,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   videoTracks,
   onUpdateVideoTrack,
   onUpdateVideoTracks,
+  onImportFiles,
 }) => {
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
@@ -969,12 +971,21 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const handleTrackDragOver = (e: React.DragEvent, trackId: string) => {
     e.preventDefault();
+    if (e.dataTransfer.types.includes('Files')) {
+      e.dataTransfer.dropEffect = 'copy';
+      return;
+    }
     e.dataTransfer.dropEffect = 'move';
     setDragOverTrackId(trackId);
   };
 
   const handleTrackDrop = (e: React.DragEvent, dropTargetId: string) => {
     e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      setDragOverTrackId(null);
+      onImportFiles?.(e.dataTransfer.files);
+      return;
+    }
     const srcId = dragSrcIdRef.current;
     if (!srcId) {
       setDragOverTrackId(null);
@@ -3660,13 +3671,26 @@ function sliceAudioBuffer(
                 className="w-full border-b border-dashed border-zinc-800/60 hover:bg-zinc-900/10 relative transition-colors cursor-crosshair flex-shrink-0"
                 style={{ height: `${defaultTrackHeight}px`, width: `${timelineWidth}px` }}
                 onClick={handleTimelineLaneClick}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                  }
+                }}
+                onDrop={(e) => {
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onImportFiles?.(e.dataTransfer.files);
+                  }
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setAddTrackModalMode('track');
                   setAddTrackTargetGroupId(undefined);
                   setIsAddTrackOpen(true);
                 }}
-                title="Espaço para nova faixa — clique para posicionar o marcador ou botão direito para adicionar faixa"
+                title="Espaço para nova faixa — clique para posicionar o marcador, solte arquivos de áudio/vídeo ou botão direito para adicionar faixa"
               />
             )}
 

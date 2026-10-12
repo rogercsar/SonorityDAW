@@ -6,6 +6,8 @@ import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalP
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 import { isTauriDesktop, listDesktopUserProfiles, saveDesktopUserProfile } from './services/desktopStorage';
+import { storeLocalVideo } from './services/videoStorageService';
+import { Music } from 'lucide-react';
 
 // Pages
 const LandingPage = lazy(() => import('./components/landing/LandingPage').then((module) => ({ default: module.LandingPage })));
@@ -367,6 +369,8 @@ export function App() {
   const [activeProjectTabId, setActiveProjectTabId] = useState(project.id);
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
   const [asyncStatus, setAsyncStatus] = useState<{ kind: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [isImportingMedia, setIsImportingMedia] = useState(false);
   const projectRef = useRef(project);
 
   useEffect(() => {
@@ -1458,6 +1462,213 @@ export function App() {
     }
   };
 
+  const handleImportMediaFiles = useCallback(async (files: FileList | File[] | string[]) => {
+    if (!files || (Array.isArray(files) && files.length === 0) || ('length' in files && files.length === 0)) return;
+
+    const filesArray: Array<{ name: string; file: File; isVideo: boolean }> = [];
+
+    // Normaliza arquivos do evento (Web HTML5 File ou Caminhos de Arquivo Desktop Tauri)
+    const rawList = Array.from(files as any);
+    for (let i = 0; i < rawList.length; i++) {
+      const item = rawList[i];
+      if (typeof item === 'string') {
+        try {
+          const filePath = item;
+          const fileName = filePath.split(/[/\\]/).pop() || 'midia_importada';
+          const isVideo = /\.(mp4|webm|mov|mkv|m4v|avi|wmv)$/i.test(fileName);
+          const isAudio = /\.(wav|mp3|ogg|flac|aac|m4a|wma|aiff|aif)$/i.test(fileName);
+          if (!isVideo && !isAudio) continue;
+
+          if (isTauriDesktop()) {
+            const { readBinaryFile } = await import('@tauri-apps/api/fs');
+            const bytes = await readBinaryFile(filePath);
+            const mimeType = isVideo ? 'video/mp4' : 'audio/wav';
+            const f = new File([new Uint8Array(bytes).buffer as ArrayBuffer], fileName, { type: mimeType });
+            filesArray.push({ name: fileName, file: f, isVideo });
+          }
+        } catch (err) {
+          console.error('[ImportMedia] Falha ao ler arquivo nativo no desktop:', err);
+        }
+      } else if (item instanceof File) {
+        const isVideo = item.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi|wmv)$/i.test(item.name);
+        const isAudio = item.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|aac|m4a|wma|aiff|aif)$/i.test(item.name);
+        if (isVideo || isAudio) {
+          filesArray.push({ name: item.name, file: item, isVideo });
+        }
+      }
+    }
+
+    if (filesArray.length === 0) {
+      showAlert('Formato não suportado', 'Arraste arquivos de áudio (.wav, .mp3, .flac, .ogg, .m4a) ou vídeo (.mp4, .mov, .webm).', 'warning');
+      return;
+    }
+
+    commitToHistory();
+    setIsImportingMedia(true);
+
+    try {
+      const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6', '#ec4899', '#3b82f6'];
+      const newAudioTracks: AudioTrack[] = [];
+      const newVideoTracks: VideoTrackData[] = [];
+      const baseCount = project.tracks.length;
+
+      for (let idx = 0; idx < filesArray.length; idx++) {
+        const { name, file, isVideo } = filesArray[idx];
+        const cleanName = name.replace(/\.[^/.]+$/, '');
+        const trackId = `track-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+        const color = colors[(baseCount + idx) % colors.length];
+
+        let audioBuffer: AudioBuffer | null = null;
+        let peaks: number[] = [];
+        let duration = 0;
+
+        // Tenta decodificar o stream de áudio (funciona para arquivos de áudio e vídeos com trilha sonora)
+        try {
+          const decoded = await audioEngine.decodeAudioFile(file);
+          audioBuffer = decoded.buffer;
+          peaks = decoded.peaks;
+          duration = audioBuffer.duration;
+        } catch (decodeErr) {
+          console.warn(`[ImportMedia] Não foi possível decodificar áudio de ${name}:`, decodeErr);
+          if (!isVideo) continue;
+        }
+
+        // Armazena áudio persistentemente no projeto
+        let storedAudioUrl: string | null = null;
+        if (audioBuffer) {
+          try {
+            storedAudioUrl = await storeProjectAudio(file, name, project.id);
+          } catch (saveErr) {
+            console.warn('[ImportMedia] Falha ao persistir áudio do arquivo:', saveErr);
+          }
+        }
+
+        // Se há áudio decodificado, cria a pista de áudio com o clipe correspondente
+        if (audioBuffer) {
+          const clipId = `clip-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+          const clip: AudioClip = {
+            id: clipId,
+            trackId,
+            name: cleanName,
+            startTime: 0,
+            duration,
+            offset: 0,
+            audioBuffer,
+            audioUrl: storedAudioUrl || undefined,
+            peaks,
+          };
+
+          const newTrack: AudioTrack = {
+            id: trackId,
+            name: cleanName,
+            color,
+            volume: 1.0,
+            pan: 0,
+            isMuted: false,
+            isSoloed: false,
+            isArmed: false,
+            clips: [clip],
+            plugins: {
+              eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
+              compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+              delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+              delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
+              distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' },
+              flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
+              limiter: { enabled: false, ceiling: -0.1, release: 0.05 },
+            },
+          };
+          newAudioTracks.push(newTrack);
+        }
+
+        // Se for um arquivo de vídeo, armazena e cria a trilha de vídeo sincronizada
+        if (isVideo) {
+          try {
+            const videoUrl = await storeLocalVideo(file, project.id);
+            const videoDur = duration > 0 ? duration : 120;
+            const vt: VideoTrackData = {
+              id: `vt-${Date.now()}-${idx}`,
+              name: cleanName,
+              sourceType: 'local',
+              url: videoUrl,
+              startTime: 0,
+              duration: videoDur,
+              volume: 0.8,
+              isMuted: true, // silenciado no player de vídeo para usar o áudio direto da pista da DAW
+              isVisible: true,
+            };
+            newVideoTracks.push(vt);
+          } catch (vidErr) {
+            console.warn('[ImportMedia] Falha ao registrar trilha de vídeo:', vidErr);
+          }
+        }
+      }
+
+      if (newAudioTracks.length === 0 && newVideoTracks.length === 0) {
+        showAlert('Aviso', 'Não foi possível extrair dados válidos dos arquivos selecionados.', 'warning');
+        return;
+      }
+
+      setProject((prev) => {
+        const existingVideoTracks = prev.videoTracks && prev.videoTracks.length > 0
+          ? [...prev.videoTracks]
+          : (prev.videoTrack ? [prev.videoTrack] : []);
+        const mergedVideoTracks = [...existingVideoTracks, ...newVideoTracks];
+
+        return {
+          ...prev,
+          tracks: [...prev.tracks.map((t) => ({ ...t, isArmed: false })), ...newAudioTracks],
+          videoTracks: mergedVideoTracks,
+          videoTrack: mergedVideoTracks[0] || prev.videoTrack,
+        };
+      });
+
+      if (newAudioTracks.length > 0) {
+        setSelectedTrackId(newAudioTracks[0].id);
+      }
+
+      const totalCount = newAudioTracks.length;
+      const vidCount = newVideoTracks.length;
+      let msg = `${totalCount} ${totalCount === 1 ? 'pista criada' : 'pistas criadas'} com sucesso!`;
+      if (vidCount > 0) {
+        msg += ` (${vidCount} ${vidCount === 1 ? 'vídeo sincronizado' : 'vídeos sincronizados'})`;
+      }
+      showAlert('Mídia Importada', msg, 'success');
+    } catch (err) {
+      console.error('[ImportMedia] Erro geral ao importar:', err);
+      showAlert('Erro ao importar', 'Ocorreu um erro ao processar os arquivos arrastados.', 'error');
+    } finally {
+      setIsImportingMedia(false);
+    }
+  }, [commitToHistory, project.id, project.tracks.length, showAlert]);
+
+  // Listener nativo do Tauri para arrastar e soltar arquivos na janela Desktop
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+
+    let unlisten: (() => void) | undefined;
+    let isMounted = true;
+
+    import('@tauri-apps/api/event').then(({ listen }) => {
+      if (!isMounted) return;
+      listen<string[]>('tauri://file-drop', (event) => {
+        if (event.payload && event.payload.length > 0) {
+          handleImportMediaFiles(event.payload);
+        }
+      }).then((fn) => {
+        unlisten = fn;
+      });
+    }).catch((err) => {
+      console.warn('[Tauri] Listener tauri://file-drop indisponível:', err);
+    });
+
+    return () => {
+      isMounted = false;
+      if (unlisten) unlisten();
+    };
+  }, [handleImportMediaFiles]);
+
+
   const handleSelectTrack = useCallback((trackId: string) => {
     setSelectedTrackId(trackId);
   }, []);
@@ -2243,7 +2454,36 @@ export function App() {
       />
 
       {/* ── Workspace: dynamic layout shell ─────────────────────────────── */}
-      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+      <div 
+        className="flex-1 flex flex-col overflow-hidden min-h-0 relative"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            setIsDraggingFiles(true);
+          }
+        }}
+        onDragEnter={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingFiles(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setIsDraggingFiles(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            handleImportMediaFiles(e.dataTransfer.files);
+          }
+        }}
+      >
         <Timeline
           projectId={project.id}
           projectName={project.name}
@@ -2333,6 +2573,7 @@ export function App() {
               videoTrack: tracks[0] || undefined,
             }));
           }}
+          onImportFiles={handleImportMediaFiles}
           leftPanel={
             layoutMode === 'split-wings' && isMixerOpen ? (
               <div className="h-full w-[260px] flex-shrink-0 border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_-1px_0_0_rgba(255,255,255,0.05)] overflow-hidden flex flex-col ring-1 ring-inset ring-white/5">
@@ -2419,6 +2660,27 @@ export function App() {
             onSkipToStart={handleResetToStart}
             onSkipToEnd={() => handleSeek(getProjectEndTime(project))}
           />
+        )}
+
+        {/* Drag & Drop Visual Overlay */}
+        {isDraggingFiles && (
+          <div className="absolute inset-0 z-50 bg-indigo-950/85 backdrop-blur-md flex flex-col items-center justify-center border-2 border-dashed border-indigo-400 rounded-xl m-2 pointer-events-none animate-in fade-in duration-150 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-indigo-500/25 border border-indigo-400/50 flex items-center justify-center text-indigo-300 shadow-2xl mb-3 animate-bounce">
+              <Music size={32} />
+            </div>
+            <h3 className="text-xl font-bold text-white tracking-wide">Solte seus arquivos de Áudio ou Vídeo</h3>
+            <p className="text-xs text-indigo-200/90 mt-1 max-w-md text-center">
+              Pistas e clipes serão criados automaticamente (.wav, .mp3, .flac, .ogg, .mp4, .mov, etc.)
+            </p>
+          </div>
+        )}
+
+        {/* Indicador de processamento de mídia */}
+        {isImportingMedia && (
+          <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-2xl bg-zinc-900/95 border border-indigo-500/50 text-white text-xs font-semibold shadow-2xl shadow-indigo-950/60 backdrop-blur-md">
+            <div className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+            <span>Processando e decodificando arquivos de mídia...</span>
+          </div>
         )}
       </div>
       {/* ── End Workspace ─────────────────────────────────────────────── */}

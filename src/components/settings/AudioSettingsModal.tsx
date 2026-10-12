@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { MIDIControllerSelector } from './MIDIControllerSelector';
 import { companionService } from '../../services/companionService';
-import { audioEngine, matchAudioDevice } from '../../services/audioEngine';
+import { audioEngine, matchAudioDevice, isStudioAudioInterface } from '../../services/audioEngine';
 import { NativeDeviceInfo, NativeEngineStatus } from '../../types/companion';
 
 interface AudioSettingsModalProps {
@@ -921,11 +921,17 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                       {localSettings.inputDeviceId} (Dispositivo Selecionado)
                     </option>
                   )}
-                  {inputDevices.map((dev) => (
-                    <option key={dev.deviceId} value={dev.deviceId}>
-                      {dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`}
-                    </option>
-                  ))}
+                  {[...inputDevices]
+                    .sort((a, b) => (isStudioAudioInterface(b) ? 1 : 0) - (isStudioAudioInterface(a) ? 1 : 0))
+                    .map((dev) => {
+                      const isStudio = isStudioAudioInterface(dev);
+                      const label = dev.label || `Interface / Microfone (${dev.deviceId.slice(0, 8)})`;
+                      return (
+                        <option key={dev.deviceId} value={dev.deviceId}>
+                          {isStudio ? `🎛️ ${label} (Interface de Áudio)` : `🎙️ ${label}`}
+                        </option>
+                      );
+                    })}
                 </select>
               </div>
 

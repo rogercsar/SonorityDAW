@@ -53,6 +53,65 @@ interface ActiveMidiVoice {
 }
 
 /**
+ * Identifica se um dispositivo é uma interface de áudio dedicada de estúdio
+ * (e descarta microfones de webcam e Kinect).
+ */
+export function isStudioAudioInterface(device: MediaDeviceInfo): boolean {
+  if (!device.label) return false;
+  const l = device.label.toLowerCase();
+  // Webcams e Kinect não são interfaces dedicadas de áudio
+  if (l.includes('kinect') || l.includes('webcam') || l.includes('c920') || l.includes('camera')) {
+    return false;
+  }
+  const studioKeywords = [
+    'behringer', 'umc', 'umc404', 'umc202', 'um2', 'u-phoria',
+    'focusrite', 'scarlett', 'audiobox', 'presonus', 'steinberg',
+    'ur22', 'ur44', 'm-audio', 'air', 'universal audio', 'volt',
+    'audient', 'evo', 'motu', 'arturia', 'minifuse', 'rodecaster',
+    'komplete', 'linha', 'line in'
+  ];
+  return studioKeywords.some((kw) => l.includes(kw));
+}
+
+/**
+ * Localiza de forma prioritária uma interface física de áudio (ex: Behringer UMC404HD),
+ * impedindo que o navegador selecione o Kinect ou a Webcam por padrão.
+ */
+export function findBestAudioInputDevice(devices: MediaDeviceInfo[] = []): MediaDeviceInfo | undefined {
+  if (!devices.length) return undefined;
+
+  // 1. Prioriza interfaces de marcas conhecidas de estúdio (Behringer, Scarlett, etc.)
+  const studioKeywords = [
+    'behringer', 'umc', 'umc404', 'umc202', 'u-phoria',
+    'focusrite', 'scarlett', 'presonus', 'audiobox',
+    'steinberg', 'ur22', 'ur44', 'm-audio', 'volt',
+    'audient', 'evo', 'motu', 'arturia', 'minifuse', 'rodecaster'
+  ];
+  for (const kw of studioKeywords) {
+    const match = devices.find((d) => d.label && d.label.toLowerCase().includes(kw));
+    if (match) return match;
+  }
+
+  // 2. Prioriza entradas de "Linha" (Line In) que tipicamente representam placas de áudio USB
+  const lineMatch = devices.find((d) => d.label && (
+    d.label.toLowerCase().includes('linha') || d.label.toLowerCase().includes('line in')
+  ) && !d.label.toLowerCase().includes('kinect') && !d.label.toLowerCase().includes('webcam'));
+  if (lineMatch) return lineMatch;
+
+  // 3. Qualquer microfone/entrada que NÃO seja Kinect ou Webcam
+  const nonCamMatch = devices.find((d) => d.label && (
+    !d.label.toLowerCase().includes('kinect') &&
+    !d.label.toLowerCase().includes('webcam') &&
+    !d.label.toLowerCase().includes('c920') &&
+    !d.label.toLowerCase().includes('camera')
+  ));
+  if (nonCamMatch) return nonCamMatch;
+
+  // 4. Se só houver Kinect/Webcam, retorna o primeiro
+  return devices[0];
+}
+
+/**
  * Localiza de forma inteligente um dispositivo real do navegador a partir de um ID,
  * nome de driver ASIO ou rótulo do sistema operacional.
  */
@@ -78,12 +137,13 @@ export function matchAudioDevice(
   ));
   if (match) return match;
 
-  // 4. Casamento por marcas de interfaces de estúdio
+  // 4. Se o alvo for uma interface de áudio (ou linha), prioriza marcas de estúdio
   const brandKeywords = [
-    'focusrite', 'scarlett', 'behringer', 'umc', 'audiobox', 'presonus',
-    'steinberg', 'ur22', 'ur44', 'm-audio', 'realtek', 'komplete',
+    'behringer', 'umc', 'umc404', 'umc202', 'um2', 'u-phoria',
+    'focusrite', 'scarlett', 'audiobox', 'presonus',
+    'steinberg', 'ur22', 'ur44', 'm-audio', 'air',
     'universal audio', 'volt', 'audient', 'evo', 'motu', 'arturia',
-    'minifuse', 'rodecaster', 'shure', 'yeti', 'quadcast', 'usb audio', 'kinect'
+    'minifuse', 'rodecaster', 'komplete', 'shure', 'yeti', 'quadcast', 'realtek'
   ];
 
   for (const kw of brandKeywords) {
@@ -93,10 +153,18 @@ export function matchAudioDevice(
     }
   }
 
-  // 5. Casamento por palavras relevantes (excluindo termos genéricos como asio/driver)
+  // 5. Casamento de entrada de Linha
+  if (targetLower.includes('linha') || targetLower.includes('line in')) {
+    match = devices.find((d) => d.label && (
+      d.label.toLowerCase().includes('linha') || d.label.toLowerCase().includes('line in')
+    ) && !d.label.toLowerCase().includes('kinect') && !d.label.toLowerCase().includes('webcam'));
+    if (match) return match;
+  }
+
+  // 6. Casamento por palavras relevantes (excluindo termos genéricos como asio/driver)
   const words = targetLower.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter((w) => w.length >= 4);
   for (const word of words) {
-    if (['asio', 'driver', 'canais', 'canal', 'porta', 'input', 'output', 'padrao'].includes(word)) continue;
+    if (['asio', 'driver', 'canais', 'canal', 'porta', 'input', 'output', 'padrao', 'audio'].includes(word)) continue;
     match = devices.find((d) => d.label && d.label.toLowerCase().includes(word));
     if (match) return match;
   }
@@ -173,6 +241,8 @@ export class AudioEngine {
   private recordingChunkSequence = 0;
   private resolveRecordingFlush: (() => void) | null = null;
   private recordingInputStream: MediaStream | null = null;
+  private cachedInputStream: MediaStream | null = null;
+  private cachedInputStreamDeviceId: string | null = null;
 
   // Gravação isolada de instrumento virtual (sem abrir microfone acústico)
   private isInstrumentRecording: boolean = false;
@@ -1501,6 +1571,51 @@ export class AudioEngine {
     return this.noiseBuffer;
   }
 
+  /**
+   * Define o dispositivo de saída de áudio (Retorno nos Fones / Master)
+   * utilizando setSinkId padrão da Web Audio API e Tone.js.
+   */
+  public async setOutputDevice(deviceId?: string): Promise<boolean> {
+    const targetSink = (!deviceId || deviceId === 'default') ? '' : deviceId;
+    let success = false;
+
+    try {
+      const ctx = this.getContext() as any;
+      if (typeof ctx.setSinkId === 'function') {
+        await ctx.setSinkId(targetSink);
+        success = true;
+      }
+    } catch (err) {
+      console.warn('[AudioEngine] Erro ao definir dispositivo de saída no AudioContext:', err);
+    }
+
+    try {
+      const ToneModule = await import('tone');
+      const rawCtx = (ToneModule?.context?.rawContext as any);
+      if (rawCtx && typeof rawCtx.setSinkId === 'function') {
+        await rawCtx.setSinkId(targetSink);
+        success = true;
+      }
+    } catch {}
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('sonority_output_device', targetSink);
+      } catch {}
+    }
+
+    return success;
+  }
+
+  public getOutputDevice(): string {
+    if (typeof window !== 'undefined') {
+      try {
+        return localStorage.getItem('sonority_output_device') || 'default';
+      } catch {}
+    }
+    return 'default';
+  }
+
   // --- Audio Recording via Microphone/Interface or Isolated Virtual Instrument ---
   /**
    * Obtém o MediaStream de entrada de áudio de forma resiliente e com fidelidade profissional.
@@ -1516,7 +1631,8 @@ export class AudioEngine {
 
     const ctx = this.getContext();
     if (ctx.state === 'suspended') {
-      await ctx.resume().catch(() => {});
+      // Tenta resumir suavemente; se o navegador exigir gesto, não quebra a execução
+      ctx.resume().catch(() => {});
     }
 
     // 1. Resolução do ID do dispositivo (ou busca das preferências salvas)
@@ -1545,12 +1661,14 @@ export class AudioEngine {
       } catch {}
     }
 
-    // 2. Tenta casar o deviceId ou nome com as portas de hardware reais do SO
+    // 2. Enumera dispositivos para mapear ID, nomes e encontrar a melhor interface
     let resolvedDeviceId = targetDeviceId;
-    if (targetDeviceId && navigator.mediaDevices.enumerateDevices) {
+    let audioInputs: MediaDeviceInfo[] = [];
+
+    if (navigator.mediaDevices.enumerateDevices) {
       try {
         let devs = await navigator.mediaDevices.enumerateDevices();
-        let audioInputs = devs.filter((d) => d.kind === 'audioinput');
+        audioInputs = devs.filter((d) => d.kind === 'audioinput');
 
         // Se os nomes das interfaces estiverem ocultos pelo navegador, faz probe rápido
         if (audioInputs.some((d) => !d.label)) {
@@ -1562,54 +1680,105 @@ export class AudioEngine {
           } catch {}
         }
 
-        const matched = matchAudioDevice(targetDeviceId, audioInputs);
-        if (matched && matched.deviceId) {
-          resolvedDeviceId = matched.deviceId;
+        if (targetDeviceId) {
+          const matched = matchAudioDevice(targetDeviceId, audioInputs);
+          if (matched && matched.deviceId) {
+            resolvedDeviceId = matched.deviceId;
+          }
+        } else {
+          // Se nenhum dispositivo específico foi requisitado, busca automaticamente a interface
+          // física de áudio (ex: BEHRINGER UMC404HD 192k) em vez de deixar o Windows escolher o Kinect
+          const best = findBestAudioInputDevice(audioInputs);
+          if (best && best.deviceId) {
+            resolvedDeviceId = best.deviceId;
+            console.info('[AudioEngine] Interface física prioritária selecionada automaticamente:', best.label);
+          }
         }
       } catch {}
+    }
+
+    // Se já houver um stream ativo e saudável da interface física, reutiliza para não conflitar com o driver
+    if (this.cachedInputStream && this.cachedInputStream.active) {
+      const liveTracks = this.cachedInputStream.getAudioTracks().filter((t) => t.readyState === 'live');
+      if (liveTracks.length > 0) {
+        const tr = liveTracks[0];
+        const isSameDevice = !resolvedDeviceId || this.cachedInputStreamDeviceId === resolvedDeviceId ||
+          (tr.getSettings?.()?.deviceId && tr.getSettings().deviceId === resolvedDeviceId);
+        if (isSameDevice) {
+          const chCount = tr.getSettings?.()?.channelCount || 2;
+          console.info(`[AudioEngine] Reutilizando stream de hardware ativo: "${tr.label}" (${chCount} canais físicos)`);
+          return this.cachedInputStream;
+        }
+      }
     }
 
     let stream: MediaStream | null = null;
     let lastError: any = null;
 
+    const pureHardwareConstraints = {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    };
+
     if (resolvedDeviceId) {
-      // 1. Tenta abrir a interface de áudio selecionada sem restrições conflitantes no Windows WASAPI
+      // Tentativa 1: deviceId exato com 4 canais físicos dedicados
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             deviceId: { exact: resolvedDeviceId },
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
+            channelCount: 4,
+            ...pureHardwareConstraints,
           },
         });
       } catch (err1) {
         lastError = err1;
-        // 2. Tenta apenas com exact deviceId puro (drivers ASIO/WASAPI em navegadores Windows rejeitam flags de DSP)
+        // Tentativa 2: deviceId exato com ideal 4 canais (sem filtros de voz)
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: { exact: resolvedDeviceId },
+              channelCount: { ideal: 4, min: 2 },
+              ...pureHardwareConstraints,
             },
           });
         } catch (err2) {
           lastError = err2;
-          // 3. Tenta com deviceId direto e validação estrita para não abrir microfone errado
+          // Tentativa 3: deviceId flexível com 4 canais
           try {
-            const candidate = await navigator.mediaDevices.getUserMedia({
+            stream = await navigator.mediaDevices.getUserMedia({
               audio: {
                 deviceId: resolvedDeviceId,
+                channelCount: 4,
+                ...pureHardwareConstraints,
               },
             });
-            const openedId = candidate.getAudioTracks()[0]?.getSettings?.()?.deviceId;
-            if (openedId && openedId !== resolvedDeviceId) {
-              candidate.getTracks().forEach((t) => t.stop());
-              throw new Error(`O navegador tentou substituir a interface ${resolvedDeviceId} pelo microfone ${openedId}.`);
-            }
-            stream = candidate;
           } catch (err3) {
             lastError = err3;
-            console.warn('[AudioEngine] Falha ao abrir interface selecionada:', resolvedDeviceId, err3);
+            // Tentativa 4: deviceId exato estéreo padrão (2 canais para placas 2x2)
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  deviceId: { exact: resolvedDeviceId },
+                  channelCount: 2,
+                  ...pureHardwareConstraints,
+                },
+              });
+            } catch (err4) {
+              lastError = err4;
+              // Tentativa 5: deviceId simples
+              try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                  audio: {
+                    deviceId: resolvedDeviceId,
+                    ...pureHardwareConstraints,
+                  },
+                });
+              } catch (err5) {
+                lastError = err5;
+                console.warn('[AudioEngine] Falha ao abrir interface selecionada:', resolvedDeviceId, err5);
+              }
+            }
           }
         }
       }
@@ -1617,7 +1786,7 @@ export class AudioEngine {
 
     // Se nenhum dispositivo específico foi selecionado (ou se todas as tentativas falharam)
     if (!stream) {
-      if (resolvedDeviceId) {
+      if (resolvedDeviceId && targetDeviceId) {
         console.warn('[AudioEngine] O hardware de áudio selecionado (' + resolvedDeviceId + ') não pôde ser aberto:', lastError);
         // Não substitui silenciosamente pelo Kinect se o usuário escolheu uma interface específica
         throw lastError || new Error('Não foi possível conectar à interface de áudio selecionada. Verifique se outro aplicativo está utilizando-a exclusivamente.');
@@ -1626,10 +1795,8 @@ export class AudioEngine {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            channelCount: { ideal: 2, min: 1 },
+            ...pureHardwareConstraints,
+            channelCount: { ideal: 4, min: 1 },
           },
         });
       } catch {
@@ -1644,6 +1811,22 @@ export class AudioEngine {
     if (!stream) {
       throw lastError || new Error('Não foi possível inicializar o dispositivo de entrada de áudio.');
     }
+
+    const firstTrack = stream.getAudioTracks()[0];
+    const settings = firstTrack?.getSettings?.();
+    console.info(
+      `[AudioEngine] Stream obtido com sucesso: "${firstTrack?.label}" — Canais físicos: ${settings?.channelCount ?? 'desconhecido'} — SampleRate: ${settings?.sampleRate ?? 'desconhecido'}Hz`
+    );
+
+    // Salva em cache para reuso entre monitoramento de tracks e gravação simultânea
+    this.cachedInputStream = stream;
+    this.cachedInputStreamDeviceId = resolvedDeviceId || 'default';
+    firstTrack?.addEventListener('ended', () => {
+      if (this.cachedInputStream === stream) {
+        this.cachedInputStream = null;
+        this.cachedInputStreamDeviceId = null;
+      }
+    });
 
     return stream;
   }
@@ -1671,6 +1854,7 @@ export class AudioEngine {
 
     let stream: MediaStream | null = null;
     let streamToRecord: MediaStream | null = null;
+    let hardwareFeedNode: AudioNode | null = null;
     let isVirtual = false;
     let capturedError: string | undefined;
     let hardwareChannelCount = 2;
@@ -1752,8 +1936,6 @@ export class AudioEngine {
       }
 
       // Criação do Buffer de Captura com Alta Resolução e Roteamento Multicanal da Interface
-      streamToRecord = stream;
-
       try {
         // MediaStreamAudioSourceNode instanciado a partir do stream da interface (32-bit Float32 linear PCM transparente)
         this.recordingSourceNode = ctx.createMediaStreamSource(stream);
@@ -1761,30 +1943,38 @@ export class AudioEngine {
         const audioTrack = stream.getAudioTracks()[0];
         const settings = audioTrack?.getSettings?.();
         hardwareChannelCount = settings?.channelCount || 2;
+        const totalChannels = Math.max(hardwareChannelCount, 4);
+
+        // Configura explicitamente DISCRETO para que o Web Audio NUNCA faça upmix surround (Quad)
+        // onde canais 3 e 4 duplicariam o sinal do canal 2!
+        try {
+          this.recordingSourceNode.channelCount = totalChannels;
+          this.recordingSourceNode.channelCountMode = 'explicit';
+          this.recordingSourceNode.channelInterpretation = 'discrete';
+        } catch {}
 
         if (typeof inputChannel === 'number' && inputChannel >= 0 && !isVirtual) {
-          // Mapeia e isola o canal físico selecionado (Input 1=0, Input 2=1, Input 3=2, Input 4=3)
-          const splitterChannels = Math.max(hardwareChannelCount, 4);
-          const splitter = ctx.createChannelSplitter(splitterChannels);
+          // Mapeia e isola EXCLUSIVAMENTE o canal físico selecionado (Input 1=0, Input 2=1, Input 3=2, Input 4=3)
+          const splitter = ctx.createChannelSplitter(totalChannels);
+          splitter.channelCountMode = 'explicit';
+          splitter.channelInterpretation = 'discrete';
           this.recordingSplitterNode = splitter;
           this.recordingSourceNode.connect(splitter);
 
-          const selectedCh = Math.min(inputChannel, splitterChannels - 1);
+          const selectedCh = Math.min(inputChannel, totalChannels - 1);
 
-          // Isolador com ganho unitário transparente (sem saturação ou compressão)
+          // Isolador com ganho unitário transparente (Float32 puro sem saturação)
           const channelGain = ctx.createGain();
           channelGain.gain.value = 1.0;
+          channelGain.channelInterpretation = 'discrete';
           splitter.connect(channelGain, selectedCh, 0);
 
           // Roteia para par estéreo L/R limpo no destino de gravação (centrado no estéreo)
           const merger = ctx.createChannelMerger(2);
+          merger.channelInterpretation = 'discrete';
           this.recordingChannelMerger = merger;
           channelGain.connect(merger, 0, 0); // L
           channelGain.connect(merger, 0, 1); // R
-
-          const dest = ctx.createMediaStreamDestination();
-          this.recordingDestinationNode = dest;
-          merger.connect(dest);
 
           // Analisador alimentado exclusivamente pelo canal físico selecionado da interface
           this.recordingAnalyser = ctx.createAnalyser();
@@ -1792,14 +1982,30 @@ export class AudioEngine {
           this.recordingAnalyser.smoothingTimeConstant = 0.25;
           channelGain.connect(this.recordingAnalyser);
 
-          streamToRecord = dest.stream;
+          hardwareFeedNode = merger;
         } else {
-          // Entrada padrão estéreo sem split
+          // Entrada padrão estéreo (Canais 1 e 2)
           this.recordingAnalyser = ctx.createAnalyser();
           this.recordingAnalyser.fftSize = 512;
           this.recordingAnalyser.smoothingTimeConstant = 0.25;
           this.recordingSourceNode.connect(this.recordingAnalyser);
-          streamToRecord = stream;
+
+          if (totalChannels > 2) {
+            const splitter = ctx.createChannelSplitter(totalChannels);
+            splitter.channelCountMode = 'explicit';
+            splitter.channelInterpretation = 'discrete';
+            this.recordingSplitterNode = splitter;
+            this.recordingSourceNode.connect(splitter);
+
+            const merger = ctx.createChannelMerger(2);
+            merger.channelInterpretation = 'discrete';
+            this.recordingChannelMerger = merger;
+            splitter.connect(merger, 0, 0); // In 1 -> L
+            splitter.connect(merger, 1, 1); // In 2 -> R
+            hardwareFeedNode = merger;
+          } else {
+            hardwareFeedNode = this.recordingSourceNode;
+          }
         }
       } catch (e) {
         console.warn('[AudioEngine] Could not initialize recording audio graph / splitter:', e);
@@ -1808,13 +2014,9 @@ export class AudioEngine {
 
     const activeRecordingTrackId = targetTrackId || 'rec_stem';
     this.recordingInputStream = isInstrumentTrack ? null : stream;
-    const captureSource = isInstrumentTrack
+    const captureSource: AudioNode | null = isInstrumentTrack
       ? this.instrumentRecordingBus
-      : streamToRecord
-        ? (streamToRecord === stream && this.recordingSourceNode
-            ? this.recordingSourceNode
-            : ctx.createMediaStreamSource(streamToRecord))
-        : null;
+      : hardwareFeedNode;
     if (!captureSource) throw new Error('Não foi possível conectar a entrada ao gravador AudioWorklet.');
 
     const worklet = new AudioWorkletNode(ctx, 'sonority-recorder', {
@@ -1822,11 +2024,12 @@ export class AudioEngine {
       numberOfOutputs: 1,
       outputChannelCount: [2],
       channelCount: 2,
-      channelCountMode: 'max',
+      channelCountMode: 'explicit',
+      channelInterpretation: 'discrete',
       processorOptions: { chunkSeconds: 3 },
     });
     const silentGain = ctx.createGain();
-    silentGain.gain.value = 0;
+    silentGain.gain.value = 0.00000001;
     captureSource.connect(worklet);
     worklet.connect(silentGain);
     silentGain.connect(ctx.destination);
@@ -1894,7 +2097,11 @@ export class AudioEngine {
       this.recordingWorklet = null;
       this.recordingWorkletSource = null;
       this.recordingSilentGain = null;
-      this.recordingInputStream?.getTracks().forEach((track) => track.stop());
+      if (this.recordingInputStream && this.recordingInputStream !== this.cachedInputStream) {
+        try {
+          this.recordingInputStream.getTracks().forEach((track) => track.stop());
+        } catch {}
+      }
       this.recordingInputStream = null;
       if (this.recordingSourceNode) {
         try { this.recordingSourceNode.disconnect(); } catch {}
@@ -2003,6 +2210,7 @@ export class AudioEngine {
 
   // Mapa de analisadores de monitoramento de entrada em tempo real para faixas armadas
   private trackInputAnalysers: Map<string, AnalyserNode> = new Map();
+  private trackLivePeaks: Map<string, number> = new Map();
 
   public setTrackInputMonitor(trackId: string, analyser: AnalyserNode | null) {
     if (analyser) {
@@ -2014,6 +2222,18 @@ export class AudioEngine {
 
   public getTrackInputAnalyser(trackId: string): AnalyserNode | null {
     return this.trackInputAnalysers.get(trackId) ?? null;
+  }
+
+  public setTrackLivePeak(trackId: string, peak: number) {
+    if (peak > 0) {
+      this.trackLivePeaks.set(trackId, peak);
+    } else {
+      this.trackLivePeaks.delete(trackId);
+    }
+  }
+
+  public getTrackLivePeak(trackId: string): number {
+    return this.trackLivePeaks.get(trackId) ?? 0;
   }
 
   public getLiveRecordingPeaks(): number[] {

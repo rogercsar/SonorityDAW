@@ -23,6 +23,7 @@ export interface AudioTrack {
   isMuted: boolean;
   isSoloed: boolean;
   isArmed: boolean; // For recording
+  isMonitoring?: boolean; // Monitoramento de entrada ao vivo (retorno nos fones)
   instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
   viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
   musicalKey?: string; // Tonalidade definida para a faixa

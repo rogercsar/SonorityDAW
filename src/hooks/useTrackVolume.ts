@@ -42,8 +42,9 @@ export function useTrackVolume(
 
   useEffect(() => {
     let animId: number;
-    // Pre-allocate the Uint8Array once; resize only if frequencyBinCount changes
+    // Pre-allocate arrays once; resize only if frequencyBinCount changes
     let dataArray: Uint8Array<ArrayBuffer> | null = null;
+    let floatDataArray: Float32Array<ArrayBuffer> | null = null;
 
     const tick = () => {
       if (isMuted) {
@@ -55,17 +56,21 @@ export function useTrackVolume(
 
       let rawPeak = 0;
 
+      // ── Source 0: Direct Real-Time Hardware Stream Float32 Peak ─────────────────
+      const livePeak = audioEngine.getTrackLivePeak(trackId);
+      if (livePeak > rawPeak) rawPeak = livePeak;
+
       // ── Source 1: Input Monitor Analyser (Microphone / Real-Time Input when armed) ──
-      // Monitora o sinal físico da interface em tempo real independente do transporte estar tocando ou parado
+      // Monitora o sinal físico da interface em Float32 de alta resolução (captura sinais sutis sem perda de quantização)
       const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
       if (inputAnalyser) {
         const binCount = inputAnalyser.frequencyBinCount;
-        if (!dataArray || dataArray.length !== binCount) {
-          dataArray = new Uint8Array(binCount);
+        if (!floatDataArray || floatDataArray.length !== binCount) {
+          floatDataArray = new Float32Array(binCount);
         }
-        inputAnalyser.getByteTimeDomainData(dataArray);
+        inputAnalyser.getFloatTimeDomainData(floatDataArray);
         for (let i = 0; i < binCount; i++) {
-          const v = Math.abs(dataArray[i] - 128) / 128;
+          const v = Math.abs(floatDataArray[i]);
           if (v > rawPeak) rawPeak = v;
         }
       }
@@ -88,12 +93,12 @@ export function useTrackVolume(
         }
       }
 
-      // ── Mapeamento Logarítmico dBFS Profissional (-60 dBFS a 0 dBFS) ──
+      // ── Mapeamento Logarítmico dBFS Profissional (-72 dBFS a 0 dBFS) ──
       // Converte a amplitude linear (0..1) em escala perceptual de estúdio idêntica a DAWs de mercado
       let targetLevel = 0;
-      if (rawPeak > 0.001) {
-        const db = 20 * Math.log10(rawPeak); // -60 a 0 dBFS
-        targetLevel = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+      if (rawPeak > 0.0001) {
+        const db = 20 * Math.log10(rawPeak); // -72 a 0 dBFS
+        targetLevel = Math.max(0, Math.min(100, ((db + 72) / 72) * 100));
       }
 
       // ── Smooth Decay (coefficient 0.85 ≈ ~83ms half-life @ 60fps) ──────────
