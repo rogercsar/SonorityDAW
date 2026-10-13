@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { midiService, MIDIDeviceInfo } from '../services/midiService';
 import { virtualInstrumentEngine } from '../services/virtualInstrumentEngine';
 import { audioEngine } from '../services/audioEngine';
@@ -76,11 +76,16 @@ export function useMIDI(
   onPitchBend?: (value: number, deviceId?: string) => void
 ) {
   const [devices, setDevices] = useState<MIDIDeviceInfo[]>(() => midiService.getInputs());
-  const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
+  const [selectedDevice, setSelectedDeviceState] = useState<string>(() => midiService.getPreferredInputDevice());
   const [isSupported] = useState<boolean>(() => midiService.isMidiSupported());
   const [isEnabled, setIsEnabled] = useState<boolean>(() => midiService.isMidiEnabled());
   const [lastNote, setLastNote] = useState<{ note: number; velocity: number; time: number } | null>(null);
   const [pitchBend, setPitchBend] = useState<number>(0);
+
+  const setSelectedDevice = useCallback((id: string) => {
+    midiService.setPreferredInputDevice(id);
+    setSelectedDeviceState(id);
+  }, []);
 
   // Refs para manter callbacks e estados sempre sincronizados sem desconectar ouvintes
   const onNoteOnRef = useRef(onNoteOn);
@@ -117,20 +122,14 @@ export function useMIDI(
       setIsEnabled(ok && midiService.isMidiEnabled());
       const inputs = midiService.getInputs();
       setDevices(inputs);
-      if (inputs.length > 0) {
-        setSelectedDevice((prev) => prev || 'all');
-      }
+      setSelectedDeviceState(midiService.getPreferredInputDevice());
     });
 
     // 1. Escuta mudanças na lista de dispositivos (reconexão automática USB / Bluetooth)
     const unsubDevices = midiService.onDevicesChange((updatedList) => {
       setDevices(updatedList);
       setIsEnabled(midiService.isMidiEnabled());
-      if (updatedList.length > 0) {
-        setSelectedDevice((prev) => (prev && (prev === 'all' || updatedList.some((d) => d.id === prev)) ? prev : 'all'));
-      } else {
-        setSelectedDevice(null);
-      }
+      setSelectedDeviceState(midiService.getPreferredInputDevice());
     });
 
     // 2. Note On

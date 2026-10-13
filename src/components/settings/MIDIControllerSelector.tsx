@@ -29,6 +29,7 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
     selectedTrackId
   );
   const [isPlayingTest, setIsPlayingTest] = useState(false);
+  const [, setTick] = useState(0);
 
   const handleTestSound = () => {
     try {
@@ -212,7 +213,7 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
             const current = localStorage.getItem('sonority_sustain_inverted') === 'true';
             localStorage.setItem('sonority_sustain_inverted', String(!current));
             // Força re-render
-            setSelectedDevice((d) => d);
+            setTick((t) => t + 1);
           }}
           className={`px-3 py-1 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
             localStorage.getItem('sonority_sustain_inverted') === 'true'

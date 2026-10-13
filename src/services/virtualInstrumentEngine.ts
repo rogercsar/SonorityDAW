@@ -335,7 +335,9 @@ class DrumKitSynthWrapper {
     this.snare = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'triangle' },
       envelope: { attack: 0.001, decay: 0.16, sustain: 0, release: 0.16 },
-    }).connect(this.output);
+    });
+    this.snare.maxPolyphony = 6;
+    this.snare.connect(this.output);
 
     this.hat = new Tone.MetalSynth({
       envelope: { attack: 0.001, decay: 0.06, release: 0.06 },
@@ -389,7 +391,7 @@ class DrumKitSynthWrapper {
 }
 
 function createSubBassSynth(params: Record<string, any>) {
-  return new Tone.PolySynth(Tone.MonoSynth, {
+  const synth = new Tone.PolySynth(Tone.MonoSynth, {
     oscillator: { type: 'triangle' },
     envelope: {
       attack: Math.max(0.002, Number(params.attack) || 0.006),
@@ -407,10 +409,12 @@ function createSubBassSynth(params: Record<string, any>) {
     },
     volume: 2,
   });
+  synth.maxPolyphony = 6;
+  return synth;
 }
 
 function createWavetableSynth(params: Record<string, any>) {
-  return new Tone.PolySynth(Tone.Synth, {
+  const synth = new Tone.PolySynth(Tone.Synth, {
     oscillator: { type: 'sawtooth8' },
     envelope: {
       attack: Math.max(0.002, Number(params.attack) || 0.01),
@@ -420,10 +424,12 @@ function createWavetableSynth(params: Record<string, any>) {
     },
     volume: 1,
   });
+  synth.maxPolyphony = 12;
+  return synth;
 }
 
 function createPadSynth(params: Record<string, any>) {
-  return new Tone.PolySynth(Tone.Synth, {
+  const synth = new Tone.PolySynth(Tone.Synth, {
     oscillator: { type: 'fatsawtooth', count: 3, spread: 25 },
     envelope: {
       attack: Math.max(0.08, Number(params.attack) || 0.3),
@@ -433,6 +439,8 @@ function createPadSynth(params: Record<string, any>) {
     },
     volume: 2,
   });
+  synth.maxPolyphony = 16;
+  return synth;
 }
 
 // ─── Engine ──────────────────────────────────────────────────────────────────
@@ -482,6 +490,9 @@ class VirtualInstrumentEngine {
         }
         await Tone.start();
         await Tone.context.resume();
+        try {
+          (Tone.context as any).lookAhead = 0.005;
+        } catch {}
         await audioEngine.resume();
       } catch {}
       this.isStarted = true;
@@ -602,8 +613,8 @@ class VirtualInstrumentEngine {
 
     const cat = (preset.category || '').toLowerCase();
     const name = (preset.name || '').toLowerCase();
-    const isDrum = cat.includes('percuss') || cat.includes('bateria') || cat.includes('drum') || name.includes('808') || name.includes('drum') || name.includes('kit');
     const isBass = cat.includes('grave') || cat.includes('bass') || name.includes('bass') || name.includes('sub');
+    const isDrum = !isBass && (cat.includes('percuss') || cat.includes('bateria') || cat.includes('drum') || name.includes('drum') || name.includes('kit') || name.includes('snare') || name.includes('hat') || name.includes('kick'));
     const isSynth = preset.type === 'wavetable' || cat.includes('wavetable') || cat.includes('synth') || name.includes('synth') || name.includes('lead') || name.includes('vital') || name.includes('moog');
     const isPad = cat.includes('atmosfera') || name.includes('pad') || name.includes('lush');
 
@@ -625,18 +636,31 @@ class VirtualInstrumentEngine {
       });
     }
 
-    // Conecta synth → nativeFilter e volumeGain usando a interface padrão do Web Audio API.
-    // Conectamos ao filtro e ao volumeGain garantindo fluxo direto e ininterrupto para o inputNode da trilha.
+    // Conecta synth → nativeFilter e volumeGain garantindo fluxo direto e ininterrupto para a cadeia de áudio da DAW
     try {
-      if (typeof synth.output?.connect === 'function') {
-        synth.output.connect(nativeFilter);
-        synth.output.connect(volumeGain);
-      } else if (typeof synth.connect === 'function') {
-        synth.connect(nativeFilter);
-        synth.connect(volumeGain);
+      // 1. Conexão padrão Tone.js -> nó nativo Web Audio
+      Tone.connect(synth, volumeGain as unknown as AudioNode);
+      if (nativeFilter) {
+        try { Tone.connect(synth, nativeFilter as unknown as AudioNode); } catch {}
+      }
+      // 2. Conexão direta de AudioNode (synth.connect)
+      if (typeof synth.connect === 'function') {
+        try { synth.connect(volumeGain); } catch {}
+        try { synth.connect(nativeFilter); } catch {}
+      }
+      // 3. Conexão de saída interna de baixo nível (synth.output)
+      if (synth.output && typeof synth.output.connect === 'function') {
+        try { synth.output.connect(volumeGain); } catch {}
+      }
+      if (synth.output?.output && typeof synth.output.output.connect === 'function') {
+        try { synth.output.output.connect(volumeGain); } catch {}
       }
     } catch (err) {
-      console.warn('[VirtualInstrumentEngine] Conexão do sintetizador:', err);
+      console.warn('[VirtualInstrumentEngine] Conexão do sintetizador falhou, conectando direto ao volumeGain:', err);
+      try {
+        if (typeof synth.connect === 'function') synth.connect(volumeGain);
+        else if (typeof synth.output?.connect === 'function') synth.output.connect(volumeGain);
+      } catch {}
     }
 
     const activeVI: ActiveVI = {
@@ -662,12 +686,12 @@ class VirtualInstrumentEngine {
    * Gatilho de Nota MIDI On:
    * Dispara a nota no sintetizador/sampler carregado com fallback sonoro imediato.
    */
-  triggerMidiNoteOn(trackId: string, note: number, velocity = 100): void {
-    this.noteOn(trackId, note, velocity);
+  triggerMidiNoteOn(trackId: string, note: number, velocity = 100): boolean {
+    return this.noteOn(trackId, note, velocity);
   }
 
-  noteOn(trackId: string, midiNote: number, velocity = 100): void {
-    if (!trackId) return;
+  noteOn(trackId: string, midiNote: number, velocity = 100): boolean {
+    if (!trackId) return false;
 
     audioEngine.resume();
     if (Tone.context.state !== 'running') {
@@ -680,7 +704,7 @@ class VirtualInstrumentEngine {
       // Disparo imediato via sintetizador nativo de alta fidelidade
       audioEngine.playMidiNoteOn(midiNote, velocity, trackId, 'synth');
       this.notifyNoteEvent(trackId, midiNote, true);
-      return;
+      return true;
     }
 
     // Registra tecla mantida fisicamente
@@ -698,18 +722,18 @@ class VirtualInstrumentEngine {
 
     const noteName = Tone.Frequency(midiNote, 'midi').toNote();
     const vel = Math.max(0.05, Math.min(1, velocity / 127));
-    const now = Tone.now();
 
     let didSound = false;
     try {
       if (activeVI.synth && typeof activeVI.synth.triggerAttack === 'function') {
         if ((activeVI.synth as any).loaded !== false) {
+          // Passar undefined em vez de Tone.now() força disparo síncrono imediato sem agendamento no futuro
           activeVI.synth.triggerAttack(noteName, undefined, vel);
           didSound = true;
         }
       }
     } catch (e) {
-      // Disparo resiliente
+      console.warn('[VirtualInstrumentEngine] Falha ao disparar sintetizador:', e);
     }
 
     if (!didSound) {
@@ -721,7 +745,10 @@ class VirtualInstrumentEngine {
         ? 'piano'
         : 'synth';
       audioEngine.playMidiNoteOn(midiNote, velocity, trackId, instType as any);
+      return true;
     }
+
+    return true;
   }
 
   /**

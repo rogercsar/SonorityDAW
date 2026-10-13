@@ -88,6 +88,8 @@ pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
     result
 }
 
+static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
 pub fn init_native_midi_monitoring(app_handle: AppHandle) {
     let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
@@ -104,6 +106,41 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
 
     let ports = dummy_in.ports();
     println!("[Native MIDI] Inicializando monitoramento nativo para {} portas encontradas.", ports.len());
+
+    // Inicia monitor em segundo plano para hotplugging de portas MIDI (detecta novos teclados plugados via USB)
+    if !HOTPLUG_MONITOR_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let watcher_handle = app_handle.clone();
+        std::thread::spawn(move || {
+            let mut last_count = 0usize;
+            let mut last_names = String::new();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                if let Ok(scanner) = MidiInput::new("SonorityDAW Hotplug Watcher") {
+                    let cur_ports = scanner.ports();
+                    let cur_count = cur_ports.len();
+                    let mut cur_names = String::new();
+                    for p in &cur_ports {
+                        if let Ok(name) = scanner.port_name(p) {
+                            cur_names.push_str(&name);
+                            cur_names.push(';');
+                        }
+                    }
+
+                    if cur_count != last_count || cur_names != last_names {
+                        println!(
+                            "[Native MIDI] Hotplug detectado: alteração nas portas MIDI (de {} para {}). Reconectando...",
+                            last_count, cur_count
+                        );
+                        last_count = cur_count;
+                        last_names = cur_names;
+
+                        init_native_midi_monitoring(watcher_handle.clone());
+                        let _ = watcher_handle.emit_all("native-midi-devices-changed", ());
+                    }
+                }
+            }
+        });
+    }
 
     for (idx, port) in ports.into_iter().enumerate() {
         let mut midi_in = match MidiInput::new(&format!("SonorityDAW-In-{}", idx)) {

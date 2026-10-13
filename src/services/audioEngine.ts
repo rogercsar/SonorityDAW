@@ -310,9 +310,10 @@ export class AudioEngine {
         this.ctx = toneRaw;
       } else {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        this.ctx = new AudioCtx();
+        this.ctx = new AudioCtx({ latencyHint: 'interactive' });
         try {
           Tone.setContext(this.ctx);
+          try { (Tone.context as any).lookAhead = 0.005; } catch {}
           // Desconecta o destination global de qualquer placa de som
           Tone.getDestination().disconnect();
           Tone.getDestination().volume.value = -Infinity;
@@ -520,6 +521,10 @@ export class AudioEngine {
       existing.analyserNode?.disconnect();
     } catch {}
     this.trackNodesMap.delete(trackId);
+  }
+
+  public cleanupAllTracks() {
+    Array.from(this.trackNodesMap.keys()).forEach((id) => this.cleanupTrack(id));
   }
 
   // --- Track Nodes Setup & Updates ---
@@ -2471,7 +2476,17 @@ export class AudioEngine {
 
     // Release existing voice for this note if still sounding on this specific track
     if (trackVoices.has(note)) {
-      this.playMidiNoteOff(note, targetTrackId);
+      const oldVoice = trackVoices.get(note);
+      if (oldVoice) {
+        try {
+          oldVoice.gain.gain.cancelScheduledValues(ctx.currentTime);
+          oldVoice.gain.gain.setValueAtTime(0, ctx.currentTime);
+          for (const n of oldVoice.stopNodes) {
+            try { n.stop?.(ctx.currentTime + 0.01); } catch {}
+          }
+        } catch {}
+      }
+      trackVoices.delete(note);
     }
 
     // Determine target destination (EXCLUSIVAMENTE o nó de entrada isolado da trilha)
@@ -2975,31 +2990,29 @@ export class AudioEngine {
   }
 
   public playMidiNoteOff(note: number, targetTrackId?: string) {
-    if (!this.ctx || !targetTrackId) return;
-
-    this.physicallyHeldMidiKeys.get(targetTrackId)?.delete(note);
-
-    // Se o pedal de sustain estiver ativo, adia a liberação da nota
-    if (this.trackSustainMap.get(targetTrackId) === true) {
-      if (!this.pendingMidiVoices.has(targetTrackId)) {
-        this.pendingMidiVoices.set(targetTrackId, new Set());
-      }
-      this.pendingMidiVoices.get(targetTrackId)!.add(note);
-      return;
-    }
+    if (!this.ctx) return;
 
     const stopVoice = (voice: ActiveMidiVoice) => {
       const ctx = this.ctx!;
       const releaseTime = voice.releaseTime ?? 0.15;
-      voice.gain.gain.cancelScheduledValues(ctx.currentTime);
-      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), ctx.currentTime);
-      voice.gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + releaseTime);
+      const now = ctx.currentTime;
+      const stopTime = now + releaseTime + 0.02;
 
-      const stopTime = ctx.currentTime + releaseTime + 0.02;
-      for (const node of voice.stopNodes) {
+      try {
+        voice.gain.gain.cancelScheduledValues(now);
+        const currentGain = Math.max(0.0001, voice.gain.gain.value || 0.1);
+        voice.gain.gain.setValueAtTime(currentGain, now);
+        voice.gain.gain.linearRampToValueAtTime(0, now + releaseTime);
+      } catch {
         try {
-          node.stop?.(stopTime);
+          voice.gain.gain.setValueAtTime(0, now);
         } catch {}
+      } finally {
+        for (const node of voice.stopNodes) {
+          try {
+            node.stop?.(stopTime);
+          } catch {}
+        }
       }
 
       setTimeout(() => {
@@ -3011,13 +3024,35 @@ export class AudioEngine {
       }, (releaseTime + 0.08) * 1000);
     };
 
-    const trackVoices = this.activeMidiVoices.get(targetTrackId);
-    if (trackVoices) {
-      const voice = trackVoices.get(note);
-      if (voice) {
-        stopVoice(voice);
-        trackVoices.delete(note);
+    if (targetTrackId) {
+      this.physicallyHeldMidiKeys.get(targetTrackId)?.delete(note);
+
+      // Se o pedal de sustain estiver ativo, adia a liberação da nota
+      if (this.trackSustainMap.get(targetTrackId) === true) {
+        if (!this.pendingMidiVoices.has(targetTrackId)) {
+          this.pendingMidiVoices.set(targetTrackId, new Set());
+        }
+        this.pendingMidiVoices.get(targetTrackId)!.add(note);
+        return;
       }
+
+      const trackVoices = this.activeMidiVoices.get(targetTrackId);
+      if (trackVoices) {
+        const voice = trackVoices.get(note);
+        if (voice) {
+          stopVoice(voice);
+          trackVoices.delete(note);
+        }
+      }
+    } else {
+      // Se não especificou trilha, silencia essa nota em todas as trilhas onde estiver soando
+      this.activeMidiVoices.forEach((trackVoices) => {
+        const voice = trackVoices.get(note);
+        if (voice) {
+          stopVoice(voice);
+          trackVoices.delete(note);
+        }
+      });
     }
   }
 

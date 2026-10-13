@@ -21,6 +21,7 @@ export interface MIDIDeviceInfo {
   state?: string;
   connection?: string;
   isNative?: boolean;
+  aliases?: string[];
 }
 
 export type MidiNoteOnCallback = (note: number, velocity: number, deviceId: string, channel: number) => void;
@@ -58,14 +59,81 @@ class MidiService {
   private rawMidiAccess: any = null;
   private boundRawInputs = new Set<string>();
 
+  // Dispositivo MIDI de entrada ativo preferido ('all' para Omni ou ID de um controlador específico)
+  private preferredInputDeviceId: string = 'all';
+
+  // Intervalo de auto-policiamento para hotplugging de novos controladores
+  private pollIntervalId: any = null;
+
   constructor() {
     if (isTauriDesktop()) {
       this.supported = true;
     }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        this.preferredInputDeviceId = localStorage.getItem('sonority_preferred_midi_device') || 'all';
+      }
+    } catch {
+      this.preferredInputDeviceId = 'all';
+    }
+
     // Auto-iniciar em ambiente cliente se disponível
     if (typeof window !== 'undefined') {
       this.init().catch(() => {});
+      this.startAutoPolling();
     }
+  }
+
+  public getPreferredInputDevice(): string {
+    return this.preferredInputDeviceId;
+  }
+
+  public setPreferredInputDevice(deviceId: string) {
+    const val = (deviceId || 'all').trim();
+    this.preferredInputDeviceId = val;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem('sonority_preferred_midi_device', val);
+      }
+    } catch {}
+    this.notifyDevicesChange();
+  }
+
+  private startAutoPolling() {
+    if (this.pollIntervalId) return;
+    this.pollIntervalId = setInterval(() => {
+      // 1. Re-sincroniza silenciosamente Web MIDI API se novos dispositivos foram conectados
+      if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+        const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
+        if (currentAccess?.inputs) {
+          const ports: any[] = typeof currentAccess.inputs.values === 'function'
+            ? Array.from(currentAccess.inputs.values())
+            : [];
+          if (ports.length === 0 && typeof currentAccess.inputs.forEach === 'function') {
+            currentAccess.inputs.forEach((p: any) => ports.push(p));
+          }
+          let added = false;
+          ports.forEach((p) => {
+            if (p && !this.boundRawInputs.has(p.id)) {
+              this.bindRawInputListener(p);
+              added = true;
+            }
+          });
+          if (added) this.notifyDevicesChange();
+        }
+      }
+      // 2. Re-sincroniza WebMidi.js
+      if (WebMidi.enabled && Array.isArray(WebMidi.inputs)) {
+        let added = false;
+        WebMidi.inputs.forEach((inp) => {
+          if (!this.boundInputs.has(inp.id)) {
+            this.bindInputListeners(inp);
+            added = true;
+          }
+        });
+        if (added) this.notifyDevicesChange();
+      }
+    }, 2000);
   }
 
   /**
@@ -105,6 +173,7 @@ class MidiService {
             webMidiSuccess = WebMidi.enabled;
             if (WebMidi.enabled) {
               console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
+              console.info('[WebMidi.js] Entradas detectadas:', WebMidi.inputs.map((i, idx) => `[${idx}] ${i.name} (id: ${i.id}, state: ${i.state})`));
 
               // Limpa ouvintes antigos para evitar acúmulo
               try {
@@ -130,6 +199,7 @@ class MidiService {
               });
 
               WebMidi.addListener('portschanged', () => {
+                console.info('[WebMidi.js] Portas MIDI alteradas no sistema operacional.');
                 this.syncInputs();
                 this.notifyDevicesChange();
               });
@@ -147,6 +217,10 @@ class MidiService {
             );
             if (rawAccess) {
               this.rawMidiAccess = rawAccess;
+              if (rawAccess.inputs) {
+                const rawPorts = Array.from(rawAccess.inputs.values());
+                console.info('[Native Web MIDI] MIDIAccess direto ativado. Portas:', rawPorts.map((p: any, idx: number) => `[${idx}] ${p.name} (id: ${p.id})`));
+              }
               this.bindRawMidiAccess(rawAccess);
             }
           } catch (rawErr) {
@@ -201,6 +275,10 @@ class MidiService {
           const payload = event?.payload;
           if (!payload) return;
           this.handleNativeMidiMessage(payload);
+        });
+        tauri.event.listen('native-midi-devices-changed', () => {
+          console.info('[Native MIDI] Evento de alteração de portas recebido do Tauri. Atualizando entradas...');
+          this.refreshInputs();
         });
       }
 
@@ -340,12 +418,30 @@ class MidiService {
         this.bindRawInputListener(port);
       });
     }
+    if (typeof access.inputs?.values === 'function') {
+      try {
+        for (const port of access.inputs.values()) {
+          this.bindRawInputListener(port);
+        }
+      } catch {}
+    }
   }
 
   private lastDispatchedNoteEvent = new Map<string, number>();
 
   private bindRawInputListener(port: any) {
     if (!port || port.type !== 'input' || this.boundRawInputs.has(port.id)) return;
+
+    // Se o WebMidi já está ativo e possui essa porta vinculada, não cria ouvinte duplicado
+    if (WebMidi.enabled && Array.isArray(WebMidi.inputs)) {
+      const alreadyInWebMidi = WebMidi.inputs.some(
+        (inp) => inp.id === port.id || (inp.name && port.name && inp.name === port.name)
+      );
+      if (alreadyInWebMidi) {
+        return;
+      }
+    }
+
     this.boundRawInputs.add(port.id);
 
     try {
@@ -397,7 +493,13 @@ class MidiService {
       if (typeof port.addEventListener === 'function') {
         port.addEventListener('midimessage', handleMidiMessage);
       } else {
-        port.onmidimessage = handleMidiMessage;
+        const oldHandler = port.onmidimessage;
+        port.onmidimessage = (ev: any) => {
+          handleMidiMessage(ev);
+          if (typeof oldHandler === 'function') {
+            try { oldHandler(ev); } catch {}
+          }
+        };
       }
     } catch (err) {
       console.warn('[Raw MIDI] Erro ao associar porta:', err);
@@ -449,10 +551,12 @@ class MidiService {
     const key = `on:${deviceId}:${channel}:${note}`;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const last = this.lastDispatchedNoteEvent.get(key) || 0;
-    if (now - last < 15) {
-      return; // Ignora duplicatas idênticas disparadas simultaneamente por WebMidi + Raw API
+    if (now - last < 35) {
+      return; // Ignora duplicatas idênticas disparadas simultaneamente na mesma porta
     }
     this.lastDispatchedNoteEvent.set(key, now);
+
+    console.info(`[MIDI Dispatch] NoteOn -> nota: ${note}, vel: ${velocity}, dev: "${deviceId}", canal: ${channel}`);
 
     this.noteOnListeners.forEach((cb) => {
       try {
@@ -467,10 +571,12 @@ class MidiService {
     const key = `off:${deviceId}:${channel}:${note}`;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const last = this.lastDispatchedNoteEvent.get(key) || 0;
-    if (now - last < 15) {
+    if (now - last < 35) {
       return;
     }
     this.lastDispatchedNoteEvent.set(key, now);
+
+    console.info(`[MIDI Dispatch] NoteOff -> nota: ${note}, dev: "${deviceId}", canal: ${channel}`);
 
     this.noteOffListeners.forEach((cb) => {
       try {
@@ -526,72 +632,141 @@ class MidiService {
     const list: MIDIDeviceInfo[] = [];
     const seenIds = new Set<string>();
 
-    // 1. Entradas de Hardware Nativo (CoreMIDI / WinMM)
+    const cleanNorm = (s: string) =>
+      (s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/^(midiin\d*|midiout\d*|linha|line\s*in|\d+[-_])\s*/g, '')
+        .replace(/\s*\(\d+[-_]?[^)]*\)/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    // 1. Entradas de Hardware Nativo (CoreMIDI / WinMM no Desktop Tauri)
+    let idx = 0;
     for (const d of this.nativeInputs) {
       if (!seenIds.has(d.id)) {
         seenIds.add(d.id);
-        list.push(d);
+        const aliases = [d.id, `native-midi-${idx}`, `port-${idx}`, `input-${idx}`, String(idx), cleanNorm(d.name)];
+        list.push({ ...d, aliases: Array.from(new Set(aliases)) });
+        idx++;
       }
     }
 
     // 2. Entradas do WebMidi.js
     if (WebMidi.enabled && Array.isArray(WebMidi.inputs)) {
-      for (const input of WebMidi.inputs) {
-        if (!seenIds.has(input.id)) {
+      WebMidi.inputs.forEach((input, inputIdx) => {
+        const inputClean = cleanNorm(input.name);
+        const existingNative = isTauriDesktop()
+          ? list.find((item) => {
+              const itemClean = cleanNorm(item.name);
+              return itemClean === inputClean || itemClean.includes(inputClean) || inputClean.includes(itemClean);
+            })
+          : null;
+
+        if (existingNative) {
+          if (!existingNative.aliases) existingNative.aliases = [existingNative.id];
+          existingNative.aliases.push(input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), inputClean);
+          existingNative.aliases = Array.from(new Set(existingNative.aliases));
+        } else if (!seenIds.has(input.id)) {
           seenIds.add(input.id);
+          const aliases = [input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), inputClean];
           list.push({
             id: input.id,
-            name: input.name || 'Controlador MIDI USB',
+            name: input.name || `Dispositivo MIDI ${inputIdx + 1}`,
             manufacturer: input.manufacturer || 'Genérico',
             type: 'input',
             state: input.state,
             connection: input.connection,
             isNative: false,
+            aliases: Array.from(new Set(aliases)),
           });
         }
-      }
+      });
     }
 
-    // 3. Entradas diretas do MIDIAccess nativo do navegador (captura portas secundárias/múltiplas)
+    // 3. Entradas diretas do MIDIAccess nativo do navegador (captura portas adicionais não mapeadas pelo WebMidi)
     const rawAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
     if (rawAccess?.inputs) {
       try {
-        const ports = typeof rawAccess.inputs.values === 'function'
+        const ports: any[] = typeof rawAccess.inputs.values === 'function'
           ? Array.from(rawAccess.inputs.values())
           : [];
-        if (ports.length > 0) {
-          ports.forEach((port: any) => {
-            if (port && !seenIds.has(port.id)) {
-              seenIds.add(port.id);
-              list.push({
-                id: port.id,
-                name: port.name || 'Dispositivo MIDI USB',
-                manufacturer: port.manufacturer || 'Genérico',
-                type: 'input',
-                state: port.state,
-                connection: port.connection,
-                isNative: false,
-              });
-            }
-          });
-        } else if (typeof rawAccess.inputs.forEach === 'function') {
-          rawAccess.inputs.forEach((port: any) => {
-            if (port && !seenIds.has(port.id)) {
-              seenIds.add(port.id);
-              list.push({
-                id: port.id,
-                name: port.name || 'Dispositivo MIDI USB',
-                manufacturer: port.manufacturer || 'Genérico',
-                type: 'input',
-                state: port.state,
-                connection: port.connection,
-                isNative: false,
-              });
-            }
-          });
+
+        if (ports.length === 0 && typeof rawAccess.inputs.forEach === 'function') {
+          rawAccess.inputs.forEach((port: any) => ports.push(port));
         }
+
+        ports.forEach((port: any, portIdx: number) => {
+          if (!port) return;
+          const portClean = cleanNorm(port.name);
+          const existing = list.find((item) => {
+            if (item.id === port.id || (item.aliases && item.aliases.includes(port.id))) return true;
+            const itemClean = cleanNorm(item.name);
+            if (itemClean && portClean && (itemClean === portClean || itemClean.includes(portClean) || portClean.includes(itemClean))) return true;
+            return false;
+          });
+
+          if (existing) {
+            if (!existing.aliases) existing.aliases = [existing.id];
+            existing.aliases.push(port.id, `port-${portIdx}`, `input-${portIdx}`, String(portIdx), portClean);
+            existing.aliases = Array.from(new Set(existing.aliases));
+          } else if (!seenIds.has(port.id)) {
+            seenIds.add(port.id);
+            const aliases = [port.id, `port-${portIdx}`, `input-${portIdx}`, String(portIdx), portClean];
+            list.push({
+              id: port.id,
+              name: port.name || `Dispositivo MIDI USB ${portIdx + 1}`,
+              manufacturer: port.manufacturer || 'Genérico',
+              type: 'input',
+              state: port.state,
+              connection: port.connection,
+              isNative: false,
+              aliases: Array.from(new Set(aliases)),
+            });
+          }
+        });
       } catch {}
     }
+
+    // 4. Unificação de controladoras multi-portas do mesmo teclado físico (ex: Oxygen 61 MKV com portas 1, 2, 3)
+    const getBaseHardwareKey = (name: string): string => {
+      let s = (name || '').trim();
+      const parenMatch = s.match(/\(([^)]+)\)/);
+      if (parenMatch && parenMatch[1].trim().length >= 3) {
+        s = parenMatch[1].trim();
+      }
+      return cleanNorm(s);
+    };
+
+    const hardwareGroups = new Map<string, MIDIDeviceInfo[]>();
+    for (const item of list) {
+      const hwKey = getBaseHardwareKey(item.name);
+      if (hwKey && hwKey.length >= 3) {
+        let group = hardwareGroups.get(hwKey);
+        if (!group) {
+          group = [];
+          hardwareGroups.set(hwKey, group);
+        }
+        group.push(item);
+      }
+    }
+
+    // Para cada grupo de sub-portas do mesmo hardware físico, sincroniza todos os IDs e aliases reciprocamente
+    hardwareGroups.forEach((group, hwKey) => {
+      if (group.length > 1) {
+        const allGroupIds: string[] = [];
+        const allGroupAliases: string[] = [hwKey];
+        group.forEach((dev) => {
+          allGroupIds.push(dev.id);
+          if (dev.aliases) allGroupAliases.push(...dev.aliases);
+        });
+        const unifiedAliases = Array.from(new Set([...allGroupIds, ...allGroupAliases]));
+        group.forEach((dev) => {
+          dev.aliases = unifiedAliases;
+        });
+      }
+    });
 
     return list;
   }
@@ -648,53 +823,122 @@ class MidiService {
 
   /**
    * Confere se o evento de um controlador deve chegar à faixa.
-   * Teclado virtual (sem deviceId) sempre passa. IDs do WebMidi podem mudar
-   * entre sessões, então também compara pelo nome do dispositivo.
+   * Teclado virtual (sem deviceId) sempre passa.
+   * Suporta casamento resiliente por ID, alias, índice de porta e tokens de hardware.
    */
   public deviceMatchesTrack(trackDeviceId: string | undefined, eventDeviceId?: string): boolean {
+    // Teclado virtual na tela ou sem identificador de hardware passa sempre
+    if (!eventDeviceId || eventDeviceId === 'computer') {
+      return true;
+    }
+
     const target = (trackDeviceId || '').trim();
+
+    // Modo Omni (padrão): aceita todos os controladores conectados
+    if (!target || target === 'all' || target === 'default') {
+      return true;
+    }
+
+    // A trilha possui atribuição específica para um controlador:
+    return this.isDeviceIdMatching(target, eventDeviceId);
+  }
+
+  /**
+   * Verifica se o identificador esperado (target) corresponde ao dispositivo que gerou o evento (eventDeviceId)
+   */
+  public isDeviceIdMatching(target: string, eventDeviceId: string): boolean {
     if (!target || target === 'all' || target === 'default' || !eventDeviceId || eventDeviceId === 'computer') {
       return true;
     }
 
+    // Casamento exato direto de ID
+    if (target === eventDeviceId) return true;
+
     const inputs = this.getInputs();
-    // Se há apenas um ou nenhum controlador conectado, aceita sempre para evitar silêncio
-    if (inputs.length <= 1) return true;
+
+    // 1. Procura se ambos os identificadores apontam para o mesmo dispositivo cadastrado na lista ou se compartilham aliases
+    let matchedTargetDevice = inputs.find((d) => d.id === target || (d.aliases && d.aliases.includes(target)));
+    let matchedEventDevice = inputs.find((d) => d.id === eventDeviceId || (d.aliases && d.aliases.includes(eventDeviceId)));
+
+    if (!matchedTargetDevice && !matchedEventDevice) {
+      for (const d of inputs) {
+        const aliases = d.aliases || [d.id];
+        if (d.id === target || aliases.includes(target)) matchedTargetDevice = d;
+        if (d.id === eventDeviceId || aliases.includes(eventDeviceId)) matchedEventDevice = d;
+      }
+    }
+
+    // Se ambos foram identificados no mesmo item de lista
+    if (matchedTargetDevice && matchedEventDevice) {
+      if (matchedTargetDevice.id === matchedEventDevice.id) return true;
+      if (
+        matchedTargetDevice.aliases?.includes(matchedEventDevice.id) ||
+        matchedEventDevice.aliases?.includes(matchedTargetDevice.id)
+      ) {
+        return true;
+      }
+    }
+
+    // 2. Resolução por tokens de marca/modelo (excluindo termos genéricos comuns a todos os teclados)
+    const stopWords = new Set([
+      'midi', 'usb', 'audio', 'device', 'dispositivo', 'port', 'porta', 'in', 'out',
+      'input', 'output', 'generic', 'generico', 'controlador', 'controller', 'keyboard',
+      'teclado', 'interface', 'linha', 'line', 'driver'
+    ]);
+
+    const cleanTokens = (s?: string) =>
+      (s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+    const targetTokens = cleanTokens(matchedTargetDevice ? matchedTargetDevice.name : target);
+    const eventTokens = cleanTokens(matchedEventDevice ? matchedEventDevice.name : eventDeviceId);
+
+    if (targetTokens.length > 0 && eventTokens.length > 0) {
+      const hasBrandOverlap = targetTokens.some((t) => eventTokens.includes(t));
+      if (hasBrandOverlap) return true;
+    }
 
     const normalize = (value?: string) =>
       (value || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
+        .replace(/^(midiin\d*|midiout\d*|linha|line\s*in|\d+[-_])\s*/g, '')
+        .replace(/\s*\(\d+[-_]?[^)]*\)/g, '')
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
 
-    if (target === eventDeviceId) return true;
-
-    const targetNorm = normalize(target);
-    const eventNorm = normalize(eventDeviceId);
-    if (!targetNorm || !eventNorm) return true;
-    if (targetNorm === eventNorm) return true;
-    if (targetNorm.includes(eventNorm) || eventNorm.includes(targetNorm)) return true;
-
-    const selected = inputs.find((d) => normalize(d.id) === targetNorm || normalize(d.name) === targetNorm || normalize(d.name).includes(targetNorm) || targetNorm.includes(normalize(d.name)));
-    const incoming = inputs.find((d) => normalize(d.id) === eventNorm || normalize(d.name) === eventNorm || normalize(d.name).includes(eventNorm) || eventNorm.includes(normalize(d.name)));
-
-    if (selected && incoming) {
-      const selectedName = normalize(selected.name);
-      const incomingName = normalize(incoming.name);
-      const match = selectedName === incomingName || selectedName.includes(incomingName) || incomingName.includes(selectedName);
-      if (match) return true;
+    const targetNorm = normalize(matchedTargetDevice ? matchedTargetDevice.name : target);
+    const eventNorm = normalize(matchedEventDevice ? matchedEventDevice.name : eventDeviceId);
+    if (targetNorm && eventNorm && (targetNorm === eventNorm || targetNorm.includes(eventNorm) || eventNorm.includes(targetNorm))) {
+      return true;
     }
 
-    // Se o dispositivo configurado na faixa não está mais conectado, permite que o controlador ativo toque
-    if (!selected) {
+    // Se ambos foram identificados como dispositivos DISTINTOS e com marcas/modelos totalmente diferentes:
+    if (matchedTargetDevice && matchedEventDevice && matchedTargetDevice.id !== matchedEventDevice.id) {
+      return false; // São dois controladores físicos diferentes confirmados (ex: AKM322 vs Oxygen 61)
+    }
+
+    // Se o dispositivo configurado na faixa não está mais conectado ou não foi identificado, permite que o controlador ativo toque
+    if (!matchedTargetDevice) {
+      return true;
+    }
+
+    // Se há 1 ou nenhum controlador conectado, aceita sempre para evitar silêncio
+    if (inputs.length <= 1) {
       return true;
     }
 
     console.info('[MIDI Match] Dispositivo filtrado pela faixa (roteamento dedicado):', {
-      targetDeviceId: trackDeviceId,
+      targetDeviceId: target,
       eventDeviceId,
+      targetName: matchedTargetDevice?.name,
+      incomingName: matchedEventDevice?.name,
     });
     return false;
   }
