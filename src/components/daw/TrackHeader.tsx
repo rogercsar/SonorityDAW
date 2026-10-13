@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
-import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X, Piano, Headphones, Check } from 'lucide-react';
+import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X, Piano } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
 import { audioEngine, matchAudioDevice, findBestAudioInputDevice, isStudioAudioInterface } from '../../services/audioEngine';
 import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
@@ -238,10 +238,6 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   const [trackBpmDraft, setTrackBpmDraft] = useState(track.bpm?.toString() || '');
   const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
-  const [audioOutputDevices, setAudioOutputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedOutputDevice, setSelectedOutputDevice] = useState<string>(() => audioEngine.getOutputDevice());
-  const [showOutputSelector, setShowOutputSelector] = useState(false);
-  const outputSelectorRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const pickerBtnRef = useRef<HTMLDivElement>(null);
   const { showConfirm } = useDialog();
@@ -261,43 +257,22 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     return unsub;
   }, []);
 
-  // Fechar popover de saída ao clicar fora
-  useEffect(() => {
-    if (!showOutputSelector) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (outputSelectorRef.current && !outputSelectorRef.current.contains(e.target as Node)) {
-        setShowOutputSelector(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showOutputSelector]);
-
   // Enumeração contínua e sob demanda de interfaces de áudio e microfones do sistema
   const refreshDevices = useCallback(async () => {
     if (!navigator?.mediaDevices?.enumerateDevices) return;
     try {
       let devices = await navigator.mediaDevices.enumerateDevices();
       let audioInputs = devices.filter((d) => d.kind === 'audioinput');
-      let audioOutputs = devices.filter((d) => d.kind === 'audiooutput');
       if (audioInputs.some((d) => !d.label)) {
         try {
           const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
           probe.getTracks().forEach((t) => t.stop());
           devices = await navigator.mediaDevices.enumerateDevices();
           audioInputs = devices.filter((d) => d.kind === 'audioinput');
-          audioOutputs = devices.filter((d) => d.kind === 'audiooutput');
         } catch {}
       }
       setAudioInputDevices(audioInputs);
-      setAudioOutputDevices(audioOutputs);
     } catch {}
-  }, []);
-
-  const handleSelectOutput = useCallback(async (devId: string) => {
-    setSelectedOutputDevice(devId);
-    await audioEngine.setOutputDevice(devId);
-    setShowOutputSelector(false);
   }, []);
 
   const defaultDeviceLabel = useMemo(() => {
@@ -532,7 +507,6 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           const devs = await navigator.mediaDevices.enumerateDevices();
           if (!isCancelled && devs) {
             setAudioInputDevices(devs.filter((d) => d.kind === 'audioinput'));
-            setAudioOutputDevices(devs.filter((d) => d.kind === 'audiooutput'));
           }
         } catch {}
       } catch (err: any) {
@@ -746,110 +720,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               </div>
             </button>
 
-            {/* Input Monitoring Button (Retorno ao Vivo nos Fones) */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                audioEngine.resumeContext().catch(() => {});
-                onUpdateTrack({ ...track, isMonitoring: !track.isMonitoring });
-              }}
-              title={
-                track.isMonitoring
-                  ? 'Retorno ao Vivo ATIVO (Ouvindo microfone nos fones/saída) — Clique para desligar'
-                  : 'Ativar Retorno ao Vivo nos Fones (Input Monitor)'
-              }
-              className="flex items-center justify-center rounded-xs cursor-pointer transition-all flex-shrink-0"
-              style={{
-                width: 16,
-                height: 16,
-                background: track.isMonitoring ? '#059669' : '#222328',
-                border: `1px solid ${track.isMonitoring ? '#10b981' : '#52525b'}`,
-                boxShadow: track.isMonitoring ? '0 0 6px rgba(16,185,129,0.7)' : 'none',
-              }}
-            >
-              <Volume2 className={`w-2.5 h-2.5 ${track.isMonitoring ? 'text-white' : 'text-zinc-400'}`} />
-            </button>
 
-            {/* Headphone Output Device Selector (Dispositivo de Retorno) */}
-            <div className="relative flex items-center">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  refreshDevices();
-                  setShowOutputSelector((prev) => !prev);
-                }}
-                title="Selecionar Dispositivo de Retorno (Fones / Interface / Alto-falantes)"
-                className="flex items-center justify-center rounded-xs cursor-pointer transition-all flex-shrink-0 hover:bg-zinc-700"
-                style={{
-                  width: 16,
-                  height: 16,
-                  background: showOutputSelector ? '#2563eb' : '#222328',
-                  border: `1px solid ${showOutputSelector ? '#3b82f6' : '#52525b'}`,
-                }}
-              >
-                <Headphones className={`w-2.5 h-2.5 ${showOutputSelector ? 'text-white' : 'text-zinc-400'}`} />
-              </button>
-
-              {/* Popover de Dispositivo de Retorno */}
-              {showOutputSelector && (
-                <div
-                  ref={outputSelectorRef}
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute left-0 top-6 z-50 bg-zinc-900 border border-zinc-700 rounded-md shadow-2xl p-2 min-w-[240px] max-w-[320px] text-zinc-200 text-xs"
-                >
-                  <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-zinc-800">
-                    <span className="font-bold text-[10.5px] text-zinc-200 flex items-center gap-1.5">
-                      <Headphones className="w-3.5 h-3.5 text-cyan-400" /> Dispositivo de Retorno
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowOutputSelector(false)}
-                      className="text-zinc-400 hover:text-white text-[11px] px-1"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="flex flex-col gap-1 max-h-48 overflow-y-auto pr-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectOutput('default')}
-                      className={`flex items-center justify-between text-left px-2 py-1 rounded text-[10px] transition-colors ${
-                        selectedOutputDevice === 'default' || !selectedOutputDevice
-                          ? 'bg-emerald-600/30 text-emerald-300 font-semibold border border-emerald-500/50'
-                          : 'hover:bg-zinc-800 text-zinc-300'
-                      }`}
-                    >
-                      <span className="truncate">Padrão do Sistema (Windows Default)</span>
-                      {(selectedOutputDevice === 'default' || !selectedOutputDevice) && (
-                        <Check className="w-3 h-3 text-emerald-400 flex-shrink-0 ml-1" />
-                      )}
-                    </button>
-                    {audioOutputDevices.map((dev) => {
-                      const isSel = selectedOutputDevice === dev.deviceId;
-                      return (
-                        <button
-                          key={dev.deviceId}
-                          type="button"
-                          onClick={() => handleSelectOutput(dev.deviceId)}
-                          className={`flex items-center justify-between text-left px-2 py-1 rounded text-[10px] transition-colors ${
-                            isSel
-                              ? 'bg-emerald-600/30 text-emerald-300 font-semibold border border-emerald-500/50'
-                              : 'hover:bg-zinc-800 text-zinc-300'
-                          }`}
-                        >
-                          <span className="truncate" title={dev.label}>
-                            {cleanLabel(dev.label)}
-                          </span>
-                          {isSel && <Check className="w-3 h-3 text-emerald-400 flex-shrink-0 ml-1" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
 
             {/* Optional Small Track Icon */}
             {track.icon && (
@@ -991,134 +862,161 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         {/* ROW 2: Unified Audio Input / MIDI & VI Selector */}
         <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0" style={{ height: 18 }}>
           {!track.viPresetId && !track.instrument ? (
-            // Faixa de ÁUDIO PURO - Seletor Unificado de Interface e Canal
-            <div
-              className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
-              style={{
-                height: 18,
-                background: '#1c1d24',
-                border: '1px solid #2a2c36',
-              }}
-            >
-              {/* Badge IN com status de monitoramento ativo */}
+            // Faixa de ÁUDIO PURO - Seletor Unificado de Interface e Canal + Retorno ao Vivo
+            <div className="flex-1 min-w-0 flex items-center gap-1">
               <div
-                className="px-1.5 h-full flex items-center justify-center gap-1 border-r border-[#2a2c36] select-none flex-shrink-0"
-                style={{ background: '#16171d', color: track.isArmed ? '#4ade80' : '#8c909c' }}
-                title={track.isArmed ? 'Canal Armado e Monitorando Áudio' : 'Entrada de Áudio'}
+                className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
+                style={{
+                  height: 18,
+                  background: '#1c1d24',
+                  border: '1px solid #2a2c36',
+                }}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    track.isArmed
-                      ? 'bg-emerald-400 shadow-[0_0_5px_#4ade80] animate-pulse'
-                      : 'bg-zinc-600'
-                  }`}
-                />
-                <span className="text-[7.5px] font-mono font-black">IN</span>
-              </div>
-
-              {/* Seletor Unificado de Hardware + Canal de Entrada (Mono / Estéreo) */}
-              <div className="relative flex-1 min-w-0 h-full flex items-center">
-                <select
-                  value={`${track.inputDeviceId || 'default'}:${track.inputChannel !== undefined ? track.inputChannel : 'stereo'}`}
-                  onFocus={() => {
-                    audioEngine.resumeContext().catch(() => {});
-                    refreshDevices();
-                  }}
-                  onMouseDown={() => {
-                    audioEngine.resumeContext().catch(() => {});
-                    refreshDevices();
-                  }}
-                  onChange={(e) => {
-                    audioEngine.resumeContext().catch(() => {});
-                    const [devId, chStr] = e.target.value.split(':');
-                    onUpdateTrack({
-                      ...track,
-                      inputDeviceId: devId === 'default' ? undefined : devId,
-                      inputChannel: chStr === 'stereo' ? undefined : Number(chStr),
-                      isArmed: true,
-                    });
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full h-full bg-transparent text-[8px] font-semibold text-zinc-300 outline-none cursor-pointer pl-1.5 pr-4 truncate appearance-none hover:text-white transition-colors"
-                  title="Selecionar Interface de Áudio e Canal de Entrada Físico"
+                {/* Badge IN com status de monitoramento ativo */}
+                <div
+                  className="px-1.5 h-full flex items-center justify-center gap-1 border-r border-[#2a2c36] select-none flex-shrink-0"
+                  style={{ background: '#16171d', color: track.isArmed ? '#4ade80' : '#8c909c' }}
+                  title={track.isArmed ? 'Canal Armado e Monitorando Áudio' : 'Entrada de Áudio'}
                 >
-                  {track.inputDeviceId && !audioInputDevices.some((d) => d.deviceId === track.inputDeviceId) && (
-                    <optgroup label="Interface de Entrada Selecionada" className="bg-zinc-900 text-zinc-400 font-bold">
-                      <option value={`${track.inputDeviceId}:0`} className="bg-zinc-800 text-white font-normal">
-                        Interface Selecionada — In 1 (Mono / L)
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      track.isArmed
+                        ? 'bg-emerald-400 shadow-[0_0_5px_#4ade80] animate-pulse'
+                        : 'bg-zinc-600'
+                    }`}
+                  />
+                  <span className="text-[7.5px] font-mono font-black">IN</span>
+                </div>
+
+                {/* Seletor Unificado de Hardware + Canal de Entrada (Mono / Estéreo) */}
+                <div className="relative flex-1 min-w-0 h-full flex items-center">
+                  <select
+                    value={`${track.inputDeviceId || 'default'}:${track.inputChannel !== undefined ? track.inputChannel : 'stereo'}`}
+                    onFocus={() => {
+                      audioEngine.resumeContext().catch(() => {});
+                      refreshDevices();
+                    }}
+                    onMouseDown={() => {
+                      audioEngine.resumeContext().catch(() => {});
+                      refreshDevices();
+                    }}
+                    onChange={(e) => {
+                      audioEngine.resumeContext().catch(() => {});
+                      const [devId, chStr] = e.target.value.split(':');
+                      onUpdateTrack({
+                        ...track,
+                        inputDeviceId: devId === 'default' ? undefined : devId,
+                        inputChannel: chStr === 'stereo' ? undefined : Number(chStr),
+                        isArmed: true,
+                      });
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full h-full bg-transparent text-[8px] font-semibold text-zinc-300 outline-none cursor-pointer pl-1.5 pr-4 truncate appearance-none hover:text-white transition-colors"
+                    title="Selecionar Interface de Áudio e Canal de Entrada Físico"
+                  >
+                    {track.inputDeviceId && !audioInputDevices.some((d) => d.deviceId === track.inputDeviceId) && (
+                      <optgroup label="Interface de Entrada Selecionada" className="bg-zinc-900 text-zinc-400 font-bold">
+                        <option value={`${track.inputDeviceId}:0`} className="bg-zinc-800 text-white font-normal">
+                          Interface Selecionada — In 1 (Mono / L)
+                        </option>
+                        <option value={`${track.inputDeviceId}:1`} className="bg-zinc-800 text-white font-normal">
+                          Interface Selecionada — In 2 (Mono / R)
+                        </option>
+                        <option value={`${track.inputDeviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
+                          Interface Selecionada — In 1/2 (Estéreo L+R)
+                        </option>
+                        <option value={`${track.inputDeviceId}:2`} className="bg-zinc-800 text-white font-normal">
+                          Interface Selecionada — In 3 (Mono / Inst 3)
+                        </option>
+                        <option value={`${track.inputDeviceId}:3`} className="bg-zinc-800 text-white font-normal">
+                          Interface Selecionada — In 4 (Mono / Inst 4)
+                        </option>
+                      </optgroup>
+                    )}
+                    {/* Grupo Padrão do Sistema com o nome real do dispositivo */}
+                    <optgroup
+                      label={`Padrão do Sistema (${cleanLabel(defaultDeviceLabel)})`}
+                      className="bg-zinc-900 text-zinc-400 font-bold"
+                    >
+                      <option value="default:0" className="bg-zinc-800 text-white font-normal">
+                        {cleanLabel(defaultDeviceLabel)} — In 1 (Mono / L)
                       </option>
-                      <option value={`${track.inputDeviceId}:1`} className="bg-zinc-800 text-white font-normal">
-                        Interface Selecionada — In 2 (Mono / R)
+                      <option value="default:1" className="bg-zinc-800 text-white font-normal">
+                        {cleanLabel(defaultDeviceLabel)} — In 2 (Mono / R)
                       </option>
-                      <option value={`${track.inputDeviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
-                        Interface Selecionada — In 1/2 (Estéreo L+R)
+                      <option value="default:stereo" className="bg-zinc-800 text-white font-normal">
+                        {cleanLabel(defaultDeviceLabel)} — In 1/2 (Estéreo L+R)
                       </option>
-                      <option value={`${track.inputDeviceId}:2`} className="bg-zinc-800 text-white font-normal">
-                        Interface Selecionada — In 3 (Mono / Inst 3)
+                      <option value="default:2" className="bg-zinc-800 text-white font-normal">
+                        {cleanLabel(defaultDeviceLabel)} — In 3 (Mono / Inst 3)
                       </option>
-                      <option value={`${track.inputDeviceId}:3`} className="bg-zinc-800 text-white font-normal">
-                        Interface Selecionada — In 4 (Mono / Inst 4)
+                      <option value="default:3" className="bg-zinc-800 text-white font-normal">
+                        {cleanLabel(defaultDeviceLabel)} — In 4 (Mono / Inst 4)
                       </option>
                     </optgroup>
-                  )}
-                  {/* Grupo Padrão do Sistema com o nome real do dispositivo */}
-                  <optgroup
-                    label={`Padrão do Sistema (${cleanLabel(defaultDeviceLabel)})`}
-                    className="bg-zinc-900 text-zinc-400 font-bold"
-                  >
-                    <option value="default:0" className="bg-zinc-800 text-white font-normal">
-                      {cleanLabel(defaultDeviceLabel)} — In 1 (Mono / L)
-                    </option>
-                    <option value="default:1" className="bg-zinc-800 text-white font-normal">
-                      {cleanLabel(defaultDeviceLabel)} — In 2 (Mono / R)
-                    </option>
-                    <option value="default:stereo" className="bg-zinc-800 text-white font-normal">
-                      {cleanLabel(defaultDeviceLabel)} — In 1/2 (Estéreo L+R)
-                    </option>
-                    <option value="default:2" className="bg-zinc-800 text-white font-normal">
-                      {cleanLabel(defaultDeviceLabel)} — In 3 (Mono / Inst 3)
-                    </option>
-                    <option value="default:3" className="bg-zinc-800 text-white font-normal">
-                      {cleanLabel(defaultDeviceLabel)} — In 4 (Mono / Inst 4)
-                    </option>
-                  </optgroup>
 
-                  {/* Dispositivos físicos enumerados ordenados: placas de áudio de estúdio primeiro */}
-                  {[...audioInputDevices]
-                    .sort((a, b) => (isStudioAudioInterface(b) ? 1 : 0) - (isStudioAudioInterface(a) ? 1 : 0))
-                    .map((device, idx) => {
-                      const isStudio = isStudioAudioInterface(device);
-                      const name = cleanLabel(device.label || `Interface ${idx + 1}`);
-                      const groupLabel = isStudio
-                        ? `🎛️ ${name} (Interface de Áudio)`
-                        : `🎙️ ${name}`;
-                      return (
-                        <optgroup
-                          key={device.deviceId || idx}
-                          label={groupLabel}
-                          className="bg-zinc-900 text-zinc-400 font-bold"
-                        >
-                          <option value={`${device.deviceId}:0`} className="bg-zinc-800 text-white font-normal">
-                            {name} — In 1 (Mono / Mic 1 / L)
-                          </option>
-                          <option value={`${device.deviceId}:1`} className="bg-zinc-800 text-white font-normal">
-                            {name} — In 2 (Mono / Mic 2 / R)
-                          </option>
-                          <option value={`${device.deviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
-                            {name} — In 1/2 (Estéreo L+R)
-                          </option>
-                          <option value={`${device.deviceId}:2`} className="bg-zinc-800 text-white font-normal">
-                            {name} — In 3 (Mono / Inst 3)
-                          </option>
-                          <option value={`${device.deviceId}:3`} className="bg-zinc-800 text-white font-normal">
-                            {name} — In 4 (Mono / Inst 4)
-                          </option>
-                        </optgroup>
-                      );
-                    })}
-                </select>
-                <ChevronDown className="w-2.5 h-2.5 text-zinc-400 absolute right-1 pointer-events-none" />
+                    {/* Dispositivos físicos enumerados ordenados: placas de áudio de estúdio primeiro */}
+                    {[...audioInputDevices]
+                      .sort((a, b) => (isStudioAudioInterface(b) ? 1 : 0) - (isStudioAudioInterface(a) ? 1 : 0))
+                      .map((device, idx) => {
+                        const isStudio = isStudioAudioInterface(device);
+                        const name = cleanLabel(device.label || `Interface ${idx + 1}`);
+                        const groupLabel = isStudio
+                          ? `🎛️ ${name} (Interface de Áudio)`
+                          : `🎙️ ${name}`;
+                        return (
+                          <optgroup
+                            key={device.deviceId || idx}
+                            label={groupLabel}
+                            className="bg-zinc-900 text-zinc-400 font-bold"
+                          >
+                            <option value={`${device.deviceId}:0`} className="bg-zinc-800 text-white font-normal">
+                              {name} — In 1 (Mono / Mic 1 / L)
+                            </option>
+                            <option value={`${device.deviceId}:1`} className="bg-zinc-800 text-white font-normal">
+                              {name} — In 2 (Mono / Mic 2 / R)
+                            </option>
+                            <option value={`${device.deviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
+                              {name} — In 1/2 (Estéreo L+R)
+                            </option>
+                            <option value={`${device.deviceId}:2`} className="bg-zinc-800 text-white font-normal">
+                              {name} — In 3 (Mono / Inst 3)
+                            </option>
+                            <option value={`${device.deviceId}:3`} className="bg-zinc-800 text-white font-normal">
+                              {name} — In 4 (Mono / Inst 4)
+                            </option>
+                          </optgroup>
+                        );
+                      })}
+                  </select>
+                  <ChevronDown className="w-2.5 h-2.5 text-zinc-400 absolute right-1 pointer-events-none" />
+                </div>
               </div>
+
+              {/* Botão de Retorno ao Vivo nos Fones (Input Monitor) */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  audioEngine.resumeContext().catch(() => {});
+                  onUpdateTrack({ ...track, isMonitoring: !track.isMonitoring });
+                }}
+                title={
+                  track.isMonitoring
+                    ? 'Retorno ao Vivo ATIVO (Ouvindo microfone nos fones/saída) — Clique para desligar'
+                    : 'Ativar Retorno ao Vivo nos Fones (Input Monitor)'
+                }
+                className="flex items-center justify-center rounded-xs cursor-pointer transition-all flex-shrink-0 hover:bg-zinc-700"
+                style={{
+                  width: 18,
+                  height: 18,
+                  background: track.isMonitoring ? '#059669' : '#1c1d24',
+                  border: `1px solid ${track.isMonitoring ? '#10b981' : '#2a2c36'}`,
+                  boxShadow: track.isMonitoring ? '0 0 6px rgba(16,185,129,0.7)' : 'none',
+                }}
+              >
+                <Volume2 className={`w-2.5 h-2.5 ${track.isMonitoring ? 'text-white' : 'text-zinc-400'}`} />
+              </button>
             </div>
           ) : (
             // Faixa de INSTRUMENTO VIRTUAL

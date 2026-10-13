@@ -716,6 +716,13 @@ export const Timeline: React.FC<TimelineProps> = ({
   const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const markerLanePlayheadRef = useRef<HTMLDivElement | null>(null);
   const timeDisplayRef = useRef<HTMLDivElement | null>(null);
+
+  // ── Mouse hover time needle & floating badge: direct DOM para fluidez total sem re-render do React ──
+  const hoverCursorRef = useRef<HTMLDivElement | null>(null);
+  const hoverBadgeRef = useRef<HTMLDivElement | null>(null);
+  const hoverTimeTextRef = useRef<HTMLSpanElement | null>(null);
+  const hoverBarBeatTextRef = useRef<HTMLSpanElement | null>(null);
+
   // Keep a local ref to pixelsPerSecond so the RAF callback always sees the latest zoom level
   const pixelsPerSecondRef = useRef(pixelsPerSecond);
   useEffect(() => {
@@ -1406,6 +1413,62 @@ export const Timeline: React.FC<TimelineProps> = ({
     if ((e.target as HTMLElement).closest('.audio-clip-block')) return;
     const newTime = calculateTimeFromX(e.clientX);
     onSeek(newTime);
+  };
+
+  const handleTimelineMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isScrubbing || isRightDraggingRef.current || draggingClipRef.current) {
+      if (hoverCursorRef.current) hoverCursorRef.current.style.display = 'none';
+      return;
+    }
+    if (!hoverCursorRef.current) return;
+
+    const laneRect = e.currentTarget.getBoundingClientRect();
+    const xPos = Math.max(0, e.clientX - laneRect.left);
+    const yPos = Math.max(0, e.clientY - laneRect.top);
+
+    const time = xPos / pixelsPerSecond;
+    const mins = Math.floor(time / 60);
+    const secs = Math.floor(time % 60);
+    const ms = Math.floor((time % 1) * 100);
+    const timeStr = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`;
+
+    // Compasso e tempo (bar.beat)
+    const secPerBeat = 60 / (bpm || 120);
+    const totalBeats = time / secPerBeat;
+    const bar = Math.floor(totalBeats / 4) + 1;
+    const beat = Math.floor(totalBeats % 4) + 1;
+    const barBeatStr = `Comp. ${bar}.${beat}`;
+
+    const containerRect = timelineContainerRef.current?.getBoundingClientRect();
+    const isNearRightEdge = containerRect
+      ? (e.clientX > containerRect.right - 140)
+      : (e.clientX > window.innerWidth - 160);
+
+    hoverCursorRef.current.style.display = 'block';
+    hoverCursorRef.current.style.transform = `translateX(${xPos}px)`;
+
+    if (hoverBadgeRef.current) {
+      hoverBadgeRef.current.style.top = `${Math.max(6, yPos - 14)}px`;
+      if (isNearRightEdge) {
+        hoverBadgeRef.current.style.left = '-8px';
+        hoverBadgeRef.current.style.transform = 'translateX(-100%)';
+      } else {
+        hoverBadgeRef.current.style.left = '8px';
+        hoverBadgeRef.current.style.transform = 'translateX(0)';
+      }
+    }
+    if (hoverTimeTextRef.current) {
+      hoverTimeTextRef.current.textContent = timeStr;
+    }
+    if (hoverBarBeatTextRef.current) {
+      hoverBarBeatTextRef.current.textContent = barBeatStr;
+    }
+  };
+
+  const handleTimelineMouseLeave = () => {
+    if (hoverCursorRef.current) {
+      hoverCursorRef.current.style.display = 'none';
+    }
   };
 
   useEffect(() => {
@@ -3290,6 +3353,8 @@ function sliceAudioBuffer(
           {/* Track Lanes Container — Grid background strictly over active tracks and the single empty track lane */}
           <div
             onClick={handleTimelineLaneClick}
+            onMouseMove={handleTimelineMouseMove}
+            onMouseLeave={handleTimelineMouseLeave}
             className="relative cursor-crosshair flex-shrink-0"
             style={{
               width: `${timelineWidth}px`,
@@ -3705,6 +3770,31 @@ function sliceAudioBuffer(
                 </div>
               </div>
             )}
+
+            {/* Mouse Hover Time Hairline & Floating Badge */}
+            <div
+              ref={hoverCursorRef}
+              className="absolute top-0 bottom-0 pointer-events-none z-45"
+              style={{ left: 0, display: 'none' }}
+            >
+              {/* Vertical hairline sutil com brilho ciano suave */}
+              <div className="w-[1px] h-full bg-cyan-400/50 border-r border-dashed border-cyan-400/70 shadow-[0_0_8px_rgba(6,182,212,0.4)]" />
+
+              {/* Floating Time Pill Badge */}
+              <div
+                ref={hoverBadgeRef}
+                className="absolute px-2 py-0.5 rounded-sm shadow-xl font-mono text-[9px] font-bold text-white bg-zinc-900/95 border border-cyan-500/50 backdrop-blur-md flex items-center gap-1.5 whitespace-nowrap select-none pointer-events-none"
+                style={{ top: 8, left: 6 }}
+              >
+                <span ref={hoverTimeTextRef} className="text-cyan-300 font-black">
+                  00:00.00
+                </span>
+                <span className="text-zinc-600 font-normal">|</span>
+                <span ref={hoverBarBeatTextRef} className="text-zinc-300 font-medium">
+                  Comp. 1.1
+                </span>
+              </div>
+            </div>
 
             {/* Playhead Vertical Line — strictly on top of all tracks and clips (z-50) */}
             <div
