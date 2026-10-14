@@ -4,6 +4,8 @@ import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export interface MenuBarProps {
   projectName?: string;
+  hasUnsavedChanges?: boolean;
+  onCloseApp?: () => void;
   onSaveProject?: () => void;
   onSaveAsProject?: () => void;
   onNewProject?: () => void;
@@ -177,6 +179,8 @@ const MenuDropdown: React.FC<MenuDropdownProps> = ({
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   projectName,
+  hasUnsavedChanges = false,
+  onCloseApp,
   onSaveProject,
   onSaveAsProject,
   onNewProject,
@@ -284,6 +288,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: "Exportar áudio / renderizar...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
         { separator: true },
         { label: "Voltar ao painel", action: onGoHome },
+        ...(onCloseApp
+          ? [
+              { separator: true },
+              { label: "Fechar aplicativo", shortcut: "Alt+F4", action: onCloseApp },
+            ]
+          : []),
       ],
     },
     {
@@ -389,8 +399,11 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         />
       ))}
       <div className="flex-1" />
-      <span className="text-[9px] text-zinc-500 font-mono pr-2 hidden lg:block select-none">
-        {projectName ? `${projectName} · ` : ""}48kHz · 24bit · 4/4
+      <span className="text-[9px] text-zinc-500 font-mono pr-2 hidden lg:flex items-center gap-1.5 select-none">
+        {hasUnsavedChanges && (
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block animate-pulse" title="Alterações não salvas no projeto" />
+        )}
+        <span>{projectName ? `${projectName}${hasUnsavedChanges ? ' *' : ''} · ` : ""}48kHz · 24bit · 4/4</span>
       </span>
     </div>
   );

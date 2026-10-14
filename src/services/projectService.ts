@@ -263,6 +263,80 @@ function serializeProject(project: ProjectData): ProjectData {
   };
 }
 
+/**
+ * Retorna uma assinatura determinística do estado do projeto,
+ * omitindo timestamps automáticos (updatedAt) e dados não serializáveis (audioBuffer),
+ * para detecção precisa e instantânea de alterações não salvas (dirty state).
+ */
+export function getProjectFingerprint(project: ProjectData | null | undefined): string {
+  if (!project) return '';
+  try {
+    const clean = {
+      id: project.id,
+      name: project.name,
+      bpm: project.bpm,
+      timeSignature: project.timeSignature,
+      duration: project.duration,
+      projectMode: project.projectMode,
+      markers: (project.markers || []).map((m) => ({ id: m.id, name: m.name, time: m.time, color: m.color })),
+      trackGroups: (project.trackGroups || []).map((g) => ({ id: g.id, name: g.name, color: g.color })),
+      tracks: (project.tracks || []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        volume: t.volume,
+        pan: t.pan,
+        isMuted: t.isMuted,
+        isSoloed: t.isSoloed,
+        isArmed: t.isArmed,
+        instrument: t.instrument,
+        viPresetId: t.viPresetId,
+        inputDeviceId: t.inputDeviceId,
+        inputChannel: t.inputChannel,
+        midiInputDeviceId: t.midiInputDeviceId,
+        plugins: t.plugins,
+        clips: (t.clips || []).map((c) => ({
+          id: c.id,
+          name: c.name,
+          startTime: c.startTime,
+          duration: c.duration,
+          offset: c.offset,
+          audioUrl: c.audioUrl,
+          fadeIn: c.fadeIn,
+          fadeOut: c.fadeOut,
+        })),
+        takes: (t.takes || []).map((take) =>
+          take.map((c) => ({
+            id: c.id,
+            name: c.name,
+            startTime: c.startTime,
+            duration: c.duration,
+            offset: c.offset,
+            audioUrl: c.audioUrl,
+          }))
+        ),
+      })),
+      videoTrack: project.videoTrack
+        ? {
+            id: project.videoTrack.id,
+            name: project.videoTrack.name,
+            startTime: project.videoTrack.startTime,
+            url: project.videoTrack.url,
+          }
+        : undefined,
+      videoTracks: (project.videoTracks || []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        startTime: v.startTime,
+        url: v.url,
+      })),
+    };
+    return JSON.stringify(clean);
+  } catch {
+    return '';
+  }
+}
+
 // ─── Local Storage ────────────────────────────────────────────────────────────
 
 export function getStoredLocalProjects(): ProjectData[] {

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 
 import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, INSTRUMENT_PRESETS, InstrumentType, VideoTrackData } from './types/daw';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
-import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage } from './services/projectService';
+import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage, getProjectFingerprint } from './services/projectService';
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 import { isTauriDesktop, listDesktopUserProfiles, saveDesktopUserProfile } from './services/desktopStorage';
@@ -41,6 +41,7 @@ import { companionService } from './services/companionService';
 import { ScannedPluginItem } from './types/companion';
 const MenuBar = lazy(() => import('./components/daw/MenuBar').then((module) => ({ default: module.MenuBar })));
 const TelaoView = lazy(() => import('./components/daw/TelaoView').then((module) => ({ default: module.TelaoView })));
+const UnsavedChangesModal = lazy(() => import('./components/daw/UnsavedChangesModal').then((module) => ({ default: module.UnsavedChangesModal })));
 
 // Navigation view type
 type AppView = 'landing' | 'dashboard' | 'vs' | 'recording' | 'studio' | 'profile' | 'telao';
@@ -400,6 +401,131 @@ export function App() {
   }, [asyncStatus]);
   projectRef.current = project;
 
+  // ─── Unsaved Changes Tracking & Clean Exit ────────────────────────────────────
+  const savedFingerprintsMapRef = useRef<Record<string, string>>({
+    [project.id]: getProjectFingerprint(project),
+  });
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+  hasUnsavedChangesRef.current = hasUnsavedChanges;
+  const isForceClosingRef = useRef(false);
+
+  const [unsavedPromptConfig, setUnsavedPromptConfig] = useState<{
+    isOpen: boolean;
+    projectName: string;
+    title?: string;
+    description?: string;
+    confirmLabel?: string;
+    discardLabel?: string;
+    onProceed: () => void | Promise<void>;
+  } | null>(null);
+
+  // Monitora alterações no projeto ativo em relação ao último snapshot salvo
+  useEffect(() => {
+    if (!savedFingerprintsMapRef.current[project.id]) {
+      savedFingerprintsMapRef.current[project.id] = getProjectFingerprint(project);
+      setHasUnsavedChanges(false);
+      return;
+    }
+    const currentFp = getProjectFingerprint(project);
+    const isDirty = currentFp !== savedFingerprintsMapRef.current[project.id];
+    setHasUnsavedChanges(isDirty);
+  }, [project]);
+
+  const handleRequestCloseApp = useCallback(() => {
+    if (hasUnsavedChangesRef.current) {
+      setUnsavedPromptConfig({
+        isOpen: true,
+        projectName: projectRef.current.name,
+        title: 'Salvar alterações do projeto?',
+        description: `Existem alterações não salvas no projeto "${projectRef.current.name}". Deseja salvar antes de fechar o aplicativo?`,
+        confirmLabel: 'Salvar e Fechar',
+        discardLabel: 'Sair sem Salvar',
+        onProceed: async () => {
+          isForceClosingRef.current = true;
+          if (isTauriDesktop()) {
+            const { appWindow } = await import('@tauri-apps/api/window');
+            await appWindow.close();
+          } else {
+            window.close();
+          }
+        },
+      });
+    } else {
+      isForceClosingRef.current = true;
+      if (isTauriDesktop()) {
+        import('@tauri-apps/api/window').then(({ appWindow }) => appWindow.close());
+      } else {
+        window.close();
+      }
+    }
+  }, []);
+
+  // Intercepta fechamento de janela no Desktop (Tauri)
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+
+    let unlistenFn: (() => void) | undefined;
+    import('@tauri-apps/api/window')
+      .then(({ appWindow }) => {
+        return appWindow.onCloseRequested((event) => {
+          if (isForceClosingRef.current) {
+            return;
+          }
+          if (hasUnsavedChangesRef.current) {
+            event.preventDefault();
+            handleRequestCloseApp();
+          }
+        });
+      })
+      .then((unlisten) => {
+        unlistenFn = unlisten;
+      })
+      .catch((err) => {
+        console.warn('[App] Erro ao registrar escuta de fechamento de janela:', err);
+      });
+
+    return () => {
+      if (unlistenFn) unlistenFn();
+    };
+  }, [handleRequestCloseApp]);
+
+  // Alerta no navegador Web padrão caso haja alterações não salvas ao fechar aba
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isTauriDesktop() && hasUnsavedChangesRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  const handleSaveAndConfirmUnsaved = async () => {
+    if (!unsavedPromptConfig) return;
+    setAsyncStatus({ kind: 'info', message: 'Salvando projeto…' });
+    const res = await saveProject(projectRef.current);
+    if (res.error) {
+      setAsyncStatus({ kind: 'error', message: res.error });
+      showAlert('Erro ao salvar projeto', res.error, 'error');
+      return;
+    }
+    savedFingerprintsMapRef.current[projectRef.current.id] = getProjectFingerprint(projectRef.current);
+    setHasUnsavedChanges(false);
+    const proceed = unsavedPromptConfig.onProceed;
+    setUnsavedPromptConfig(null);
+    await proceed();
+  };
+
+  const handleDiscardAndConfirmUnsaved = async () => {
+    if (!unsavedPromptConfig) return;
+    const proceed = unsavedPromptConfig.onProceed;
+    setUnsavedPromptConfig(null);
+    await proceed();
+  };
+
   useEffect(() => {
     setOpenProjectTabs((tabs) => tabs.map((tab) => tab.id === activeProjectTabId ? project : tab));
   }, [project, activeProjectTabId]);
@@ -414,6 +540,11 @@ export function App() {
         ? tabs.map((tab) => tab.id === nextProject.id ? nextProject : tab)
         : [...tabs, nextProject];
     });
+    if (!savedFingerprintsMapRef.current[nextProject.id]) {
+      savedFingerprintsMapRef.current[nextProject.id] = getProjectFingerprint(nextProject);
+    }
+    const currentFp = getProjectFingerprint(nextProject);
+    setHasUnsavedChanges(currentFp !== savedFingerprintsMapRef.current[nextProject.id]);
     setActiveProjectTabId(nextProject.id);
     setProject(nextProject);
     setSelectedTrackId(nextProject.tracks[0]?.id || null);
@@ -428,17 +559,94 @@ export function App() {
     setCurrentView('studio');
   };
 
+  const handleNewProjectRequested = () => {
+    if (hasUnsavedChangesRef.current) {
+      setUnsavedPromptConfig({
+        isOpen: true,
+        projectName: project.name,
+        title: 'Salvar projeto atual?',
+        description: `O projeto "${project.name}" possui alterações não salvas. Deseja salvar antes de iniciar um novo projeto?`,
+        confirmLabel: 'Salvar e Criar Novo',
+        discardLabel: 'Criar sem Salvar',
+        onProceed: () => {
+          handleCreateProjectTab();
+        },
+      });
+    } else {
+      handleCreateProjectTab();
+    }
+  };
+
+  const handleOpenProjectRequested = () => {
+    if (hasUnsavedChangesRef.current) {
+      setUnsavedPromptConfig({
+        isOpen: true,
+        projectName: project.name,
+        title: 'Salvar alterações do projeto?',
+        description: `O projeto "${project.name}" possui alterações não salvas. Deseja salvar antes de abrir outro projeto?`,
+        confirmLabel: 'Salvar e Abrir',
+        discardLabel: 'Abrir sem Salvar',
+        onProceed: () => {
+          navigateTo(project.projectMode === 'vs' ? 'vs' : 'recording');
+        },
+      });
+    } else {
+      navigateTo(project.projectMode === 'vs' ? 'vs' : 'recording');
+    }
+  };
+
+  const handleGoHomeRequested = () => {
+    if (hasUnsavedChangesRef.current) {
+      setUnsavedPromptConfig({
+        isOpen: true,
+        projectName: project.name,
+        title: 'Salvar alterações do projeto?',
+        description: `O projeto "${project.name}" possui alterações não salvas. Deseja salvar antes de voltar ao painel inicial?`,
+        confirmLabel: 'Salvar e Voltar',
+        discardLabel: 'Voltar sem Salvar',
+        onProceed: () => {
+          navigateTo('dashboard');
+        },
+      });
+    } else {
+      navigateTo('dashboard');
+    }
+  };
+
   const handleCloseProjectTab = (projectId: string) => {
     if (openProjectTabs.length < 2) return;
-    showConfirm('Fechar projeto', 'Fechar esta aba? Alterações não salvas serão perdidas.', () => {
+    const target = openProjectTabs.find((tab) => tab.id === projectId);
+    if (!target) return;
+
+    const isCurrentActive = projectId === activeProjectTabId;
+    const targetFp = isCurrentActive ? getProjectFingerprint(project) : getProjectFingerprint(target);
+    const savedFp = savedFingerprintsMapRef.current[projectId];
+    const isDirty = targetFp !== savedFp;
+
+    const doClose = () => {
       const closingIndex = openProjectTabs.findIndex((tab) => tab.id === projectId);
       const remainingTabs = openProjectTabs.filter((tab) => tab.id !== projectId);
       setOpenProjectTabs(remainingTabs);
+      delete savedFingerprintsMapRef.current[projectId];
       if (projectId === activeProjectTabId) {
         const nextTab = remainingTabs[Math.min(closingIndex, remainingTabs.length - 1)];
         activateProjectTab(nextTab);
       }
-    });
+    };
+
+    if (isDirty) {
+      setUnsavedPromptConfig({
+        isOpen: true,
+        projectName: target.name,
+        title: 'Fechar aba do projeto?',
+        description: `A aba "${target.name}" possui alterações não salvas. Deseja salvar antes de fechar esta aba?`,
+        confirmLabel: 'Salvar e Fechar Aba',
+        discardLabel: 'Fechar sem Salvar',
+        onProceed: doClose,
+      });
+    } else {
+      doClose();
+    }
   };
 
   // ─── DAW Playback ─────────────────────────────────────────────────────────────
@@ -559,11 +767,12 @@ export function App() {
   });
 
   const hasOpenAppOverlay = Boolean(
-    authModalConfig.isOpen || isCompanionScannerOpen || isMedusaRouterOpen ||
+    unsavedPromptConfig?.isOpen || authModalConfig.isOpen || isCompanionScannerOpen || isMedusaRouterOpen ||
     isSettingsOpen || isExportOpen || isAIMasterOpen || isKeyboardShortcutsOpen || activePluginTrack || activeVITrack
   );
   const closeTopAppOverlay = useCallback(() => {
-    if (isKeyboardShortcutsOpen) setIsKeyboardShortcutsOpen(false);
+    if (unsavedPromptConfig?.isOpen) setUnsavedPromptConfig(null);
+    else if (isKeyboardShortcutsOpen) setIsKeyboardShortcutsOpen(false);
     else if (authModalConfig.isOpen) setAuthModalConfig({ isOpen: false, mode: 'login' });
     else if (isCompanionScannerOpen) setIsCompanionScannerOpen(false);
     else if (isMedusaRouterOpen) setIsMedusaRouterOpen(false);
@@ -574,7 +783,7 @@ export function App() {
       setAiTargetTrack(null);
     } else if (activePluginTrack) setActivePluginTrack(null);
     else if (activeVITrack) setActiveVITrack(null);
-  }, [isKeyboardShortcutsOpen, authModalConfig.isOpen, isCompanionScannerOpen, isMedusaRouterOpen, isSettingsOpen, isExportOpen, isAIMasterOpen, activePluginTrack, activeVITrack]);
+  }, [unsavedPromptConfig?.isOpen, isKeyboardShortcutsOpen, authModalConfig.isOpen, isCompanionScannerOpen, isMedusaRouterOpen, isSettingsOpen, isExportOpen, isAIMasterOpen, activePluginTrack, activeVITrack]);
   useEscapeKey(closeTopAppOverlay, hasOpenAppOverlay);
 
   // ─── MIDI Integration (Enhanced Hardware & Virtual Controller) ───────────
@@ -1711,8 +1920,12 @@ export function App() {
     } else if (res.warning) {
       setAsyncStatus({ kind: 'warning', message: res.warning });
       showAlert('Salvo localmente', res.warning, 'warning');
+      savedFingerprintsMapRef.current[project.id] = getProjectFingerprint(project);
+      setHasUnsavedChanges(false);
     } else {
       setAsyncStatus({ kind: 'success', message: 'Projeto salvo com sucesso.' });
+      savedFingerprintsMapRef.current[project.id] = getProjectFingerprint(project);
+      setHasUnsavedChanges(false);
     }
 
     try {
@@ -2334,6 +2547,8 @@ export function App() {
       {/* ── REAPER-style Menu Bar ─────────────────────────────────────────────── */}
       <MenuBar
         projectName={project.name}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onCloseApp={handleRequestCloseApp}
         selectedTrackName={selectedTrack?.name}
         onSaveProject={handleSaveProject}
         onSaveAsProject={() => {
@@ -2357,12 +2572,12 @@ export function App() {
             }
           );
         }}
-        onNewProject={handleCreateProjectTab}
-        onOpenProject={() => navigateTo(project.projectMode === 'vs' ? 'vs' : 'recording')}
+        onNewProject={handleNewProjectRequested}
+        onOpenProject={handleOpenProjectRequested}
         onOpenExport={() => setIsExportOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => navigateTo('profile')}
-        onGoHome={() => navigateTo('dashboard')}
+        onGoHome={handleGoHomeRequested}
         onAddTrack={() => handleAddTrack()}
         onAddMidiTrack={() => handleAddTrack({ name: 'Sintetizador', type: 'midi', color: '#8b5cf6' })}
         onAddDrumTrack={() => handleAddTrack({ name: 'Bateria', type: 'drums', color: '#f59e0b' })}
@@ -2763,6 +2978,19 @@ export function App() {
           isOpen={isAboutUpdatesOpen}
           onClose={() => setIsAboutUpdatesOpen(false)}
         />
+        {unsavedPromptConfig && (
+          <UnsavedChangesModal
+            isOpen={unsavedPromptConfig.isOpen}
+            projectName={unsavedPromptConfig.projectName}
+            title={unsavedPromptConfig.title}
+            description={unsavedPromptConfig.description}
+            confirmLabel={unsavedPromptConfig.confirmLabel}
+            discardLabel={unsavedPromptConfig.discardLabel}
+            onSaveAndConfirm={handleSaveAndConfirmUnsaved}
+            onDiscardAndConfirm={handleDiscardAndConfirmUnsaved}
+            onCancel={() => setUnsavedPromptConfig(null)}
+          />
+        )}
       </Suspense>
     </div>
     </>
