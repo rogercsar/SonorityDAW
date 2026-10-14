@@ -280,26 +280,8 @@ impl NativeAudioEngine {
                 .find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))
                 .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
         } else {
-            // Prioriza interfaces dedicadas de áudio USB (Behringer UMC, Focusrite, etc.) se conectadas
-            let preferred_dev = if let Ok(devices) = host.output_devices() {
-                devices.into_iter().find(|d| {
-                    if let Ok(name) = d.name() {
-                        let lower = name.to_lowercase();
-                        lower.contains("behringer") || lower.contains("umc") || lower.contains("focusrite") || lower.contains("scarlett")
-                    } else {
-                        false
-                    }
-                })
-            } else {
-                None
-            };
-
-            if let Some(dev) = preferred_dev {
-                dev
-            } else {
-                host.default_output_device()
-                    .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
-            }
+            host.default_output_device()
+                .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
         };
 
         let out_device_name = out_device.name().unwrap_or_else(|_| "Saída Principal".to_string());

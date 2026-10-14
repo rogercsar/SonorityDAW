@@ -310,10 +310,10 @@ export class AudioEngine {
         this.ctx = toneRaw;
       } else {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        this.ctx = new AudioCtx({ latencyHint: 0, sampleRate: 48000 });
+        this.ctx = new AudioCtx({ latencyHint: 'interactive' });
         try {
           Tone.setContext(this.ctx);
-          try { (Tone.context as any).lookAhead = 0.001; } catch {}
+          try { (Tone.context as any).lookAhead = 0.005; } catch {}
           // Desconecta o destination global de qualquer placa de som
           Tone.getDestination().disconnect();
           Tone.getDestination().volume.value = -Infinity;
@@ -501,18 +501,26 @@ export class AudioEngine {
   }
 
   public cleanupTrack(trackId: string) {
+    try {
+      this.allMidiNotesOff(trackId);
+      this.patchbayNodes.get(trackId)?.disconnect();
+      this.patchbayNodes.delete(trackId);
+    } catch {}
+
     const existing = this.trackNodesMap.get(trackId);
     if (!existing) return;
     try {
-      this.allMidiNotesOff(trackId);
-      this.activeMidiVoices.delete(trackId);
-      this.patchbayNodes.get(trackId)?.disconnect();
-      this.patchbayNodes.delete(trackId);
       existing.activeSources?.forEach((s) => {
         try { s.stop(); s.disconnect(); } catch {}
       });
       if (existing.flangerLfo) {
         try { existing.flangerLfo.stop(); existing.flangerLfo.disconnect(); } catch {}
+      }
+      if (existing.gainNode) {
+        try {
+          existing.gainNode.gain.cancelScheduledValues(0);
+          existing.gainNode.gain.setValueAtTime(0, 0);
+        } catch {}
       }
       existing.inputNode?.disconnect();
       existing.sidechainGainNode?.disconnect();
@@ -1136,6 +1144,15 @@ export class AudioEngine {
               source.connect(clipGainNode);
               clipGainNode.connect(nodes.inputNode);
 
+              // Garante que nodes.inputNode esteja conectado ao rack de efeitos
+              const myPin = this.patchbayNodes.get(track.id);
+              if (myPin) {
+                try { nodes.inputNode.connect(myPin); } catch {}
+                try { myPin.connect(nodes.eqLow); } catch {}
+              } else {
+                try { nodes.inputNode.connect(nodes.eqLow); } catch {}
+              }
+
               let when = 0;
               let offset = clip.offset ?? 0;
               let duration = clip.duration;
@@ -1161,7 +1178,7 @@ export class AudioEngine {
                 const fadeIn = clip.fadeIn || 0;
                 const fadeOut = clip.fadeOut || 0;
                 const gainParam = clipGainNode.gain;
-                gainParam.setValueAtTime(1.0, when);
+                gainParam.setValueAtTime(1.0, Math.max(ctx.currentTime, when));
 
                 // Fade In: parte de 0 até 1.0 no tempo programado
                 if (fadeIn > 0 && this.currentTime <= clipStartOnTimeline) {
@@ -1887,21 +1904,20 @@ export class AudioEngine {
       this.recordingAnalyser.smoothingTimeConstant = 0.2;
       bus.connect(this.recordingAnalyser);
 
-      // Conecta o instrumento virtual de forma ÚNICA e isolada ao bus de gravação
+      // Conecta o instrumento virtual e o inputNode da trilha ao bus de gravação
       if (targetTrackId) {
         if (virtualInstrumentEngine.hasInstrument(targetTrackId)) {
           // 1. Canal exclusivo do VirtualInstrumentEngine (samplers e synths dedicados)
           virtualInstrumentEngine.connectTrackAudioTo(targetTrackId, bus);
-        } else {
-          // 2. Se não estiver no VirtualInstrumentEngine, conecta o inputNode da trilha
-          const inputNode = this.getTrackInputNode(targetTrackId);
-          if (inputNode) {
-            try {
-              inputNode.connect(bus);
-              this.connectedTrackInputNode = inputNode;
-            } catch (e) {
-              console.warn('[AudioEngine] Could not connect track inputNode to recording bus:', e);
-            }
+        }
+        // 2. Conecta também o inputNode da trilha para capturar todas as vozes e fallbacks
+        const inputNode = this.getTrackInputNode(targetTrackId);
+        if (inputNode) {
+          try {
+            inputNode.connect(bus);
+            this.connectedTrackInputNode = inputNode;
+          } catch (e) {
+            console.warn('[AudioEngine] Could not connect track inputNode to recording bus:', e);
           }
         }
       }
@@ -3057,20 +3073,49 @@ export class AudioEngine {
   }
 
   public allMidiNotesOff(targetTrackId?: string) {
+    const ctx = this.ctx;
+    const now = ctx ? ctx.currentTime : 0;
+
+    const stopAllVoicesInMap = (voicesMap: Map<number, ActiveMidiVoice>) => {
+      voicesMap.forEach((voice) => {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setValueAtTime(0, now);
+        } catch {}
+        for (const node of voice.stopNodes) {
+          try {
+            node.stop?.(now);
+          } catch {}
+        }
+        try {
+          voice.gain.disconnect();
+        } catch {}
+        for (const node of voice.disconnectNodes) {
+          try {
+            node.disconnect();
+          } catch {}
+        }
+      });
+      voicesMap.clear();
+    };
+
     if (targetTrackId) {
+      this.trackSustainMap.delete(targetTrackId);
+      this.pendingMidiVoices.delete(targetTrackId);
+      this.physicallyHeldMidiKeys.delete(targetTrackId);
+
       const trackVoices = this.activeMidiVoices.get(targetTrackId);
       if (trackVoices) {
-        for (const note of Array.from(trackVoices.keys())) {
-          this.playMidiNoteOff(note, targetTrackId);
-        }
-        trackVoices.clear();
+        stopAllVoicesInMap(trackVoices);
+        this.activeMidiVoices.delete(targetTrackId);
       }
     } else {
-      for (const [tId, trackVoices] of this.activeMidiVoices.entries()) {
-        for (const note of Array.from(trackVoices.keys())) {
-          this.playMidiNoteOff(note, tId);
-        }
-        trackVoices.clear();
+      this.trackSustainMap.clear();
+      this.pendingMidiVoices.clear();
+      this.physicallyHeldMidiKeys.clear();
+
+      for (const [, trackVoices] of this.activeMidiVoices.entries()) {
+        stopAllVoicesInMap(trackVoices);
       }
       this.activeMidiVoices.clear();
     }
@@ -3100,16 +3145,12 @@ export class AudioEngine {
     try { this.stop(); } catch {}
     try { this.stopSources(); } catch {}
     try { this.stopMetronome(); } catch {}
-    this.activeMidiVoices.forEach((trackVoices) => {
-      trackVoices.forEach((voice) => {
-        for (const node of voice.stopNodes) {
-          try { node.stop?.(); } catch {}
-        }
-      });
-    });
-    this.activeMidiVoices.clear();
+    try { this.allMidiNotesOff(); } catch {}
   }
 }
 
 // Singleton audio engine instance
 export const audioEngine = new AudioEngine();
+if (typeof window !== 'undefined') {
+  (window as any).audioEngine = audioEngine;
+}

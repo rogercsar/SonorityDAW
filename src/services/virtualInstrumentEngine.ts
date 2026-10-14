@@ -1117,48 +1117,72 @@ class VirtualInstrumentEngine {
 
   unloadInstrument(trackId: string): void {
     const vi = this.activeInstruments.get(trackId);
-    if (!vi) return;
-
     // Clear sustain state and held keys for this track on unload
     this.trackSustainMap.delete(trackId);
     this.pendingReleaseMap.delete(trackId);
     this.physicallyHeldKeys.delete(trackId);
 
-    try {
-      if (vi.synth) {
-        try { vi.synth.releaseAll(); } catch {}
-        try { vi.synth.disconnect(); } catch {}
-        try { vi.synth.dispose(); } catch {}
+    if (vi) {
+      try {
+        // Corta o ganho instantaneamente antes de desconectar para silêncio absoluto
+        if (vi.volumeGain) {
+          try {
+            vi.volumeGain.gain.cancelScheduledValues(0);
+            vi.volumeGain.gain.setValueAtTime(0, 0);
+            vi.volumeGain.disconnect();
+          } catch {}
+        }
+        if (vi.outputGain) {
+          try {
+            vi.outputGain.gain.cancelScheduledValues(0);
+            vi.outputGain.gain.setValueAtTime(0, 0);
+            vi.outputGain.disconnect();
+          } catch {}
+        }
+        if (vi.synth) {
+          try { vi.synth.releaseAll(); } catch {}
+          try { vi.synth.disconnect(); } catch {}
+          try { vi.synth.dispose(); } catch {}
+        }
+        if (vi.filter) {
+          try { vi.filter.disconnect(); } catch {}
+        }
+        if (vi.pannerNode) {
+          try { vi.pannerNode.disconnect(); } catch {}
+        }
+        if (vi.analyserNode) {
+          try { vi.analyserNode.disconnect(); } catch {}
+        }
+        if (vi.channel) {
+          try { vi.channel.disconnect(); } catch {}
+          try { vi.channel.dispose(); } catch {}
+        }
+        if (vi.meter) {
+          try { vi.meter.disconnect(); } catch {}
+          try { vi.meter.dispose(); } catch {}
+        }
+      } catch (err) {
+        console.warn(`[VirtualInstrumentEngine] Erro ao descarregar instrumento da faixa ${trackId}:`, err);
       }
-      if (vi.filter) {
-        try { vi.filter.disconnect(); } catch {}
-      }
-      // Nós nativos (GainNode, StereoPannerNode) — desconecta tudo de uma vez
-      if (vi.outputGain) {
-        try { vi.outputGain.disconnect(); } catch {}
-      }
-      if (vi.pannerNode) {
-        try { vi.pannerNode.disconnect(); } catch {}
-      }
-      if (vi.volumeGain) {
-        try { vi.volumeGain.disconnect(); } catch {}
-      }
-      if (vi.analyserNode) {
-        try { vi.analyserNode.disconnect(); } catch {}
-      }
-      if (vi.channel) {
-        try { vi.channel.disconnect(); } catch {}
-        try { vi.channel.dispose(); } catch {}
-      }
-      if (vi.meter) {
-        try { vi.meter.disconnect(); } catch {}
-        try { vi.meter.dispose(); } catch {}
-      }
-    } catch (err) {
-      console.warn(`[VirtualInstrumentEngine] Erro ao descarregar instrumento da faixa ${trackId}:`, err);
+      this.activeInstruments.delete(trackId);
     }
 
-    this.activeInstruments.delete(trackId);
+    // Garante que o motor nativo também encerre qualquer voz MIDI residual desta faixa
+    audioEngine.allMidiNotesOff(trackId);
+  }
+
+  /**
+   * Failsafe global: silencia uma nota em todos os sintetizadores ativos se não houver faixa alvo identificada
+   */
+  releaseNoteEverywhere(midiNote: number): void {
+    const noteName = Tone.Frequency(midiNote, 'midi').toNote();
+    this.activeInstruments.forEach((vi) => {
+      try {
+        if (vi.synth) {
+          vi.synth.triggerRelease(noteName);
+        }
+      } catch {}
+    });
   }
 
   getActiveVI(trackId: string): ActiveVI | undefined {

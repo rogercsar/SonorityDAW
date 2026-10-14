@@ -171,11 +171,6 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
                     0x80 => {
                         let note = message.get(1).copied().unwrap_or(0);
 
-                        // Disparo direto síncrono no motor nativo de áudio para latência zero (<2.6ms)
-                        if let Ok(engine) = crate::native_audio::get_native_audio_engine().lock() {
-                            engine.trigger_midi_note_off(note);
-                        }
-
                         let payload = NativeMidiMessagePayload {
                             event_type: "noteoff".to_string(),
                             device_id: dev_id.clone(),
@@ -194,15 +189,6 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
                         let note = message.get(1).copied().unwrap_or(0);
                         let velocity = message.get(2).copied().unwrap_or(0);
                         let event_type = if velocity == 0 { "noteoff" } else { "noteon" };
-
-                        // Disparo direto síncrono no motor nativo de áudio para latência zero (<2.6ms)
-                        if let Ok(engine) = crate::native_audio::get_native_audio_engine().lock() {
-                            if event_type == "noteon" {
-                                engine.trigger_midi_note_on(note, velocity);
-                            } else {
-                                engine.trigger_midi_note_off(note);
-                            }
-                        }
 
                         let payload = NativeMidiMessagePayload {
                             event_type: event_type.to_string(),

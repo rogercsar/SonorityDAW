@@ -464,27 +464,6 @@ async fn main() {
     tauri::Builder::default()
         .setup(|app| {
             native_midi::init_native_midi_monitoring(app.handle());
-
-            // Inicialização automática do motor nativo de ultra-baixa latência (128 samples / 48kHz)
-            std::thread::spawn(|| {
-                if let Ok(mut engine) = native_audio::get_native_audio_engine().lock() {
-                    let res = engine.start(native_audio::NativeAudioSettings {
-                        output_device_name: None,
-                        input_device_name: None,
-                        host_api: None,
-                        sample_rate: 48000,
-                        buffer_size: 128,
-                        direct_monitoring: false,
-                        input_gain: 1.0,
-                        master_volume: 1.0,
-                    });
-                    match res {
-                        Ok(st) => println!("[NativeAudioEngine] Motor nativo iniciado com sucesso no boot: {} (Buffer: {}, Latência: {:.2}ms)", st.active_output_device, st.buffer_size, st.latency_ms),
-                        Err(e) => eprintln!("[NativeAudioEngine] Aviso ao iniciar motor nativo no boot: {}", e),
-                    }
-                }
-            });
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
