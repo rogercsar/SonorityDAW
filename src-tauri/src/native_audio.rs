@@ -97,7 +97,7 @@ impl NativeMidiVoice {
             phase: 0.0,
             phase_increment: freq * 2.0 * std::f32::consts::PI / sample_rate,
             envelope: 1.0,
-            decay_rate: 0.9997, // decaimento acústico suave
+            decay_rate: 0.99996, // sustentação natural acústica enquanto a tecla é mantida
             is_active: true,
         }
     }
@@ -107,7 +107,7 @@ impl NativeMidiVoice {
             return 0.0;
         }
 
-        // Síntese harmônica quente e rica (senoide pura + harmônico sutil)
+        // Síntese harmônica acústica rica (fundamental + harmônicos quentes de baixa distorção)
         let sample = (self.phase.sin() + 0.35 * (self.phase * 2.0).sin() + 0.15 * (self.phase * 3.0).sin())
             * self.envelope
             * self.velocity
@@ -116,7 +116,7 @@ impl NativeMidiVoice {
         self.phase = (self.phase + self.phase_increment) % (2.0 * std::f32::consts::PI);
         self.envelope *= self.decay_rate;
 
-        if self.envelope < 0.001 {
+        if self.envelope < 0.0005 {
             self.is_active = false;
         }
 
@@ -280,8 +280,26 @@ impl NativeAudioEngine {
                 .find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))
                 .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
         } else {
-            host.default_output_device()
-                .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
+            // Prioriza interfaces dedicadas de áudio USB (Behringer UMC, Focusrite, etc.) se conectadas
+            let preferred_dev = if let Ok(devices) = host.output_devices() {
+                devices.into_iter().find(|d| {
+                    if let Ok(name) = d.name() {
+                        let lower = name.to_lowercase();
+                        lower.contains("behringer") || lower.contains("umc") || lower.contains("focusrite") || lower.contains("scarlett")
+                    } else {
+                        false
+                    }
+                })
+            } else {
+                None
+            };
+
+            if let Some(dev) = preferred_dev {
+                dev
+            } else {
+                host.default_output_device()
+                    .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
+            }
         };
 
         let out_device_name = out_device.name().unwrap_or_else(|_| "Saída Principal".to_string());

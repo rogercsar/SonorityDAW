@@ -310,10 +310,10 @@ export class AudioEngine {
         this.ctx = toneRaw;
       } else {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+        this.ctx = new AudioCtx({ latencyHint: 0, sampleRate: 48000 });
         try {
           Tone.setContext(this.ctx);
-          try { (Tone.context as any).lookAhead = 0.005; } catch {}
+          try { (Tone.context as any).lookAhead = 0.001; } catch {}
           // Desconecta o destination global de qualquer placa de som
           Tone.getDestination().disconnect();
           Tone.getDestination().volume.value = -Infinity;

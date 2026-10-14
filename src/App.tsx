@@ -284,6 +284,22 @@ export function App() {
   // Inicializa o link WebSocket com o Companion App e motor nativo de áudio
   useEffect(() => {
     companionService.initWebSocket();
+    if (isTauriDesktop()) {
+      companionService.startNativeAudio({
+        host_api: undefined,
+        output_device_name: undefined,
+        input_device_name: undefined,
+        sample_rate: 48000,
+        buffer_size: 128,
+        direct_monitoring: false,
+        input_gain: 1.0,
+        master_volume: 1.0,
+      }).then((status) => {
+        console.info(`[App.tsx] Motor Nativo de Baixa Latência Ativado: ${status.active_output_device} (${status.latency_ms}ms, Buffer ${status.buffer_size})`);
+      }).catch((e) => {
+        console.warn('[App.tsx] Falha ao iniciar motor nativo:', e);
+      });
+    }
   }, []);
 
   // ─── Startup Plugin Pre-scan (roda na primeira abertura ou ao forçar rescan) ──
