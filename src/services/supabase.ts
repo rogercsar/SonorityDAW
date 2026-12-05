@@ -39,6 +39,21 @@ export function getSupabaseStatus(): SupabaseStatus {
 
 export const isSupabaseConfigured = getSupabaseStatus().configured;
 
+// Função auxiliar para purgar tokens de autenticação expirados/inválidos do localStorage
+function purgeInvalidSupabaseStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && ((key.startsWith('sb-') && key.endsWith('-auth-token')) || key === 'supabase.auth.token')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {}
+}
+
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
   supabaseAnonKey || 'placeholder-key',
@@ -52,12 +67,22 @@ export const supabase = createClient(
 
 // Limpeza preventiva de tokens expirados ou revogados para evitar chamadas de refresh inválidas (400 Bad Request)
 if (typeof window !== 'undefined' && isSupabaseConfigured) {
-  supabase.auth.getSession().then(({ error }) => {
-    if (error) {
+  supabase.auth.getSession().then(({ data, error }) => {
+    if (error || !data?.session) {
+      purgeInvalidSupabaseStorage();
       void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     }
   }).catch(() => {
+    purgeInvalidSupabaseStorage();
     void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
   });
-}
 
+  supabase.auth.onAuthStateChange((event, session) => {
+    if ((event === 'TOKEN_REFRESHED' && !session) || event === 'SIGNED_OUT') {
+      purgeInvalidSupabaseStorage();
+      if (event === 'TOKEN_REFRESHED') {
+        void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
+    }
+  });
+}

@@ -787,7 +787,7 @@ class CompanionService {
             this.recordingResolve([]);
             this.recordingResolve = null;
           }
-        }, 2000);
+        }, 4000);
       });
     }
     return [];
@@ -798,6 +798,10 @@ class CompanionService {
    */
   isNativeRunning(): boolean {
     return Boolean(this.currentNativeStatus?.is_running);
+  }
+
+  getCurrentNativeStatus() {
+    return this.currentNativeStatus;
   }
 
   /**

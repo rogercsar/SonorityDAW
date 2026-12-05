@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { AudioTrack } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
-import { virtualInstrumentEngine } from '../../services/virtualInstrumentEngine';
 import {
   Sliders,
   Volume2,
@@ -26,7 +25,6 @@ interface MixerProps {
   onUpdateMasterVolume: (volume: number) => void;
   onUpdateTrack: (updated: AudioTrack) => void;
   onOpenPlugins: (track: AudioTrack) => void;
-  onOpenVI?: (track: AudioTrack) => void;
   onOpenMasterFX?: () => void;
   selectedTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
@@ -141,7 +139,6 @@ export const Mixer: React.FC<MixerProps> = ({
   onUpdateMasterVolume,
   onUpdateTrack,
   onOpenPlugins,
-  onOpenVI,
   onOpenMasterFX,
   selectedTrackId,
   onSelectTrack,
@@ -295,12 +292,10 @@ export const Mixer: React.FC<MixerProps> = ({
           analyser.getByteTimeDomainData(da);
           for (let i = 0; i < da.length; i++) { const v = Math.abs(da[i] - 128) / 128; if (v > rawPeak) rawPeak = v; }
         }
-        const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
         const engPeak = audioEngine.getTrackPeak(trackId);
-        const instPeak = Math.max(viPeak, engPeak);
-        if (instPeak > rawPeak) {
+        if (engPeak > rawPeak) {
           const t = tracks.find((tr) => tr.id === trackId);
-          if (!t?.isMuted) rawPeak = Math.max(rawPeak, instPeak * (t?.volume ?? 1));
+          if (!t?.isMuted) rawPeak = Math.max(rawPeak, engPeak * (t?.volume ?? 1));
         }
 
         const prev = decayMap.get(trackId) || 0;
@@ -592,7 +587,6 @@ export const Mixer: React.FC<MixerProps> = ({
               const volDb = track.isMuted ? '-∞' : (20 * Math.log10(track.volume || 0.0001)).toFixed(1);
               const isSelected = track.id === selectedTrackId;
               const isArmed = Boolean(track.isArmed);
-              const isInstrumentTrack = Boolean(track.viPresetId || track.instrument);
 
               return (
                 <div key={track.id}
@@ -648,20 +642,13 @@ export const Mixer: React.FC<MixerProps> = ({
                     </button>
                   </div>
 
-                  {/* ── FX & VI buttons ── */}
+                  {/* ── FX button ── */}
                   <div className="flex-shrink-0 flex items-center justify-between px-1.5 pb-1 gap-1">
                     <button onClick={(e) => { e.stopPropagation(); onOpenPlugins(track); }}
-                      title="FX Chain" className="flex-1 text-center text-[8px] font-bold rounded-sm cursor-pointer py-0.5 transition-colors"
+                      title="FX Chain (Backs & Mix)" className="flex-1 text-center text-[8px] font-bold rounded-sm cursor-pointer py-0.5 transition-colors"
                       style={{ background: '#1c1d24', color: '#4caf50', border: '1px solid #2a2b36' }}>
                       FX
                     </button>
-                    {isInstrumentTrack && (
-                      <button onClick={(e) => { e.stopPropagation(); onOpenVI?.(track); }}
-                        title="Virtual Instrument" className="flex-1 text-center text-[8px] font-bold rounded-sm cursor-pointer py-0.5 transition-colors"
-                        style={{ background: track.viPresetId ? '#1a273b' : '#1c1d24', color: track.viPresetId ? '#80aadd' : '#666', border: '1px solid #2a2b36' }}>
-                        VI
-                      </button>
-                    )}
                   </div>
 
                   {/* ── PAN slider row ── */}

@@ -1,19 +1,3 @@
-export type InstrumentType = 'piano' | 'bass' | 'synth' | 'pad' | 'drums' | 'organ' | 'strings' | 'guitar';
-
-export const INSTRUMENT_PRESETS: Record<
-  InstrumentType, 
-  { name: string; icon: string; category: string; description: string }
-> = {
-  piano: { name: 'Piano Acústico', icon: '🎹', category: 'Teclas', description: 'Grand Piano com harmônicos dinâmicos e ressonância natural' },
-  bass: { name: 'Baixo Elétrico', icon: '🎸', category: 'Grave', description: 'Sub bass encorpado com punch e filtro analógico' },
-  synth: { name: 'Lead Synth Analógico', icon: '⚡', category: 'Sintetizador', description: 'Dual Sawtooth com filtro passa-baixas ressonante 24dB' },
-  pad: { name: 'Lush Warm Pad', icon: '🌊', category: 'Atmosfera', description: 'Multi-osciladores estéreo com chorus e ataque suave' },
-  drums: { name: 'Bateria Eletrônica 808', icon: '🥁', category: 'Ritmo', description: 'Kit 808 mapeado em teclas MIDI (Kick C1, Snare D1, Hat F#1...)' },
-  organ: { name: 'Órgão Hammond B3', icon: '📻', category: 'Vintage', description: 'Drawbars aditivos clássicos com efeito Leslie vibrato' },
-  strings: { name: 'Cordas Orquestrais', icon: '🎻', category: 'Orquestra', description: 'Ensemble de cordas com ataque orquestral encorpado' },
-  guitar: { name: 'Guitarra / Violão Pluck', icon: '🪕', category: 'Cordas', description: 'Timbre acústico dedilhado com decaimento orgânico' },
-};
-
 export interface AudioTrack {
   id: string;
   name: string;
@@ -24,14 +8,12 @@ export interface AudioTrack {
   isSoloed: boolean;
   isArmed: boolean; // For recording
   isMonitoring?: boolean; // Monitoramento de entrada ao vivo (retorno nos fones)
-  instrument?: InstrumentType; // Instrumento virtual atribuído à faixa
-  viPresetId?: string; // ID do preset de Instrumento Virtual (Tone.js)
   musicalKey?: string; // Tonalidade definida para a faixa
   musicalScale?: 'major' | 'minor' | 'chromatic' | 'pentatonic';
   bpm?: number; // Andamento usado pelas recomendações da faixa; clips continuam no relógio do projeto
   inputDeviceId?: string; // ID da interface de áudio ou microfone
   inputChannel?: number; // Canal físico da interface (0=Input 1, 1=Input 2, 2=Input 3, 3=Input 4)
-  midiInputDeviceId?: string; // ID do dispositivo MIDI de entrada (ou 'all' para Omni)
+  midiInputDeviceId?: string; // ID do dispositivo MIDI para controle de harmonias (Modo MIDI)
   groupId?: string; // ID do grupo/pasta (ex: 'group-song-1', 'group-drums')
   groupName?: string; // Nome legível do grupo
   groupColor?: string; // Cor do grupo
@@ -117,6 +99,59 @@ export interface TrackPlugins {
     formantCorrection: boolean;
     preset?: string;
   };
+  harmonyAI?: HarmonyAIPluginSettings;
+  vocalMix?: VocalMixPluginSettings;
+}
+
+export type HarmonyScaleType =
+  | 'major'
+  | 'natural_minor'
+  | 'harmonic_minor'
+  | 'dorian'
+  | 'mixolydian'
+  | 'pentatonic_major'
+  | 'pentatonic_minor'
+  | 'chromatic';
+
+export interface HarmonyVoiceConfig {
+  enabled: boolean;
+  interval: number; // -24 to +24 semitones (diatonic degree mapped in Scale Mode)
+  formant: number;  // -15 to +15 %
+  level: number;    // 0 to 100 %
+  pan: number;      // -100 to +100 %
+  mute: boolean;
+  solo: boolean;
+}
+
+export interface HarmonyAIPluginSettings {
+  enabled: boolean;
+  harmonyMode: 'scale' | 'midi';
+  autoKey: boolean;
+  rootKey: number; // 0 (C) to 11 (B)
+  scaleType: HarmonyScaleType;
+  leadGainDb: number;     // -60 to +12 dB
+  wetOnly: boolean;       // 100% Wet (Aux/Send)
+  inputGateDb: number;    // -80 to -24 dB
+  backingsGainDb: number; // -24 to +12 dB
+  reverbMix: number;      // 0 to 100 %
+  proximity: number;      // 0 to 100 % (HPF 100-220Hz + 300Hz boxiness cut)
+  depth: number;          // 0 to 100 % (2.5kHz pocket cut + 10-25ms pre-delay)
+  silkAir: number;        // 0 to 100 % (11kHz shelf + Tape Saturation + Juno-106 Chorus)
+  glue: number;           // 0 to 100 % (Log-dB Glue Compressor + Auto Makeup)
+  humanize: number;       // 0 to 100 % (Micro-delay + organic detune)
+  activePreset: number;   // -1 = Custom, 0..4 = Studio Presets
+  voices: [HarmonyVoiceConfig, HarmonyVoiceConfig, HarmonyVoiceConfig, HarmonyVoiceConfig];
+}
+
+export interface VocalMixPluginSettings {
+  enabled: boolean;
+  proximity: number;    // 0 to 100 % (HPF 100-220Hz + 300Hz boxiness cut)
+  depth: number;        // 0 to 100 % (2.5kHz pocket cut + 10-25ms pre-delay)
+  silkAir: number;      // 0 to 100 % (11kHz shelf + Asymmetric Tape + Juno-106 BBD Chorus)
+  glue: number;         // 0 to 100 % (LA-2A style Log-dB Soft-Knee Compressor)
+  deEsserAmount: number;// 0 to 100 % (7kHz BPF sidechain -> 6kHz dynamic shelf)
+  inputGateDb: number;  // -80 to -24 dB
+  outputLimiter: boolean;
 }
 
 export interface TrackGroup {

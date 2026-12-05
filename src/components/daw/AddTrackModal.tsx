@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Mic, Piano, Drum, Activity, X, Plus, FolderPlus, Folder, Layers, Film } from 'lucide-react';
+import { Mic, Users, Guitar, Activity, X, Plus, FolderPlus, Folder, Layers, Film } from 'lucide-react';
+
+export type TrackPresetType = 'audio' | 'backs' | 'guitar' | 'bass';
 
 export interface AddTrackModalProps {
   isOpen: boolean;
@@ -12,7 +14,7 @@ export interface AddTrackModalProps {
   onOpenImportVideo?: () => void;
   onAddTrack: (trackConfig: {
     name: string;
-    type: 'audio' | 'midi' | 'drums' | 'bass';
+    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
     color: string;
     groupId?: string;
     groupName?: string;
@@ -26,7 +28,7 @@ export interface AddTrackModalProps {
     targetTrackIds?: string[];
     initialTrack?: {
       name: string;
-      type: 'audio' | 'midi' | 'drums' | 'bass';
+      type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
       color: string;
     };
   }) => void;
@@ -35,35 +37,35 @@ export interface AddTrackModalProps {
 const TRACK_TYPES = [
   {
     id: 'audio' as const,
-    title: 'Faixa de Áudio / Voz',
-    desc: 'Gravação por microfone, instrumentos e importação de loops .wav/.mp3',
+    title: 'Faixa de Voz / Áudio',
+    desc: 'Captação por microfone e interface com Vocal Mix Strip nativo',
     icon: Mic,
     defaultColor: '#6366f1',
-    defaultName: 'Áudio Vocal',
+    defaultName: 'Voz Principal',
   },
   {
-    id: 'midi' as const,
-    title: 'Faixa de Sintetizador MIDI',
-    desc: 'Teclado USB/Bluetooth com sintetizador polifônico analógico',
-    icon: Piano,
+    id: 'backs' as const,
+    title: 'Backing Vocals (Harmony AI)',
+    desc: 'Criação nativa de até 4 vozes de backing em tempo real por escala ou MIDI',
+    icon: Users,
+    defaultColor: '#ec4899',
+    defaultName: 'Backing Vocals AI',
+  },
+  {
+    id: 'guitar' as const,
+    title: 'Instrumento / Violão / Guitarra',
+    desc: 'Entrada de linha ou microfone da interface com EQ e compressão musical',
+    icon: Guitar,
     defaultColor: '#06b6d4',
-    defaultName: 'Synth Lead MIDI',
-  },
-  {
-    id: 'drums' as const,
-    title: 'Faixa de Bateria & Beats',
-    desc: 'Otimizada para transientes rápidos, kick 808 e percussão',
-    icon: Drum,
-    defaultColor: '#f43f5e',
-    defaultName: 'Drums 808 Beat',
+    defaultName: 'Guitarra / Violão',
   },
   {
     id: 'bass' as const,
-    title: 'Faixa de Baixo & Sub',
-    desc: 'Graves consistentes e compressão de baixa frequência',
+    title: 'Baixo / Linha / Bateria',
+    desc: 'Graves consistentes e transientes definidos para captação via interface',
     icon: Activity,
     defaultColor: '#8b5cf6',
-    defaultName: 'Bassline Groove',
+    defaultName: 'Baixo / Percussão',
   },
 ];
 
@@ -116,8 +118,8 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   const [modalMode, setModalMode] = useState<'track' | 'group'>('track');
 
   // Track Mode State
-  const [selectedType, setSelectedType] = useState<'audio' | 'midi' | 'drums' | 'bass'>('audio');
-  const [trackName, setTrackName] = useState('Áudio Vocal');
+  const [selectedType, setSelectedType] = useState<TrackPresetType>('audio');
+  const [trackName, setTrackName] = useState('Voz Principal');
   const [selectedColor, setSelectedColor] = useState('#6366f1');
   const [trackCount, setTrackCount] = useState<number>(1);
 
@@ -130,7 +132,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
   const [groupName, setGroupName] = useState('');
   const [groupColor, setGroupColor] = useState('#8b5cf6');
   const [groupAction, setGroupAction] = useState<'selectedTracks' | 'newTrack' | 'emptyGroup'>('newTrack');
-  const [initialTrackType, setInitialTrackType] = useState<'audio' | 'midi' | 'drums' | 'bass'>('audio');
+  const [initialTrackType, setInitialTrackType] = useState<TrackPresetType>('audio');
   const [initialTrackName, setInitialTrackName] = useState('Faixa 1');
 
   // Sync state when opened

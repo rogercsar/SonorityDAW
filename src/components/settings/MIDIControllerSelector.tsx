@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useMIDI } from '../../hooks/useMIDI';
 import { Piano, Radio, AlertTriangle, Activity, RefreshCw, Volume2 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
-import { virtualInstrumentEngine } from '../../services/virtualInstrumentEngine';
 
 interface MIDIControllerSelectorProps {
   onNoteOn?: (note: number, velocity: number) => void;
@@ -37,19 +36,11 @@ export const MIDIControllerSelector: React.FC<MIDIControllerSelectorProps> = ({
       audioEngine.init();
       audioEngine.resume();
       const targetId = selectedTrackId || 'preview_synth';
-      if (virtualInstrumentEngine.hasInstrument(targetId)) {
-        virtualInstrumentEngine.triggerMidiNoteOn(targetId, 60, 110);
-        setTimeout(() => {
-          virtualInstrumentEngine.triggerMidiNoteOff(targetId, 60);
-          setIsPlayingTest(false);
-        }, 500);
-      } else {
-        audioEngine.playMidiNoteOn(60, 110, targetId, 'synth');
-        setTimeout(() => {
-          audioEngine.playMidiNoteOff(60, targetId);
-          setIsPlayingTest(false);
-        }, 500);
-      }
+      audioEngine.sendHarmonyMidiNoteOn(targetId, 60, 110);
+      setTimeout(() => {
+        audioEngine.sendHarmonyMidiNoteOff(targetId, 60);
+        setIsPlayingTest(false);
+      }, 500);
     } catch {
       setIsPlayingTest(false);
     }

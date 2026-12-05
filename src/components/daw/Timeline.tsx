@@ -4,14 +4,14 @@ import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
 import { AudioClipControls } from './AudioClipControls';
-import { 
-  Plus, 
-  Scissors, 
-  Trash2, 
-  Upload, 
-  ZoomIn, 
-  ZoomOut, 
-  Magnet, 
+import {
+  Plus,
+  Scissors,
+  Trash2,
+  Upload,
+  ZoomIn,
+  ZoomOut,
+  Magnet,
   Anchor,
   Undo2,
   Redo2,
@@ -82,7 +82,7 @@ interface TimelineProps {
   onDuplicateTrack: (track: AudioTrack) => void;
   onAddTrackWithPreset: (config: {
     name: string;
-    type: 'audio' | 'midi' | 'drums' | 'bass';
+    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
     color: string;
     count?: number;
     groupId?: string;
@@ -94,7 +94,6 @@ interface TimelineProps {
   onReorderTracks: (reorderedIds: string[]) => void;
   onSeek: (time: number) => void;
   onOpenPlugins: (track: AudioTrack) => void;
-  onOpenVI?: (track: AudioTrack) => void;
   onToggleShortcuts?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -190,7 +189,6 @@ export const Timeline: React.FC<TimelineProps> = ({
   onReorderTracks,
   onSeek,
   onOpenPlugins,
-  onOpenVI,
   onToggleShortcuts,
   onUndo,
   onRedo,
@@ -306,10 +304,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     const count = activeMarkers.length + 1;
     const defaultSection =
       count === 1 ? 'Intro' :
-      count === 2 ? 'Verso' :
-      count === 3 ? 'Refrão' :
-      count === 4 ? 'Ponte' :
-      count === 5 ? 'Solo' : `Seção ${count}`;
+        count === 2 ? 'Verso' :
+          count === 3 ? 'Refrão' :
+            count === 4 ? 'Ponte' :
+              count === 5 ? 'Solo' : `Seção ${count}`;
 
     showPrompt(
       'Adicionar Marcador de Seção',
@@ -334,10 +332,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     const count = activeMarkers.length + 1;
     const defaultSection =
       count === 1 ? 'Intro' :
-      count === 2 ? 'Verso' :
-      count === 3 ? 'Refrão' :
-      count === 4 ? 'Ponte' :
-      count === 5 ? 'Solo' : `Seção ${count}`;
+        count === 2 ? 'Verso' :
+          count === 3 ? 'Refrão' :
+            count === 4 ? 'Ponte' :
+              count === 5 ? 'Solo' : `Seção ${count}`;
 
     showPrompt(
       'Adicionar Marcador de Seção',
@@ -1029,7 +1027,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     const target = e.currentTarget as HTMLElement;
     try {
       target.setPointerCapture(e.pointerId);
-    } catch {}
+    } catch { }
 
     const onPointerMove = (moveEv: PointerEvent) => {
       const el = document.elementFromPoint(moveEv.clientX, moveEv.clientY);
@@ -1047,7 +1045,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       target.removeEventListener('pointerup', onPointerUp);
       try {
         target.releasePointerCapture(upEv.pointerId);
-      } catch {}
+      } catch { }
 
       const el = document.elementFromPoint(upEv.clientX, upEv.clientY);
       const row = el?.closest('[data-track-id]');
@@ -2108,33 +2106,33 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-function sliceAudioBuffer(
-  buffer: AudioBuffer,
-  startOffsetSec: number,
-  durationSec: number
-): AudioBuffer {
-  const sampleRate = buffer.sampleRate;
-  const numChannels = buffer.numberOfChannels;
-  const startSample = Math.max(0, Math.floor(startOffsetSec * sampleRate));
-  const maxAvailable = Math.max(0, buffer.length - startSample);
-  const requestedSamples = Math.floor(durationSec * sampleRate);
-  const sampleCount = Math.max(1, Math.min(requestedSamples, maxAvailable));
+  function sliceAudioBuffer(
+    buffer: AudioBuffer,
+    startOffsetSec: number,
+    durationSec: number
+  ): AudioBuffer {
+    const sampleRate = buffer.sampleRate;
+    const numChannels = buffer.numberOfChannels;
+    const startSample = Math.max(0, Math.floor(startOffsetSec * sampleRate));
+    const maxAvailable = Math.max(0, buffer.length - startSample);
+    const requestedSamples = Math.floor(durationSec * sampleRate);
+    const sampleCount = Math.max(1, Math.min(requestedSamples, maxAvailable));
 
-  const offlineCtx = new (window.OfflineAudioContext || (window as any).webkitOfflineAudioContext)(
-    numChannels,
-    sampleCount,
-    sampleRate
-  );
-  const newBuffer = offlineCtx.createBuffer(numChannels, sampleCount, sampleRate);
+    const offlineCtx = new (window.OfflineAudioContext || (window as any).webkitOfflineAudioContext)(
+      numChannels,
+      sampleCount,
+      sampleRate
+    );
+    const newBuffer = offlineCtx.createBuffer(numChannels, sampleCount, sampleRate);
 
-  for (let ch = 0; ch < numChannels; ch++) {
-    const src = buffer.getChannelData(ch);
-    const dest = newBuffer.getChannelData(ch);
-    dest.set(src.subarray(startSample, startSample + sampleCount));
+    for (let ch = 0; ch < numChannels; ch++) {
+      const src = buffer.getChannelData(ch);
+      const dest = newBuffer.getChannelData(ch);
+      dest.set(src.subarray(startSample, startSample + sampleCount));
+    }
+
+    return newBuffer;
   }
-
-  return newBuffer;
-}
 
   // --- Tool: Split Clip at Playhead ---
   const handleSplitClip = () => {
@@ -2870,9 +2868,8 @@ function sliceAudioBuffer(
                         setIsMetronomeMuted(next);
                         audioEngine.setMetronomeMute(next);
                       }}
-                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
-                        isMetronomeMuted ? 'bg-rose-600 text-white border-rose-500 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
-                      }`}
+                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${isMetronomeMuted ? 'bg-rose-600 text-white border-rose-500 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                        }`}
                       title="Mute do Metrônomo"
                     >M</button>
                     <button
@@ -2881,9 +2878,8 @@ function sliceAudioBuffer(
                         setIsMetronomeSoloed(next);
                         audioEngine.setMetronomeSolo(next);
                       }}
-                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${
-                        isMetronomeSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
-                      }`}
+                      className={`w-5 h-5 flex items-center justify-center rounded text-[8px] font-black border transition-all ${isMetronomeSoloed ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-sm' : 'bg-zinc-800 text-zinc-400 hover:text-white border-zinc-700/60'
+                        }`}
                       title="Solo do Metrônomo"
                     >S</button>
                     <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase tracking-widest font-black">
@@ -3081,9 +3077,8 @@ function sliceAudioBuffer(
                   <div
                     data-track-id={track.id}
                     style={{ height: `${h}px` }}
-                    className={`track-header-item relative flex flex-col justify-between transition-all ${
-                      dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
-                    }`}
+                    className={`track-header-item relative flex flex-col justify-between transition-all ${dragOverTrackId === track.id ? 'ring-2 ring-inset ring-indigo-400' : ''
+                      }`}
                     onDragOver={(e) => handleTrackDragOver(e, track.id)}
                     onDrop={(e) => handleTrackDrop(e, track.id)}
                     onDragEnd={handleTrackDragEnd}
@@ -3099,7 +3094,7 @@ function sliceAudioBuffer(
                     {dragOverTrackId === track.id && (
                       <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-400 z-10 pointer-events-none" />
                     )}
-                    <div className="w-full h-full min-h-0 overflow-hidden">
+                    <div className="w-full h-full min-h-0 overflow-hidden relative z-20 pointer-events-auto">
                       <TrackHeader
                         track={track}
                         trackIndex={tracks.findIndex(t => t.id === track.id) + 1}
@@ -3110,7 +3105,6 @@ function sliceAudioBuffer(
                         onUpdateTrack={onUpdateTrack}
                         onDeleteTrack={onDeleteTrack}
                         onOpenPlugins={onOpenPlugins}
-                        onOpenVI={onOpenVI}
                         onContextMenu={handleOpenContextMenu}
                         onDragStart={handleTrackDragStart}
                         onPointerReorderStart={handleTrackPointerDown}
@@ -3120,7 +3114,7 @@ function sliceAudioBuffer(
                         onToggleTakes={() => toggleTakeLanes(track.id)}
                       />
                     </div>
-                    {/* Track Height Resize Handle (específico para esta faixa) */}
+                    {/* Track Height Resize Handle (específico para esta faixa no cabeçalho) */}
                     <div
                       onMouseDown={(e) => handleTrackResizeMouseDown(e, track.id)}
                       onDoubleClick={() => setTrackHeights((prev) => {
@@ -3128,7 +3122,7 @@ function sliceAudioBuffer(
                         delete next[track.id];
                         return next;
                       })}
-                      className="absolute -bottom-1 left-0 right-0 h-2 cursor-row-resize flex items-center justify-center transition-colors group z-20 hover:bg-indigo-500/40"
+                      className="absolute -bottom-[3px] left-0 right-0 h-[6px] cursor-row-resize flex items-center justify-center transition-colors group z-10 hover:bg-indigo-500/40 pointer-events-auto"
                       title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
                     >
                       <div className="w-10 h-0.5 rounded-full bg-transparent group-hover:bg-indigo-400 transition-colors" />
@@ -3508,227 +3502,236 @@ function sliceAudioBuffer(
                 <React.Fragment key={track.id}>
                   <div
                     onClick={(e) => handleTrackClick(e, track.id)}
-                  onContextMenu={(e) => {
-                    if (hasDraggedMarqueeRef.current) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      return;
-                    }
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleOpenContextMenu(e, track);
-                  }}
-                  data-track-id={track.id}
-                  className={`track-row-item border-b relative transition-all duration-150 ${
-                    isTrackSelected
-                      ? 'border-zinc-700/80'
-                      : 'border-zinc-800/60 hover:bg-zinc-900/10'
-                  }`}
-                  style={{
-                    height: `${h}px`,
-                    backgroundColor: isTrackSelected ? `${track.color}14` : undefined,
-                  }}
-                >
-                  {/* Selected Track subtle left accent indicator stripe */}
-                  {isTrackSelected && (
-                    <div
-                      className="absolute left-0 top-0 bottom-0 w-1 pointer-events-none z-10"
-                      style={{ backgroundColor: track.color }}
-                    />
-                  )}
-
-                  {/* Audio Upload Drop/Click Overlay if track has no clips */}
-                  {track.clips.length === 0 && !(isRecording && track.isArmed) && (
-                    <button
-                      onClick={() => triggerAudioUpload(track.id)}
-                      onContextMenu={(e) => {
+                    onContextMenu={(e) => {
+                      if (hasDraggedMarqueeRef.current) {
                         e.preventDefault();
                         e.stopPropagation();
-                        handleOpenContextMenu(e, track);
-                      }}
-                      className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
-                    >
-                      <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
-                      <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
-                    </button>
-                  )}
-
-                  {/* Audio Clips */}
-                  {track.clips.map((clip) => {
-                    const clipLeft = clip.startTime * pixelsPerSecond;
-                    const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
-                    const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
-
-                    return (
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleOpenContextMenu(e, track);
+                    }}
+                    data-track-id={track.id}
+                    className={`track-row-item border-b relative transition-all duration-150 ${isTrackSelected
+                        ? 'border-zinc-700/80'
+                        : 'border-zinc-800/60 hover:bg-zinc-900/10'
+                      }`}
+                    style={{
+                      height: `${h}px`,
+                      backgroundColor: isTrackSelected ? `${track.color}14` : undefined,
+                    }}
+                  >
+                    {/* Selected Track subtle left accent indicator stripe */}
+                    {isTrackSelected && (
                       <div
-                        key={clip.id}
-                        data-clip-id={clip.id}
-                        onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
+                        className="absolute left-0 top-0 bottom-0 w-1 pointer-events-none z-10"
+                        style={{ backgroundColor: track.color }}
+                      />
+                    )}
+
+                    {/* Track Height Resize Handle (Timeline lane) */}
+                    <div
+                      onMouseDown={(e) => handleTrackResizeMouseDown(e, track.id)}
+                      onDoubleClick={() => setTrackHeights((prev) => {
+                        const next = { ...prev };
+                        delete next[track.id];
+                        return next;
+                      })}
+                      className="absolute -bottom-[3px] left-0 right-0 h-[6px] cursor-row-resize z-20 hover:bg-indigo-500/40 group transition-colors"
+                      title={`Arraste para ajustar altura DESTA faixa (${h}px) — duplo clique para restaurar`}
+                    />
+
+                    {/* Audio Upload Drop/Click Overlay if track has no clips */}
+                    {track.clips.length === 0 && !(isRecording && track.isArmed) && (
+                      <button
+                        onClick={() => triggerAudioUpload(track.id)}
                         onContextMenu={(e) => {
-                          if (hasDraggedMarqueeRef.current) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            return;
-                          }
                           e.preventDefault();
                           e.stopPropagation();
                           handleOpenContextMenu(e, track);
                         }}
-                        className={`audio-clip-block group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing border border-zinc-800/80 bg-zinc-900/50 backdrop-blur-sm shadow-md transition-all duration-150 select-none flex flex-col justify-between ${
-                          isClipSelected
-                            ? 'ring-2 ring-indigo-400 border-indigo-400 shadow-xl brightness-110 z-20'
-                            : 'hover:border-zinc-700/80 hover:shadow-lg'
-                        }`}
-                        style={{
-                          left: `${clipLeft}px`,
-                          width: `${clipWidth}px`,
-                          background: `linear-gradient(180deg, ${track.color}14 0%, rgba(24, 24, 27, 0.65) 100%)`,
-                        }}
+                        className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
                       >
-                        {/* ── Borda Superior Fina e Nítida ── */}
-                        <div
-                          className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-white/10"
-                        />
+                        <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
+                        <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
+                      </button>
+                    )}
 
-                        {/* ── Alças de Seleção / Manipulação Orgânicas Arredondadas ── */}
-                        {/* Alça Esquerda */}
-                        <div
-                          className="absolute left-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
-                          title="Alça de início da faixa"
-                        >
-                          <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
-                        </div>
-
-                        {/* Alça Direita */}
-                        <div
-                          className="absolute right-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
-                          title="Alça de fim da faixa"
-                        >
-                          <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
-                        </div>
-
-                        {/* ── Barra de Título do Clip (Ableton Live Style: Monoespaçada e Minúscula) ── */}
-                        <div
-                          className="h-4.5 px-2 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/70 select-none z-10 transition-colors flex-shrink-0"
-                          style={{
-                            backdropFilter: 'blur(8px)',
-                          }}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0 flex-1 pr-1">
-                            <span
-                              className="w-1.5 h-1.5 rounded-full flex-shrink-0 opacity-80"
-                              style={{ backgroundColor: track.color }}
-                            />
-                            <span className="truncate font-mono text-[10px] text-zinc-400 lowercase group-hover:text-zinc-200 transition-colors">
-                              {clip.name.toLowerCase()}
-                            </span>
-                          </div>
-                          <span className="font-mono text-[9px] text-zinc-500 flex-shrink-0 px-1">
-                            {clip.duration.toFixed(1)}s
-                          </span>
-                        </div>
-
-                        {/* ── Waveform Canvas Area com Padding Interno Sutil ── */}
-                        <div className="flex-1 min-h-0 flex items-center justify-center px-1.5 py-0.5 relative">
-                          <WaveformViewer
-                            peaks={clip.peaks}
-                            audioBuffer={clip.audioBuffer}
-                            offset={clip.offset ?? 0}
-                            duration={clip.duration}
-                            color={track.color}
-                            width={Math.max(20, clipWidth - 12)}
-                            height={waveformHeight}
-                          />
-                          {/* ── Alças e Curvas Arrastáveis de Fade In / Fade Out ── */}
-                          <AudioClipControls
-                            clip={clip}
-                            trackId={track.id}
-                            pixelsPerSecond={pixelsPerSecond}
-                            height={waveformHeight}
-                            clipWidth={clipWidth}
-                            onUpdateClipFades={(clipId, fadeIn, fadeOut) =>
-                              handleUpdateClipFades(track.id, clipId, fadeIn, fadeOut)
-                            }
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* Real-time Live Audio Recording Visualizer Clip */}
-                  {isRecording && track.isArmed && (
-                    <LiveRecordingClip
-                      track={track}
-                      recordingStartTime={recordingStartTime ?? currentTime}
-                      pixelsPerSecond={pixelsPerSecond}
-                      height={h}
-                    />
-                  )}
-                </div>
-
-                {/* Secondary Take Lanes (Histórico de Gravações Visuais) */}
-                {expandedTakeTrackIds.has(track.id) && track.takes?.map((takeClips, takeIdx) => (
-                  <div
-                    key={`take-lane-${track.id}-${takeIdx}`}
-                    style={{ height: '36px', width: `${timelineWidth}px` }}
-                    className="bg-zinc-950/40 border-t border-dashed border-zinc-900/60 p-1 relative select-none flex items-center overflow-hidden"
-                  >
-                    {takeClips.map((clip) => {
+                    {/* Audio Clips */}
+                    {track.clips.map((clip) => {
                       const clipLeft = clip.startTime * pixelsPerSecond;
                       const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
                       const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
+
                       return (
                         <div
                           key={clip.id}
                           data-clip-id={clip.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (e.ctrlKey || e.metaKey) {
-                              setSelectedClipIds((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(clip.id)) next.delete(clip.id);
-                                else next.add(clip.id);
-                                return next;
-                              });
-                            } else {
-                              setSelectedClipIds(new Set([clip.id]));
+                          onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
+                          onContextMenu={(e) => {
+                            if (hasDraggedMarqueeRef.current) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              return;
                             }
-                            setSelectedClipId(clip.id);
-                            onSelectTrack(track.id);
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenContextMenu(e, track);
                           }}
-                          className={`audio-clip-block group absolute top-1 bottom-1 rounded border border-zinc-850 bg-zinc-900/70 px-2 flex items-center justify-between cursor-pointer transition-all shadow-xs ${
-                            isClipSelected ? 'border-indigo-400 ring-2 ring-indigo-400 bg-zinc-800 text-white z-20 brightness-110' : 'hover:border-zinc-700 text-zinc-300'
-                          }`}
+                          className={`audio-clip-block group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-grab active:cursor-grabbing border border-zinc-800/80 bg-zinc-900/50 backdrop-blur-sm shadow-md transition-all duration-150 select-none flex flex-col justify-between ${isClipSelected
+                              ? 'ring-2 ring-indigo-400 border-indigo-400 shadow-xl brightness-110 z-20'
+                              : 'hover:border-zinc-700/80 hover:shadow-lg'
+                            }`}
                           style={{
                             left: `${clipLeft}px`,
                             width: `${clipWidth}px`,
+                            background: `linear-gradient(180deg, ${track.color}14 0%, rgba(24, 24, 27, 0.65) 100%)`,
                           }}
-                          title={`${clip.name} (${clip.duration.toFixed(1)}s) - Clique para selecionar | Cortar (C)`}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
-                            <span className="text-[8px] font-mono text-zinc-400 group-hover:text-zinc-200 truncate">
-                              {clip.name}
+                          {/* ── Borda Superior Fina e Nítida ── */}
+                          <div
+                            className="absolute top-0 left-0 right-0 h-px pointer-events-none z-30 bg-white/10"
+                          />
+
+                          {/* ── Alças de Seleção / Manipulação Orgânicas Arredondadas ── */}
+                          {/* Alça Esquerda */}
+                          <div
+                            className="absolute left-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                            title="Alça de início da faixa"
+                          >
+                            <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
+                          </div>
+
+                          {/* Alça Direita */}
+                          <div
+                            className="absolute right-1 top-1/2 -translate-y-1/2 w-1.5 h-6 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-all z-30 cursor-ew-resize opacity-60 group-hover:opacity-100 flex items-center justify-center pointer-events-none"
+                            title="Alça de fim da faixa"
+                          >
+                            <div className="w-0.5 h-2.5 rounded-full bg-white/80" />
+                          </div>
+
+                          {/* ── Barra de Título do Clip (Ableton Live Style: Monoespaçada e Minúscula) ── */}
+                          <div
+                            className="h-4.5 px-2 flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/70 select-none z-10 transition-colors flex-shrink-0"
+                            style={{
+                              backdropFilter: 'blur(8px)',
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1 pr-1">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full flex-shrink-0 opacity-80"
+                                style={{ backgroundColor: track.color }}
+                              />
+                              <span className="truncate font-mono text-[10px] text-zinc-400 lowercase group-hover:text-zinc-200 transition-colors">
+                                {clip.name.toLowerCase()}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[9px] text-zinc-500 flex-shrink-0 px-1">
+                              {clip.duration.toFixed(1)}s
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handlePromoteTakeClip(track.id, takeIdx, clip);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[8px] font-mono uppercase tracking-wider flex items-center gap-1 transition-all shadow-sm cursor-pointer ml-1"
-                            title="Promover este trecho gravado para a linha principal de áudio"
-                          >
-                            Promover
-                          </button>
+                          {/* ── Waveform Canvas Area com Padding Interno Sutil ── */}
+                          <div className="flex-1 min-h-0 flex items-center justify-center px-1.5 py-0.5 relative">
+                            <WaveformViewer
+                              peaks={clip.peaks}
+                              audioBuffer={clip.audioBuffer}
+                              offset={clip.offset ?? 0}
+                              duration={clip.duration}
+                              color={track.color}
+                              width={Math.max(20, clipWidth - 12)}
+                              height={waveformHeight}
+                            />
+                            {/* ── Alças e Curvas Arrastáveis de Fade In / Fade Out ── */}
+                            <AudioClipControls
+                              clip={clip}
+                              trackId={track.id}
+                              pixelsPerSecond={pixelsPerSecond}
+                              height={waveformHeight}
+                              clipWidth={clipWidth}
+                              onUpdateClipFades={(clipId, fadeIn, fadeOut) =>
+                                handleUpdateClipFades(track.id, clipId, fadeIn, fadeOut)
+                              }
+                            />
+                          </div>
                         </div>
                       );
                     })}
+
+                    {/* Real-time Live Audio Recording Visualizer Clip */}
+                    {isRecording && track.isArmed && (
+                      <LiveRecordingClip
+                        track={track}
+                        recordingStartTime={recordingStartTime ?? currentTime}
+                        pixelsPerSecond={pixelsPerSecond}
+                        height={h}
+                      />
+                    )}
                   </div>
-                ))}
-              </React.Fragment>
-            );
+
+                  {/* Secondary Take Lanes (Histórico de Gravações Visuais) */}
+                  {expandedTakeTrackIds.has(track.id) && track.takes?.map((takeClips, takeIdx) => (
+                    <div
+                      key={`take-lane-${track.id}-${takeIdx}`}
+                      style={{ height: '36px', width: `${timelineWidth}px` }}
+                      className="bg-zinc-950/40 border-t border-dashed border-zinc-900/60 p-1 relative select-none flex items-center overflow-hidden"
+                    >
+                      {takeClips.map((clip) => {
+                        const clipLeft = clip.startTime * pixelsPerSecond;
+                        const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
+                        const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
+                        return (
+                          <div
+                            key={clip.id}
+                            data-clip-id={clip.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (e.ctrlKey || e.metaKey) {
+                                setSelectedClipIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(clip.id)) next.delete(clip.id);
+                                  else next.add(clip.id);
+                                  return next;
+                                });
+                              } else {
+                                setSelectedClipIds(new Set([clip.id]));
+                              }
+                              setSelectedClipId(clip.id);
+                              onSelectTrack(track.id);
+                            }}
+                            className={`audio-clip-block group absolute top-1 bottom-1 rounded border border-zinc-850 bg-zinc-900/70 px-2 flex items-center justify-between cursor-pointer transition-all shadow-xs ${isClipSelected ? 'border-indigo-400 ring-2 ring-indigo-400 bg-zinc-800 text-white z-20 brightness-110' : 'hover:border-zinc-700 text-zinc-300'
+                              }`}
+                            style={{
+                              left: `${clipLeft}px`,
+                              width: `${clipWidth}px`,
+                            }}
+                            title={`${clip.name} (${clip.duration.toFixed(1)}s) - Clique para selecionar | Cortar (C)`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+                              <span className="text-[8px] font-mono text-zinc-400 group-hover:text-zinc-200 truncate">
+                                {clip.name}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePromoteTakeClip(track.id, takeIdx, clip);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[8px] font-mono uppercase tracking-wider flex items-center gap-1 transition-all shadow-sm cursor-pointer ml-1"
+                              title="Promover este trecho gravado para a linha principal de áudio"
+                            >
+                              Promover
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </React.Fragment>
+              );
             })}
             {/* Exactly 1 empty track lane slot after the last track */}
             {tracks.length > 0 && (
@@ -4063,11 +4066,10 @@ function sliceAudioBuffer(
                         key={c}
                         type="button"
                         onClick={() => setEditGroupColor(c)}
-                        className={`h-9 rounded-xl flex items-center justify-center transition-all ${
-                          isSelected
+                        className={`h-9 rounded-xl flex items-center justify-center transition-all ${isSelected
                             ? 'ring-2 ring-white scale-105 shadow-lg'
                             : 'hover:scale-105 opacity-80 hover:opacity-100'
-                        }`}
+                          }`}
                         style={{ backgroundColor: c }}
                         title={c}
                       >

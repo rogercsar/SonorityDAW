@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
-import { virtualInstrumentEngine } from '../services/virtualInstrumentEngine';
 
 /**
  * useTrackVolume
@@ -61,7 +60,7 @@ export function useTrackVolume(
       if (livePeak > rawPeak) rawPeak = livePeak;
 
       // ── Source 1: Input Monitor Analyser (Microphone / Real-Time Input when armed) ──
-      // Monitora o sinal físico da interface em Float32 de alta resolução (captura sinais sutis sem perda de quantização)
+      // Monitora o sinal físico da interface em Float32 de alta resolução com remoção de DC Offset
       const inputAnalyser = audioEngine.getTrackInputAnalyser(trackId);
       if (inputAnalyser) {
         const binCount = inputAnalyser.frequencyBinCount;
@@ -69,17 +68,18 @@ export function useTrackVolume(
           floatDataArray = new Float32Array(binCount);
         }
         inputAnalyser.getFloatTimeDomainData(floatDataArray);
+        let sum = 0;
         for (let i = 0; i < binCount; i++) {
-          const v = Math.abs(floatDataArray[i]);
+          sum += floatDataArray[i];
+        }
+        const dcOffset = sum / binCount;
+        for (let i = 0; i < binCount; i++) {
+          const v = Math.abs(floatDataArray[i] - dcOffset);
           if (v > rawPeak) rawPeak = v;
         }
       }
 
-      // ── Source 2: Virtual Instrument Engine (Tone.js synths / Live MIDI) ─────────────
-      const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
-      if (viPeak > rawPeak) rawPeak = viPeak;
-
-      // ── Source 3: Web Audio AnalyserNode (audio clips, playback, and live synths) ──
+      // ── Source 2: Web Audio AnalyserNode (audio clips, playback, and live FX) ──
       const analyser = audioEngine.getTrackAnalyser(trackId);
       if (analyser) {
         const binCount = analyser.frequencyBinCount;
@@ -93,16 +93,16 @@ export function useTrackVolume(
         }
       }
 
-      // ── Mapeamento Logarítmico dBFS Profissional (-72 dBFS a 0 dBFS) ──
-      // Converte a amplitude linear (0..1) em escala perceptual de estúdio idêntica a DAWs de mercado
+      // ── Mapeamento Logarítmico dBFS Profissional (-60 dBFS a 0 dBFS) ──
+      // Ruído estático de pré-amps/cabos abaixo de -60 dBFS (0.001) repousa em 0%
       let targetLevel = 0;
-      if (rawPeak > 0.0001) {
-        const db = 20 * Math.log10(rawPeak); // -72 a 0 dBFS
-        targetLevel = Math.max(0, Math.min(100, ((db + 72) / 72) * 100));
+      if (rawPeak > 0.001) {
+        const db = 20 * Math.log10(rawPeak); // -60 a 0 dBFS
+        targetLevel = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
       }
 
-      // ── Smooth Decay (coefficient 0.85 ≈ ~83ms half-life @ 60fps) ──────────
-      const DECAY = 0.85;
+      // ── Smooth Decay (coefficient 0.78 ≈ ~55ms half-life @ 60fps) ──────────
+      const DECAY = 0.78;
       const newLevel = targetLevel > 0
         ? Math.max(targetLevel, levelRef.current * DECAY)
         : levelRef.current * DECAY;

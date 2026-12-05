@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { midiService, MIDIDeviceInfo } from '../services/midiService';
-import { virtualInstrumentEngine } from '../services/virtualInstrumentEngine';
 import { audioEngine } from '../services/audioEngine';
 import { AudioTrack } from '../types/daw';
 
@@ -110,7 +109,6 @@ export function useMIDI(
     if (prevId && prevId !== selectedTrackId) {
       const prevTrack = tracksRef.current?.find((t) => t.id === prevId);
       if (prevTrack && !prevTrack.isArmed) {
-        virtualInstrumentEngine.allMidiNotesOff(prevId);
         audioEngine.allMidiNotesOff(prevId);
       }
     }
@@ -139,17 +137,9 @@ export function useMIDI(
       if (onNoteOnRef.current) {
         onNoteOnRef.current(note, velocity, deviceId);
       } else {
-        // Fallback: quando usado em modais ou sem callback customizado,
-        // garante feedback sonoro imediato na trilha selecionada ou sintetizador de preview
         const targetId = selectedTrackIdRef.current || 'preview_track';
         try {
-          audioEngine.init();
-          audioEngine.resume();
-          if (virtualInstrumentEngine.hasInstrument(targetId)) {
-            virtualInstrumentEngine.triggerMidiNoteOn(targetId, note, velocity);
-          } else {
-            audioEngine.playMidiNoteOn(note, velocity, targetId, 'synth');
-          }
+          audioEngine.sendHarmonyMidiNoteOn(targetId, note, velocity);
         } catch {}
       }
     });
@@ -161,11 +151,7 @@ export function useMIDI(
       } else {
         const targetId = selectedTrackIdRef.current || 'preview_track';
         try {
-          if (virtualInstrumentEngine.hasInstrument(targetId)) {
-            virtualInstrumentEngine.triggerMidiNoteOff(targetId, note);
-          } else {
-            audioEngine.playMidiNoteOff(note, targetId);
-          }
+          audioEngine.sendHarmonyMidiNoteOff(targetId, note);
         } catch {}
       }
     });
@@ -185,11 +171,9 @@ export function useMIDI(
       const targetTracks = currentTracks.filter((t) => t.isArmed || t.id === currentSelected);
 
       targetTracks.forEach((t) => {
-        virtualInstrumentEngine.setPitchBend(t.id, bendVal);
         audioEngine.setPitchBend(t.id, bendVal);
       });
       if (targetTracks.length === 0 && currentSelected) {
-        virtualInstrumentEngine.setPitchBend(currentSelected, bendVal);
         audioEngine.setPitchBend(currentSelected, bendVal);
       }
     });
@@ -209,11 +193,9 @@ export function useMIDI(
 
         if (targetTracks.length > 0) {
           targetTracks.forEach((t) => {
-            virtualInstrumentEngine.setSustain(t.id, isDown);
             audioEngine.setSustain(t.id, isDown);
           });
         } else if (currentSelectedId) {
-          virtualInstrumentEngine.setSustain(currentSelectedId, isDown);
           audioEngine.setSustain(currentSelectedId, isDown);
         }
         return;
@@ -221,13 +203,6 @@ export function useMIDI(
 
       // ── CC1: Modulation Wheel ──
       if (ccNumber === 1) {
-        const modNormalized = ccValue / 127;
-        const currentSelectedId = selectedTrackIdRef.current;
-        if (currentSelectedId) {
-          // Ajusta parâmetros sutis de filtro ou expressão
-          const cutoff = 2000 + modNormalized * 12000;
-          virtualInstrumentEngine.setParameter(currentSelectedId, 'cutoff', cutoff);
-        }
         return;
       }
 
@@ -238,11 +213,9 @@ export function useMIDI(
         matchingEntries.forEach((entry) => {
           if (entry.target === 'volume') {
             const db = normalizedValue <= 0 ? -Infinity : (normalizedValue - 1) * 60;
-            virtualInstrumentEngine.setChannelVolume(entry.trackId, db);
             (audioEngine as any).setTrackVolume?.(entry.trackId, db);
           } else if (entry.target === 'pan') {
-            const pan = normalizedValue * 2 - 1;
-            virtualInstrumentEngine.setChannelPan(entry.trackId, pan);
+            // Pan CC learn routed via audioEngine
           }
         });
       }
@@ -261,7 +234,6 @@ export function useMIDI(
     midiService.panic();
     const currentSelectedId = selectedTrackIdRef.current;
     if (currentSelectedId) {
-      virtualInstrumentEngine.allMidiNotesOff(currentSelectedId);
       audioEngine.allMidiNotesOff(currentSelectedId);
     }
   };

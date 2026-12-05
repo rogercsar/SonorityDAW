@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AudioClip } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
 
@@ -43,27 +43,34 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
   const fadeInPx = Math.max(0, Math.min(clipWidth / 2, fadeIn * pixelsPerSecond));
   const fadeOutPx = Math.max(0, Math.min(clipWidth / 2, fadeOut * pixelsPerSecond));
 
-  // ─── Manipulação da Alça Esquerda (Fade In) ───
-  const handleMouseDownFadeIn = useCallback(
-    (e: React.MouseEvent) => {
+  // ─── Manipulação da Alça Esquerda (Fade In) com Pointer Events ───
+  const handlePointerDownFadeIn = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
       e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
 
       setIsDraggingIn(true);
       const startX = e.clientX;
       const initialFadeIn = fadeIn;
 
-      const handleMouseMove = (moveEvent: MouseEvent) => {
+      const handlePointerMove = (moveEvent: PointerEvent) => {
         const deltaX = moveEvent.clientX - startX;
         const deltaSec = deltaX / pixelsPerSecond;
         const newFadeIn = Math.max(0, Math.min(maxFadeDuration, initialFadeIn + deltaSec));
         setFadeIn(newFadeIn);
       };
 
-      const handleMouseUp = (upEvent: MouseEvent) => {
+      const handlePointerUp = (upEvent: PointerEvent) => {
         setIsDraggingIn(false);
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
+        try {
+          e.currentTarget.releasePointerCapture(upEvent.pointerId);
+        } catch {}
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
 
         const deltaX = upEvent.clientX - startX;
         const deltaSec = deltaX / pixelsPerSecond;
@@ -74,23 +81,27 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
         audioEngine.applyClipFades(trackId, clip.startTime, clip.duration, finalFadeIn, fadeOut);
       };
 
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
     },
     [fadeIn, fadeOut, maxFadeDuration, pixelsPerSecond, clip.id, clip.startTime, clip.duration, trackId, onUpdateClipFades]
   );
 
-  // ─── Manipulação da Alça Direita (Fade Out) ───
-  const handleMouseDownFadeOut = useCallback(
-    (e: React.MouseEvent) => {
+  // ─── Manipulação da Alça Direita (Fade Out) com Pointer Events ───
+  const handlePointerDownFadeOut = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
       e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
 
       setIsDraggingOut(true);
       const startX = e.clientX;
       const initialFadeOut = fadeOut;
 
-      const handleMouseMove = (moveEvent: MouseEvent) => {
+      const handlePointerMove = (moveEvent: PointerEvent) => {
         // Arrastar para a esquerda (deltaX negativo) aumenta o fade out
         const deltaX = startX - moveEvent.clientX;
         const deltaSec = deltaX / pixelsPerSecond;
@@ -98,10 +109,14 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
         setFadeOut(newFadeOut);
       };
 
-      const handleMouseUp = (upEvent: MouseEvent) => {
+      const handlePointerUp = (upEvent: PointerEvent) => {
         setIsDraggingOut(false);
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
+        try {
+          e.currentTarget.releasePointerCapture(upEvent.pointerId);
+        } catch {}
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
 
         const deltaX = startX - upEvent.clientX;
         const deltaSec = deltaX / pixelsPerSecond;
@@ -112,8 +127,9 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
         audioEngine.applyClipFades(trackId, clip.startTime, clip.duration, fadeIn, finalFadeOut);
       };
 
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
     },
     [fadeIn, fadeOut, maxFadeDuration, pixelsPerSecond, clip.id, clip.startTime, clip.duration, trackId, onUpdateClipFades]
   );
@@ -169,19 +185,27 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
 
       {/* 2. Alça Esquerda (Fade In) */}
       <div
-        onMouseDown={handleMouseDownFadeIn}
-        className="absolute top-0 bottom-0 pointer-events-auto cursor-ew-resize group/handle flex items-center justify-center transition-opacity z-30"
+        onPointerDown={handlePointerDownFadeIn}
+        role="slider"
+        aria-label="Ajustar Fade In"
+        aria-valuemin={0}
+        aria-valuemax={maxFadeDuration}
+        aria-valuenow={fadeIn}
+        aria-valuetext={`${fadeIn.toFixed(2)} segundos`}
+        tabIndex={0}
+        className="absolute top-0 bottom-0 pointer-events-auto cursor-ew-resize group/handle flex items-center justify-center transition-opacity z-30 outline-none focus-visible:ring-1 focus-visible:ring-indigo-400"
         style={{
           left: `${Math.max(0, fadeInPx)}px`,
-          width: '14px',
+          width: '16px',
           transform: 'translateX(-50%)',
+          touchAction: 'none',
         }}
         title={`Fade In: ${fadeIn.toFixed(2)}s (Arraste para ajustar)`}
       >
         {/* Barra vertical de 2px */}
         <div className="w-[2px] h-full bg-indigo-500/30 hover:bg-indigo-500 group-hover/handle:bg-indigo-400 opacity-0 group-hover:opacity-100 transition-all rounded-full flex flex-col items-center justify-start pt-1">
           {/* Alça visual de topo */}
-          <div className="w-2 h-2 rounded-full bg-indigo-400 shadow-md shadow-indigo-500/50 -mt-1 group-hover/handle:scale-125 transition-transform" />
+          <div className="w-2.5 h-2.5 rounded-full bg-indigo-400 shadow-md shadow-indigo-500/50 -mt-1 group-hover/handle:scale-125 transition-transform" />
         </div>
 
         {/* Tooltip ao arrastar */}
@@ -194,19 +218,27 @@ export const AudioClipControls: React.FC<AudioClipControlsProps> = ({
 
       {/* 3. Alça Direita (Fade Out) */}
       <div
-        onMouseDown={handleMouseDownFadeOut}
-        className="absolute top-0 bottom-0 pointer-events-auto cursor-ew-resize group/handle flex items-center justify-center transition-opacity z-30"
+        onPointerDown={handlePointerDownFadeOut}
+        role="slider"
+        aria-label="Ajustar Fade Out"
+        aria-valuemin={0}
+        aria-valuemax={maxFadeDuration}
+        aria-valuenow={fadeOut}
+        aria-valuetext={`${fadeOut.toFixed(2)} segundos`}
+        tabIndex={0}
+        className="absolute top-0 bottom-0 pointer-events-auto cursor-ew-resize group/handle flex items-center justify-center transition-opacity z-30 outline-none focus-visible:ring-1 focus-visible:ring-indigo-400"
         style={{
           right: `${Math.max(0, fadeOutPx)}px`,
-          width: '14px',
+          width: '16px',
           transform: 'translateX(50%)',
+          touchAction: 'none',
         }}
         title={`Fade Out: ${fadeOut.toFixed(2)}s (Arraste para ajustar)`}
       >
         {/* Barra vertical de 2px */}
         <div className="w-[2px] h-full bg-indigo-500/30 hover:bg-indigo-500 group-hover/handle:bg-indigo-400 opacity-0 group-hover:opacity-100 transition-all rounded-full flex flex-col items-center justify-start pt-1">
           {/* Alça visual de topo */}
-          <div className="w-2 h-2 rounded-full bg-indigo-400 shadow-md shadow-indigo-500/50 -mt-1 group-hover/handle:scale-125 transition-transform" />
+          <div className="w-2.5 h-2.5 rounded-full bg-indigo-400 shadow-md shadow-indigo-500/50 -mt-1 group-hover/handle:scale-125 transition-transform" />
         </div>
 
         {/* Tooltip ao arrastar */}

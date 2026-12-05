@@ -1,5 +1,4 @@
-import { AudioTrack, TrackPlugins, InstrumentType } from '../types/daw';
-import { virtualInstrumentEngine } from './virtualInstrumentEngine';
+import { AudioTrack, TrackPlugins } from '../types/daw';
 import { uploadAudioToStorage } from './projectService';
 import { loadAudioFromStorage } from './audioStorage';
 import { isSupabaseConfigured } from './supabase';
@@ -35,6 +34,14 @@ export interface TrackAudioNodes {
   flangerFeedback: GainNode;
   flangerWet: GainNode;
   flangerDry: GainNode;
+  // Vocal Mix Strip (Native Backing/Vocal Mix Chain)
+  vocalHpf?: BiquadFilterNode;
+  vocalBoxCut?: BiquadFilterNode;
+  vocalPocketCut?: BiquadFilterNode;
+  vocalAirShelf?: BiquadFilterNode;
+  vocalComp?: DynamicsCompressorNode;
+  // Harmony AI AudioWorklet Node
+  harmonyNode?: AudioWorkletNode | null;
   // Output chain
   mixBus?: GainNode;
   panner: StereoPannerNode;
@@ -45,11 +52,19 @@ export interface TrackAudioNodes {
   activeSources: AudioBufferSourceNode[];
 }
 
-interface ActiveMidiVoice {
-  gain: GainNode;
-  stopNodes: Array<{ stop?: (time?: number) => void }>;
-  disconnectNodes: AudioNode[];
-  releaseTime: number;
+export interface HarmonyTelemetry {
+  inDb: number;
+  outDb: number;
+  sungPitchHz: number;
+  sungMidiNote: number;
+  pitchCertainty: number;
+  compGrDb: number;
+  deEssGrDb: number;
+  detectedRoot: number;
+  detectedScale: number;
+  detectedKeyLocked: boolean;
+  activeMidiNotes: number[];
+  voiceTargetSemitones: number[];
 }
 
 /**
@@ -80,6 +95,12 @@ export function isStudioAudioInterface(device: MediaDeviceInfo): boolean {
 export function findBestAudioInputDevice(devices: MediaDeviceInfo[] = []): MediaDeviceInfo | undefined {
   if (!devices.length) return undefined;
 
+  // Ignora aliases virtuais do Windows ('default', 'communications') para evitar alternância de stream
+  const physicalDevices = devices.filter(
+    (d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'
+  );
+  const pool = physicalDevices.length > 0 ? physicalDevices : devices;
+
   // 1. Prioriza interfaces de marcas conhecidas de estúdio (Behringer, Scarlett, etc.)
   const studioKeywords = [
     'behringer', 'umc', 'umc404', 'umc202', 'u-phoria',
@@ -88,18 +109,18 @@ export function findBestAudioInputDevice(devices: MediaDeviceInfo[] = []): Media
     'audient', 'evo', 'motu', 'arturia', 'minifuse', 'rodecaster'
   ];
   for (const kw of studioKeywords) {
-    const match = devices.find((d) => d.label && d.label.toLowerCase().includes(kw));
+    const match = pool.find((d) => d.label && d.label.toLowerCase().includes(kw));
     if (match) return match;
   }
 
   // 2. Prioriza entradas de "Linha" (Line In) que tipicamente representam placas de áudio USB
-  const lineMatch = devices.find((d) => d.label && (
+  const lineMatch = pool.find((d) => d.label && (
     d.label.toLowerCase().includes('linha') || d.label.toLowerCase().includes('line in')
   ) && !d.label.toLowerCase().includes('kinect') && !d.label.toLowerCase().includes('webcam'));
   if (lineMatch) return lineMatch;
 
   // 3. Qualquer microfone/entrada que NÃO seja Kinect ou Webcam
-  const nonCamMatch = devices.find((d) => d.label && (
+  const nonCamMatch = pool.find((d) => d.label && (
     !d.label.toLowerCase().includes('kinect') &&
     !d.label.toLowerCase().includes('webcam') &&
     !d.label.toLowerCase().includes('c920') &&
@@ -108,7 +129,7 @@ export function findBestAudioInputDevice(devices: MediaDeviceInfo[] = []): Media
   if (nonCamMatch) return nonCamMatch;
 
   // 4. Se só houver Kinect/Webcam, retorna o primeiro
-  return devices[0];
+  return pool[0];
 }
 
 /**
@@ -191,12 +212,11 @@ export class AudioEngine {
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
   // Matriz Central de Roteamento Dinâmica (Medusa / Patchbay)
   private patchbayNodes: Map<string, GainNode> = new Map();
-  // Mapa de vozes ativas isolado estritamente por trilha: trackId -> (midiNote -> voice)
-  private activeMidiVoices: Map<string, Map<number, ActiveMidiVoice>> = new Map();
-  // Sustain Pedal (CC64) por trilha
-  private trackSustainMap: Map<string, boolean> = new Map();
-  private pendingMidiVoices: Map<string, Set<number>> = new Map();
-  private physicallyHeldMidiKeys: Map<string, Set<number>> = new Map();
+  // Telemetria & AudioWorklet do Harmony AI por trilha
+  private harmonyWorkletModule: Promise<boolean> | null = null;
+  private harmonyWorkletReady: boolean = false;
+  private harmonyTelemetryMap: Map<string, HarmonyTelemetry> = new Map();
+  private harmonyTelemetryListeners: Map<string, Set<(t: HarmonyTelemetry) => void>> = new Map();
   private noiseBuffer: AudioBuffer | null = null;
   private selectedTrackId: string | null = null;
   private _gestureListenerAttached: boolean = false;
@@ -209,24 +229,29 @@ export class AudioEngine {
     return this.selectedTrackId;
   }
 
-  public setSustain(trackId: string, active: boolean): void {
-    this.trackSustainMap.set(trackId, active);
-    if (!active) {
-      const pending = this.pendingMidiVoices.get(trackId);
-      const held = this.physicallyHeldMidiKeys.get(trackId);
-      if (!held || held.size === 0) {
-        this.allMidiNotesOff(trackId);
-        if (pending) pending.clear();
-        return;
-      }
-      if (pending && pending.size > 0) {
-        pending.forEach((note) => {
-          if (!held.has(note)) {
-            this.playMidiNoteOff(note, trackId);
-          }
+  public async ensureHarmonyWorklet(ctx: AudioContext): Promise<boolean> {
+    if (this.harmonyWorkletReady) return true;
+    if (!ctx.audioWorklet) return false;
+    if (!this.harmonyWorkletModule) {
+      this.harmonyWorkletModule = ctx.audioWorklet
+        .addModule('/sonority-harmony.worklet.js')
+        .then(() => {
+          this.harmonyWorkletReady = true;
+          return true;
+        })
+        .catch((err) => {
+          console.warn('[AudioEngine] Falha ao carregar sonority-harmony.worklet.js:', err);
+          this.harmonyWorkletModule = null;
+          return false;
         });
-        pending.clear();
-      }
+    }
+    return this.harmonyWorkletModule;
+  }
+
+  public setSustain(trackId: string, active: boolean): void {
+    const nodes = this.trackNodesMap.get(trackId);
+    if (nodes?.harmonyNode) {
+      nodes.harmonyNode.port.postMessage({ type: 'sustain', down: active });
     }
   }
   
@@ -364,17 +389,29 @@ export class AudioEngine {
     if (this.ctx.state === 'suspended' && !this._gestureListenerAttached) {
       this._gestureListenerAttached = true;
       const unlockAudio = () => {
-        if (this.ctx && this.ctx.state === 'suspended') {
+        if (!this.ctx) return;
+        if (this.ctx.state === 'suspended') {
           this.ctx.resume().then(() => {
-            // Also unlock Tone.js context after the user gesture
-            import('tone').then((T) => T.start().catch(() => {})).catch(() => {});
+            if (this.ctx?.state === 'running') {
+              window.removeEventListener('pointerdown', unlockAudio, true);
+              window.removeEventListener('click', unlockAudio, true);
+              window.removeEventListener('keydown', unlockAudio, true);
+              window.removeEventListener('touchstart', unlockAudio, true);
+              this._gestureListenerAttached = false;
+            }
           }).catch(() => {});
+        } else if (this.ctx.state === 'running') {
+          window.removeEventListener('pointerdown', unlockAudio, true);
+          window.removeEventListener('click', unlockAudio, true);
+          window.removeEventListener('keydown', unlockAudio, true);
+          window.removeEventListener('touchstart', unlockAudio, true);
+          this._gestureListenerAttached = false;
         }
-        this._gestureListenerAttached = false;
       };
-      window.addEventListener('click', unlockAudio, { once: true, capture: true });
-      window.addEventListener('keydown', unlockAudio, { once: true, capture: true });
-      window.addEventListener('touchstart', unlockAudio, { once: true, capture: true });
+      window.addEventListener('pointerdown', unlockAudio, { capture: true });
+      window.addEventListener('click', unlockAudio, { capture: true });
+      window.addEventListener('keydown', unlockAudio, { capture: true });
+      window.addEventListener('touchstart', unlockAudio, { capture: true });
     }
   }
 
@@ -666,7 +703,114 @@ export class AudioEngine {
       gainNode.gain.value = initialGain;
 
       const analyserNode = ctx.createAnalyser();
-      analyserNode.fftSize = 64;
+      analyserNode.fftSize = 512;
+      analyserNode.smoothingTimeConstant = 0.1;
+
+      // ── Vocal Mix Strip (Native Backing / Vocal Processing Chain) ──────────
+      const vm = plugins.vocalMix || {
+        enabled: false,
+        proximity: 45,
+        depth: 40,
+        silkAir: 45,
+        glue: 50,
+        deEsserAmount: 55,
+        inputGateDb: -52,
+        outputLimiter: true,
+      };
+      const vmActive = Boolean(vm.enabled);
+      const prox01 = (vm.proximity ?? 45) * 0.01;
+      const dep01 = (vm.depth ?? 40) * 0.01;
+      const silk01 = (vm.silkAir ?? 45) * 0.01;
+      const glue01 = (vm.glue ?? 50) * 0.01;
+
+      const vocalHpf = ctx.createBiquadFilter();
+      vocalHpf.type = 'highpass';
+      vocalHpf.frequency.value = vmActive ? 100 + prox01 * 120 : 20;
+      vocalHpf.Q.value = 0.9;
+
+      const vocalBoxCut = ctx.createBiquadFilter();
+      vocalBoxCut.type = 'peaking';
+      vocalBoxCut.frequency.value = 300;
+      vocalBoxCut.Q.value = 1.5;
+      vocalBoxCut.gain.value = vmActive ? (-1 - prox01 * 3.5) : 0;
+
+      const vocalPocketCut = ctx.createBiquadFilter();
+      vocalPocketCut.type = 'peaking';
+      vocalPocketCut.frequency.value = 2500;
+      vocalPocketCut.Q.value = 1.2;
+      vocalPocketCut.gain.value = vmActive ? (-dep01 * 4.0) : 0;
+
+      const vocalAirShelf = ctx.createBiquadFilter();
+      vocalAirShelf.type = 'highshelf';
+      vocalAirShelf.frequency.value = 11000;
+      vocalAirShelf.gain.value = vmActive ? (silk01 * 4.0) : 0;
+
+      const vocalComp = ctx.createDynamicsCompressor();
+      vocalComp.threshold.value = vmActive ? (-8 - glue01 * 20) : 0;
+      vocalComp.ratio.value = vmActive ? (4 + glue01 * 1.5) : 1;
+      vocalComp.attack.value = 0.005;
+      vocalComp.release.value = 0.06;
+      vocalComp.knee.value = 6;
+
+      // ── Harmony AI AudioWorkletNode (4-Voice Backing Generator) ────────────
+      let harmonyNode: AudioWorkletNode | null = null;
+      if (this.harmonyWorkletReady) {
+        try {
+          harmonyNode = new AudioWorkletNode(ctx, 'sonority-harmony-processor', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          harmonyNode.port.onmessage = (ev) => {
+            if (ev.data?.type === 'telemetry') {
+              this.harmonyTelemetryMap.set(track.id, ev.data as HarmonyTelemetry);
+              const listeners = this.harmonyTelemetryListeners.get(track.id);
+              if (listeners) {
+                listeners.forEach((cb) => cb(ev.data));
+              }
+            }
+          };
+          if (plugins.harmonyAI) {
+            harmonyNode.port.postMessage({ type: 'settings', settings: plugins.harmonyAI });
+          }
+        } catch (err) {
+          console.warn('[AudioEngine] Falha ao instanciar HarmonyNode:', err);
+          harmonyNode = null;
+        }
+      } else {
+        // Carrega o worklet em segundo plano e conecta automaticamente quando pronto
+        this.ensureHarmonyWorklet(ctx).then((ok) => {
+          if (!ok) return;
+          const curNodes = this.trackNodesMap.get(track.id);
+          if (!curNodes || curNodes.harmonyNode) return;
+          try {
+            const hNode = new AudioWorkletNode(ctx, 'sonority-harmony-processor', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+            });
+            hNode.port.onmessage = (ev) => {
+              if (ev.data?.type === 'telemetry') {
+                this.harmonyTelemetryMap.set(track.id, ev.data as HarmonyTelemetry);
+                const listeners = this.harmonyTelemetryListeners.get(track.id);
+                if (listeners) {
+                  listeners.forEach((cb) => cb(ev.data));
+                }
+              }
+            };
+            const pin = this.patchbayNodes.get(track.id);
+            if (pin && curNodes.vocalHpf) {
+              try { pin.disconnect(); } catch {}
+              pin.connect(hNode);
+              hNode.connect(curNodes.vocalHpf);
+              curNodes.harmonyNode = hNode;
+              if (track.plugins?.harmonyAI) {
+                hNode.port.postMessage({ type: 'settings', settings: track.plugins.harmonyAI });
+              }
+            }
+          } catch {}
+        });
+      }
 
       // ── Nó Unificador de Sub-Mix da Track (mixBus) ───────────────────────────
       const mixBus = ctx.createGain();
@@ -677,7 +821,18 @@ export class AudioEngine {
       }
       const myPin = this.patchbayNodes.get(track.id)!;
       myPin.disconnect(); // Limpa fiações residuais
-      myPin.connect(eqLow); // Conecta o pino direto na entrada de efeitos da track
+
+      if (harmonyNode) {
+        myPin.connect(harmonyNode);
+        harmonyNode.connect(vocalHpf);
+      } else {
+        myPin.connect(vocalHpf);
+      }
+      vocalHpf.connect(vocalBoxCut);
+      vocalBoxCut.connect(vocalPocketCut);
+      vocalPocketCut.connect(vocalAirShelf);
+      vocalAirShelf.connect(vocalComp);
+      vocalComp.connect(eqLow);
 
       // ── Connection Routing Estrito e Paralelo Sem Loops de Feedback ──────────
       inputNode.disconnect();
@@ -754,6 +909,12 @@ export class AudioEngine {
         flangerFeedback,
         flangerWet,
         flangerDry,
+        vocalHpf,
+        vocalBoxCut,
+        vocalPocketCut,
+        vocalAirShelf,
+        vocalComp,
+        harmonyNode,
         mixBus,
         panner,
         sidechainGainNode,
@@ -762,32 +923,6 @@ export class AudioEngine {
         analyserNode,
         activeSources: [],
       });
-
-      // Roteamento automático de Instrumento Virtual / VST se ativo nesta faixa
-      // Desconecta o outputGain do VI de conexões anteriores e reconecta ao novo inputNode
-      if (virtualInstrumentEngine.hasInstrument(track.id)) {
-        const activeVI = virtualInstrumentEngine.getActiveVI(track.id);
-        if (activeVI?.outputGain) {
-          // Desconecta todas as conexões anteriores do outputGain para evitar duplicatas
-          try { activeVI.outputGain.disconnect(); } catch {}
-          // Reconecta ao analyserNode e ao novo inputNode
-          if (activeVI.analyserNode) {
-            try { activeVI.outputGain.connect(activeVI.analyserNode); } catch {}
-          }
-        }
-        virtualInstrumentEngine.connectTrackAudioTo(track.id, inputNode);
-      }
-
-      // Se a DAW estiver em gravação de instrumento virtual nesta faixa, garante reconexão ao bus de gravação
-      if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus && this.instrumentRecordingTrackId === track.id) {
-        if (virtualInstrumentEngine.hasInstrument(track.id)) {
-          virtualInstrumentEngine.connectTrackAudioTo(track.id, this.instrumentRecordingBus);
-        }
-        try {
-          inputNode.connect(this.instrumentRecordingBus);
-          this.connectedTrackInputNode = inputNode;
-        } catch {}
-      }
     } catch (err) {
       console.warn(`[AudioEngine] Erro ao configurar canal ${track.id}:`, err);
     }
@@ -999,6 +1134,31 @@ export class AudioEngine {
       const safeFlangerFeedback = fl.enabled ? Math.min(0.4, Math.max(0, fl.feedback ?? 0.3)) : 0;
       nodes.flangerFeedback.gain.setTargetAtTime(safeFlangerFeedback, this.ctx.currentTime, 0.02);
       nodes.flangerWet.gain.setTargetAtTime(fl.enabled ? (fl.mix ?? 0.2) : 0, this.ctx.currentTime, 0.02);
+    }
+
+    // Vocal Mix Strip (Native Backing / Vocal Processing Chain)
+    const vm = plugins.vocalMix;
+    if (nodes.vocalHpf && nodes.vocalBoxCut && nodes.vocalPocketCut && nodes.vocalAirShelf && nodes.vocalComp) {
+      const vmActive = Boolean(vm?.enabled);
+      const prox01 = ((vm?.proximity ?? 45) * 0.01);
+      const dep01 = ((vm?.depth ?? 40) * 0.01);
+      const silk01 = ((vm?.silkAir ?? 45) * 0.01);
+      const glue01 = ((vm?.glue ?? 50) * 0.01);
+      const tNow = this.ctx.currentTime;
+
+      nodes.vocalHpf.frequency.setTargetAtTime(vmActive ? 100 + prox01 * 120 : 20, tNow, 0.02);
+      nodes.vocalBoxCut.gain.setTargetAtTime(vmActive ? (-1 - prox01 * 3.5) : 0, tNow, 0.02);
+      nodes.vocalPocketCut.gain.setTargetAtTime(vmActive ? (-dep01 * 4.0) : 0, tNow, 0.02);
+      nodes.vocalAirShelf.gain.setTargetAtTime(vmActive ? (silk01 * 4.0) : 0, tNow, 0.02);
+      nodes.vocalComp.threshold.setTargetAtTime(vmActive ? (-8 - glue01 * 20) : 0, tNow, 0.02);
+      nodes.vocalComp.ratio.setTargetAtTime(vmActive ? (4 + glue01 * 1.5) : 1, tNow, 0.02);
+    }
+
+    // Harmony AI AudioWorklet Settings Sync
+    if (plugins.harmonyAI && nodes.harmonyNode) {
+      try {
+        nodes.harmonyNode.port.postMessage({ type: 'settings', settings: plugins.harmonyAI });
+      } catch {}
     }
 
     // Preservação isolada do histórico de tracks apenas quando allTracks for explicitamente fornecido
@@ -1407,8 +1567,8 @@ export class AudioEngine {
         if (val > max) max = val;
       }
     }
-    const viPeak = virtualInstrumentEngine.getTrackPeak(trackId);
-    return Math.max(max, viPeak);
+    const livePeak = this.getTrackLivePeak(trackId);
+    return Math.max(max, livePeak);
   }
 
   /**
@@ -1638,6 +1798,134 @@ export class AudioEngine {
     return 'default';
   }
 
+  private sharedInputSourceNode: MediaStreamAudioSourceNode | null = null;
+  private sharedInputSplitter: ChannelSplitterNode | null = null;
+  private sharedInputStreamRef: MediaStream | null = null;
+  private sharedInputChannelCount: number = 2;
+
+  /**
+   * Limpa o stream de entrada em cache, fechando faixas ativas para permitir alternar de interface física sem conflito de driver
+   */
+  public clearCachedInputStream() {
+    if (this.sharedInputSplitter) {
+      try { this.sharedInputSplitter.disconnect(); } catch {}
+      this.sharedInputSplitter = null;
+    }
+    if (this.sharedInputSourceNode) {
+      try { this.sharedInputSourceNode.disconnect(); } catch {}
+      this.sharedInputSourceNode = null;
+    }
+    this.sharedInputStreamRef = null;
+    if (this.cachedInputStream) {
+      try {
+        this.cachedInputStream.getTracks().forEach((t) => t.stop());
+      } catch {}
+      this.cachedInputStream = null;
+      this.cachedInputStreamDeviceId = null;
+    }
+  }
+
+  /**
+   * Cria e retorna um GainNode isolado no canal físico solicitado (0, 1, 2, 3 ou undefined=estéreo),
+   * compartilhando UM ÚNICO MediaStreamAudioSourceNode no AudioContext para evitar conflito no Chromium.
+   */
+  public async getHardwareInputNode(
+    deviceId?: string,
+    inputChannel?: number,
+    options?: { bypassRawConstraints?: boolean }
+  ): Promise<{
+    node: GainNode;
+    stream: MediaStream;
+    channelCount: number;
+    label: string;
+  }> {
+    const stream = await this.getAudioInputStream(deviceId, options);
+    const ctx = this.getContext();
+
+    if (this.sharedInputStreamRef !== stream || !this.sharedInputSourceNode) {
+      if (this.sharedInputSplitter) {
+        try { this.sharedInputSplitter.disconnect(); } catch {}
+        this.sharedInputSplitter = null;
+      }
+      if (this.sharedInputSourceNode) {
+        try { this.sharedInputSourceNode.disconnect(); } catch {}
+        this.sharedInputSourceNode = null;
+      }
+
+      const source = ctx.createMediaStreamSource(stream);
+      const audioTrack = stream.getAudioTracks()[0];
+      const settings = audioTrack?.getSettings?.();
+      const chCount = Math.max(2, settings?.channelCount || source.channelCount || 2);
+      const totalOutputs = Math.max(4, Math.min(32, chCount));
+      const splitter = ctx.createChannelSplitter(totalOutputs);
+      source.connect(splitter);
+
+      this.sharedInputSourceNode = source;
+      this.sharedInputSplitter = splitter;
+      this.sharedInputStreamRef = stream;
+      this.sharedInputChannelCount = chCount;
+    }
+
+    const outNode = ctx.createGain();
+    outNode.gain.value = 1.0;
+
+    if (typeof inputChannel === 'number' && inputChannel >= 0 && this.sharedInputSplitter) {
+      const maxIdx = Math.max(0, this.sharedInputSplitter.numberOfOutputs - 1);
+      const selCh = Math.min(inputChannel, maxIdx);
+      const merger = ctx.createChannelMerger(2);
+      this.sharedInputSplitter.connect(merger, selCh, 0);
+      this.sharedInputSplitter.connect(merger, selCh, 1);
+      merger.connect(outNode);
+      (outNode as any)._merger = merger;
+    } else if (this.sharedInputSourceNode) {
+      // Conexão direta do MediaStreamAudioSourceNode quando estéreo/padrão
+      this.sharedInputSourceNode.connect(outNode);
+    }
+
+    const label = stream.getAudioTracks()[0]?.label || 'Interface de Áudio';
+    return {
+      node: outNode,
+      stream,
+      channelCount: this.sharedInputChannelCount,
+      label,
+    };
+  }
+
+  public disconnectHardwareNode(node: AudioNode | null | undefined): void {
+    if (!node) return;
+    const merger = (node as any)._merger as AudioNode | undefined;
+    if (merger) {
+      try { merger.disconnect(); } catch {}
+      delete (node as any)._merger;
+    }
+    try { node.disconnect(); } catch {}
+  }
+
+  public getInputDiagnostics(): { ctxState: AudioContextState | 'uninitialized'; deviceLabel: string; channelCount: number } {
+    const track = this.sharedInputStreamRef?.getAudioTracks()?.[0];
+    return {
+      ctxState: this.ctx ? this.ctx.state : 'uninitialized',
+      deviceLabel: track?.label || 'Nenhum',
+      channelCount: this.sharedInputChannelCount,
+    };
+  }
+
+  /**
+   * Define o dispositivo de entrada ativo e obtém o novo fluxo de áudio
+   */
+  public async setInputDevice(deviceId?: string): Promise<MediaStream | null> {
+    this.clearCachedInputStream();
+    if (!deviceId || deviceId === 'default') {
+      return null;
+    }
+    try {
+      return await this.getAudioInputStream(deviceId);
+    } catch (err) {
+      console.warn('[AudioEngine] Erro ao alternar dispositivo de entrada:', err);
+      return null;
+    }
+  }
+
   // --- Audio Recording via Microphone/Interface or Isolated Virtual Instrument ---
   /**
    * Obtém o MediaStream de entrada de áudio de forma resiliente e com fidelidade profissional.
@@ -1646,7 +1934,39 @@ export class AudioEngine {
    *   do WebRTC, que destroem o sinal de guitarras, microfones de estúdio e linhas de instrumentos.
    * - Evita que falhas de restrição em uma interface selecionada causem fallback silencioso para outro dispositivo.
    */
-  public async getAudioInputStream(deviceId?: string): Promise<MediaStream> {
+  private pendingInputStreamPromise: Promise<MediaStream> | null = null;
+  private inputBypassRawMode: boolean = false;
+
+  public async retryInputWithStandardConstraints(deviceId?: string): Promise<MediaStream> {
+    this.inputBypassRawMode = true;
+    this.clearCachedInputStream();
+    return this.getAudioInputStream(deviceId, { bypassRawConstraints: true });
+  }
+
+  public async getAudioInputStream(
+    deviceId?: string,
+    options?: { bypassRawConstraints?: boolean }
+  ): Promise<MediaStream> {
+    const normalizedId = (deviceId && deviceId !== 'default' && deviceId !== 'virtual') ? deviceId : undefined;
+    const bypassRaw = options?.bypassRawConstraints ?? this.inputBypassRawMode;
+    // Serializa todas as requisições de stream para evitar que chamadas paralelas fechem o stream uma da outra
+    const previous = this.pendingInputStreamPromise;
+    const run = async () => {
+      if (previous) {
+        try { await previous; } catch {}
+      }
+      return this._getAudioInputStreamInternal(normalizedId, bypassRaw);
+    };
+    const promise = run().finally(() => {
+      if (this.pendingInputStreamPromise === promise) {
+        this.pendingInputStreamPromise = null;
+      }
+    });
+    this.pendingInputStreamPromise = promise;
+    return promise;
+  }
+
+  private async _getAudioInputStreamInternal(deviceId?: string, bypassRaw: boolean = false): Promise<MediaStream> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       throw new Error('Navegador não possui suporte à API navigator.mediaDevices.getUserMedia.');
     }
@@ -1706,6 +2026,13 @@ export class AudioEngine {
           const matched = matchAudioDevice(targetDeviceId, audioInputs);
           if (matched && matched.deviceId) {
             resolvedDeviceId = matched.deviceId;
+          } else {
+            // ID salvo expirou ou interface mudou de porta: seleciona a melhor interface física disponível
+            const best = findBestAudioInputDevice(audioInputs);
+            if (best && best.deviceId) {
+              resolvedDeviceId = best.deviceId;
+              targetDeviceId = undefined;
+            }
           }
         } else {
           // Se nenhum dispositivo específico foi requisitado, busca automaticamente a interface
@@ -1719,17 +2046,21 @@ export class AudioEngine {
       } catch {}
     }
 
-    // Se já houver um stream ativo e saudável da interface física, reutiliza para não conflitar com o driver
+    // Se já houver um stream ativo e saudável da interface física, reutiliza apenas se for exatamente o mesmo dispositivo
     if (this.cachedInputStream && this.cachedInputStream.active) {
       const liveTracks = this.cachedInputStream.getAudioTracks().filter((t) => t.readyState === 'live');
       if (liveTracks.length > 0) {
         const tr = liveTracks[0];
-        const isSameDevice = !resolvedDeviceId || this.cachedInputStreamDeviceId === resolvedDeviceId ||
-          (tr.getSettings?.()?.deviceId && tr.getSettings().deviceId === resolvedDeviceId);
+        const isSameDevice = resolvedDeviceId
+          ? (this.cachedInputStreamDeviceId === resolvedDeviceId || tr.getSettings?.()?.deviceId === resolvedDeviceId)
+          : true;
         if (isSameDevice) {
           const chCount = tr.getSettings?.()?.channelCount || 2;
           console.info(`[AudioEngine] Reutilizando stream de hardware ativo: "${tr.label}" (${chCount} canais físicos)`);
           return this.cachedInputStream;
+        } else {
+          console.info(`[AudioEngine] Alternando entrada física de "${tr.label}" para dispositivo selecionado: "${resolvedDeviceId}"`);
+          this.clearCachedInputStream();
         }
       }
     }
@@ -1744,63 +2075,41 @@ export class AudioEngine {
     };
 
     if (resolvedDeviceId) {
-      // Tentativa 1: deviceId exato com 4 canais físicos dedicados
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: { exact: resolvedDeviceId },
-            channelCount: 4,
-            ...pureHardwareConstraints,
-          },
-        });
-      } catch (err1) {
-        lastError = err1;
-        // Tentativa 2: deviceId exato com ideal 4 canais (sem filtros de voz)
+      if (!bypassRaw) {
+        // Tentativa 1: deviceId exato com sampleRate alinhado ao AudioContext e sem filtros WebRTC
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: { exact: resolvedDeviceId },
-              channelCount: { ideal: 4, min: 2 },
+              sampleRate: { ideal: ctx.sampleRate },
               ...pureHardwareConstraints,
+            },
+          });
+        } catch (err1) {
+          lastError = err1;
+        }
+      }
+      if (!stream) {
+        // Tentativa 2: deviceId exato com constraints padrão do navegador (habilita resampler WebRTC 44.1k->48k)
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: { exact: resolvedDeviceId },
+              sampleRate: { ideal: ctx.sampleRate },
             },
           });
         } catch (err2) {
           lastError = err2;
-          // Tentativa 3: deviceId flexível com 4 canais
+          // Tentativa 3: deviceId flexível
           try {
             stream = await navigator.mediaDevices.getUserMedia({
               audio: {
                 deviceId: resolvedDeviceId,
-                channelCount: 4,
-                ...pureHardwareConstraints,
               },
             });
           } catch (err3) {
             lastError = err3;
-            // Tentativa 4: deviceId exato estéreo padrão (2 canais para placas 2x2)
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                  deviceId: { exact: resolvedDeviceId },
-                  channelCount: 2,
-                  ...pureHardwareConstraints,
-                },
-              });
-            } catch (err4) {
-              lastError = err4;
-              // Tentativa 5: deviceId simples
-              try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                  audio: {
-                    deviceId: resolvedDeviceId,
-                    ...pureHardwareConstraints,
-                  },
-                });
-              } catch (err5) {
-                lastError = err5;
-                console.warn('[AudioEngine] Falha ao abrir interface selecionada:', resolvedDeviceId, err5);
-              }
-            }
+            console.warn('[AudioEngine] Falha ao abrir interface selecionada:', resolvedDeviceId, err3);
           }
         }
       }
@@ -1904,13 +2213,8 @@ export class AudioEngine {
       this.recordingAnalyser.smoothingTimeConstant = 0.2;
       bus.connect(this.recordingAnalyser);
 
-      // Conecta o instrumento virtual e o inputNode da trilha ao bus de gravação
+      // Conecta o inputNode da trilha ao bus de gravação
       if (targetTrackId) {
-        if (virtualInstrumentEngine.hasInstrument(targetTrackId)) {
-          // 1. Canal exclusivo do VirtualInstrumentEngine (samplers e synths dedicados)
-          virtualInstrumentEngine.connectTrackAudioTo(targetTrackId, bus);
-        }
-        // 2. Conecta também o inputNode da trilha para capturar todas as vozes e fallbacks
         const inputNode = this.getTrackInputNode(targetTrackId);
         if (inputNode) {
           try {
@@ -1928,7 +2232,15 @@ export class AudioEngine {
 
       if (inputDeviceId !== 'virtual' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
         try {
-          stream = await this.getAudioInputStream(inputDeviceId);
+          const hw = await this.getHardwareInputNode(inputDeviceId, inputChannel);
+          stream = hw.stream;
+          hardwareChannelCount = hw.channelCount;
+          hardwareFeedNode = hw.node;
+
+          this.recordingAnalyser = ctx.createAnalyser();
+          this.recordingAnalyser.fftSize = 512;
+          this.recordingAnalyser.smoothingTimeConstant = 0.25;
+          hw.node.connect(this.recordingAnalyser);
         } catch (e: any) {
           capturedError = e?.message || 'Interface de áudio não acessível';
           console.warn('[AudioEngine] Falha ao capturar stream da interface física:', e);
@@ -1936,7 +2248,7 @@ export class AudioEngine {
       }
 
       // Fallback virtual apenas se o hardware físico for inexistente ou rejeitado pelo SO
-      if (!stream) {
+      if (!stream || !hardwareFeedNode) {
         isVirtual = true;
         const dest = ctx.createMediaStreamDestination();
         this.virtualStreamDestination = dest;
@@ -1954,82 +2266,12 @@ export class AudioEngine {
 
         this.virtualSourceNode = osc;
         stream = dest.stream;
-      }
 
-      // Criação do Buffer de Captura com Alta Resolução e Roteamento Multicanal da Interface
-      try {
-        // MediaStreamAudioSourceNode instanciado a partir do stream da interface (32-bit Float32 linear PCM transparente)
         this.recordingSourceNode = ctx.createMediaStreamSource(stream);
-
-        const audioTrack = stream.getAudioTracks()[0];
-        const settings = audioTrack?.getSettings?.();
-        hardwareChannelCount = settings?.channelCount || 2;
-        const totalChannels = Math.max(hardwareChannelCount, 4);
-
-        // Configura explicitamente DISCRETO para que o Web Audio NUNCA faça upmix surround (Quad)
-        // onde canais 3 e 4 duplicariam o sinal do canal 2!
-        try {
-          this.recordingSourceNode.channelCount = totalChannels;
-          this.recordingSourceNode.channelCountMode = 'explicit';
-          this.recordingSourceNode.channelInterpretation = 'discrete';
-        } catch {}
-
-        if (typeof inputChannel === 'number' && inputChannel >= 0 && !isVirtual) {
-          // Mapeia e isola EXCLUSIVAMENTE o canal físico selecionado (Input 1=0, Input 2=1, Input 3=2, Input 4=3)
-          const splitter = ctx.createChannelSplitter(totalChannels);
-          splitter.channelCountMode = 'explicit';
-          splitter.channelInterpretation = 'discrete';
-          this.recordingSplitterNode = splitter;
-          this.recordingSourceNode.connect(splitter);
-
-          const selectedCh = Math.min(inputChannel, totalChannels - 1);
-
-          // Isolador com ganho unitário transparente (Float32 puro sem saturação)
-          const channelGain = ctx.createGain();
-          channelGain.gain.value = 1.0;
-          channelGain.channelInterpretation = 'discrete';
-          splitter.connect(channelGain, selectedCh, 0);
-
-          // Roteia para par estéreo L/R limpo no destino de gravação (centrado no estéreo)
-          const merger = ctx.createChannelMerger(2);
-          merger.channelInterpretation = 'discrete';
-          this.recordingChannelMerger = merger;
-          channelGain.connect(merger, 0, 0); // L
-          channelGain.connect(merger, 0, 1); // R
-
-          // Analisador alimentado exclusivamente pelo canal físico selecionado da interface
-          this.recordingAnalyser = ctx.createAnalyser();
-          this.recordingAnalyser.fftSize = 512;
-          this.recordingAnalyser.smoothingTimeConstant = 0.25;
-          channelGain.connect(this.recordingAnalyser);
-
-          hardwareFeedNode = merger;
-        } else {
-          // Entrada padrão estéreo (Canais 1 e 2)
-          this.recordingAnalyser = ctx.createAnalyser();
-          this.recordingAnalyser.fftSize = 512;
-          this.recordingAnalyser.smoothingTimeConstant = 0.25;
-          this.recordingSourceNode.connect(this.recordingAnalyser);
-
-          if (totalChannels > 2) {
-            const splitter = ctx.createChannelSplitter(totalChannels);
-            splitter.channelCountMode = 'explicit';
-            splitter.channelInterpretation = 'discrete';
-            this.recordingSplitterNode = splitter;
-            this.recordingSourceNode.connect(splitter);
-
-            const merger = ctx.createChannelMerger(2);
-            merger.channelInterpretation = 'discrete';
-            this.recordingChannelMerger = merger;
-            splitter.connect(merger, 0, 0); // In 1 -> L
-            splitter.connect(merger, 1, 1); // In 2 -> R
-            hardwareFeedNode = merger;
-          } else {
-            hardwareFeedNode = this.recordingSourceNode;
-          }
-        }
-      } catch (e) {
-        console.warn('[AudioEngine] Could not initialize recording audio graph / splitter:', e);
+        this.recordingAnalyser = ctx.createAnalyser();
+        this.recordingAnalyser.fftSize = 512;
+        this.recordingSourceNode.connect(this.recordingAnalyser);
+        hardwareFeedNode = this.recordingSourceNode;
       }
     }
 
@@ -2050,7 +2292,7 @@ export class AudioEngine {
       processorOptions: { chunkSeconds: 3 },
     });
     const silentGain = ctx.createGain();
-    silentGain.gain.value = 0.00000001;
+    silentGain.gain.value = 0.00001;
     captureSource.connect(worklet);
     worklet.connect(silentGain);
     silentGain.connect(ctx.destination);
@@ -2066,6 +2308,7 @@ export class AudioEngine {
       if (data?.type === 'peak') {
         const peak = Math.min(1, Number(data.value) || 0);
         this.liveRecordingPeaks.push(peak);
+        this.setTrackLivePeak(activeRecordingTrackId, peak);
         this.onRecordingPeakCallback?.(this.liveRecordingPeaks, peak);
       } else if (data?.type === 'chunk') {
         const left = data.left as Float32Array;
@@ -2145,7 +2388,6 @@ export class AudioEngine {
       }
       this.recordingAnalyser = null;
       if (this.instrumentRecordingTrackId && this.instrumentRecordingBus) {
-        virtualInstrumentEngine.disconnectTrackAudioFrom(this.instrumentRecordingTrackId, this.instrumentRecordingBus);
         const medusaPin = this.getTrackMedusaPin(this.instrumentRecordingTrackId);
         if (medusaPin) {
           try { medusaPin.disconnect(this.instrumentRecordingBus); } catch {}
@@ -2427,718 +2669,116 @@ export class AudioEngine {
     return new Blob([outBuffer], { type: 'audio/wav' });
   }
 
-  // --- Spectral Feature Extraction for AI Mix Assistant ---
+  // --- Spectral Feature Extraction for AI Mix Assistant (Real 3-Band Crossover) ---
   public extractAudioFeatures(buffer: AudioBuffer): {
     rmsDb: number;
     peakDb: number;
     spectralBalance: { low: number; mid: number; high: number };
   } {
     const data = buffer.getChannelData(0);
+    const fs = buffer.sampleRate || 48000;
     let sumSquares = 0;
     let peak = 0;
 
+    // 1st-order crossover estimators: Low <= 250 Hz, Mid 250..4000 Hz, High >= 4000 Hz
+    const alphaLow = 1 - Math.exp((-2 * Math.PI * 250) / fs);
+    const alphaHigh = 1 - Math.exp((-2 * Math.PI * 4000) / fs);
+    let lpLow = 0;
+    let lpMid = 0;
+    let sumLow = 0;
+    let sumMid = 0;
+    let sumHigh = 0;
+
     for (let i = 0; i < data.length; i++) {
-      const val = Math.abs(data[i]);
-      sumSquares += val * val;
-      if (val > peak) peak = val;
+      const x = data[i];
+      const absX = Math.abs(x);
+      sumSquares += x * x;
+      if (absX > peak) peak = absX;
+
+      lpLow += alphaLow * (x - lpLow);
+      lpMid += alphaHigh * (x - lpMid);
+      const midBand = lpMid - lpLow;
+      const highBand = x - lpMid;
+
+      sumLow += lpLow * lpLow;
+      sumMid += midBand * midBand;
+      sumHigh += highBand * highBand;
     }
 
-    const rms = Math.sqrt(sumSquares / data.length);
+    const len = Math.max(1, data.length);
+    const rms = Math.sqrt(sumSquares / len);
     const rmsDb = Math.max(-100, Math.round(20 * Math.log10(rms || 0.0001)));
     const peakDb = Math.max(-100, Math.round(20 * Math.log10(peak || 0.0001)));
 
-    // Simulated spectral balance estimation based on frequency distribution
+    const lowDb = Math.max(-100, Math.round(20 * Math.log10(Math.sqrt(sumLow / len) || 0.0001)));
+    const midDb = Math.max(-100, Math.round(20 * Math.log10(Math.sqrt(sumMid / len) || 0.0001)));
+    const highDb = Math.max(-100, Math.round(20 * Math.log10(Math.sqrt(sumHigh / len) || 0.0001)));
+
     return {
       rmsDb,
       peakDb,
-      spectralBalance: {
-        low: Math.round(rmsDb - 2),
-        mid: Math.round(rmsDb - 4),
-        high: Math.round(rmsDb - 8),
-      }
+      spectralBalance: { low: lowDb, mid: midDb, high: highDb },
     };
   }
 
-  // --- Real-time MIDI Polyphonic Synthesizer ---
-  public playMidiNoteOn(note: number, velocity: number = 100, targetTrackId: string, instrument?: InstrumentType) {
-    this.init();
-    const ctx = this.getContext();
-    if (!ctx) return;
+  // --- Native Harmony AI MIDI & Telemetry Control ---
+  public sendHarmonyMidiNoteOn(targetTrackId: string, note: number, _velocity: number = 100): void {
+    const nodes = this.trackNodesMap.get(targetTrackId);
+    if (nodes?.harmonyNode) {
+      nodes.harmonyNode.port.postMessage({ type: 'noteOn', note });
+    }
+  }
 
-    if (!targetTrackId) {
-      console.warn('[AudioEngine] playMidiNoteOn rejeitado: targetTrackId é obrigatório para isolamento estrito de canais.');
+  public sendHarmonyMidiNoteOff(targetTrackId: string, note: number): void {
+    const nodes = this.trackNodesMap.get(targetTrackId);
+    if (nodes?.harmonyNode) {
+      nodes.harmonyNode.port.postMessage({ type: 'noteOff', note });
+    }
+  }
+
+  public allMidiNotesOff(targetTrackId?: string): void {
+    if (targetTrackId) {
+      const nodes = this.trackNodesMap.get(targetTrackId);
+      if (nodes?.harmonyNode) {
+        nodes.harmonyNode.port.postMessage({ type: 'allNotesOff' });
+      }
       return;
     }
-
-    // Convert MIDI note number to frequency (A4 = 69 = 440Hz)
-    const freq = 440 * Math.pow(2, (note - 69) / 12);
-    const velFactor = Math.max(0.05, Math.min(1.0, velocity / 127));
-
-    // Obtém ou inicializa o mapa de vozes ativas exclusivo da trilha
-    let trackVoices = this.activeMidiVoices.get(targetTrackId);
-    if (!trackVoices) {
-      trackVoices = new Map<number, ActiveMidiVoice>();
-      this.activeMidiVoices.set(targetTrackId, trackVoices);
-    }
-
-    // Registra tecla física pressionada e remove de pendências
-    let held = this.physicallyHeldMidiKeys.get(targetTrackId);
-    if (!held) {
-      held = new Set<number>();
-      this.physicallyHeldMidiKeys.set(targetTrackId, held);
-    }
-    held.add(note);
-    this.pendingMidiVoices.get(targetTrackId)?.delete(note);
-
-    // Release existing voice for this note if still sounding on this specific track
-    if (trackVoices.has(note)) {
-      const oldVoice = trackVoices.get(note);
-      if (oldVoice) {
-        try {
-          oldVoice.gain.gain.cancelScheduledValues(ctx.currentTime);
-          oldVoice.gain.gain.setValueAtTime(0, ctx.currentTime);
-          for (const n of oldVoice.stopNodes) {
-            try { n.stop?.(ctx.currentTime + 0.01); } catch {}
-          }
-        } catch {}
+    this.trackNodesMap.forEach((nodes) => {
+      if (nodes.harmonyNode) {
+        nodes.harmonyNode.port.postMessage({ type: 'allNotesOff' });
       }
-      trackVoices.delete(note);
-    }
-
-    // Determine target destination (EXCLUSIVAMENTE o nó de entrada isolado da trilha)
-    let trackNodes = this.trackNodesMap.get(targetTrackId);
-    if (!trackNodes) {
-      this.setupTrack({ id: targetTrackId, volume: 1.0, pan: 0, isMuted: false, isSoloed: false, clips: [] } as any);
-      trackNodes = this.trackNodesMap.get(targetTrackId);
-    }
-
-    if (!trackNodes?.inputNode) {
-      console.warn(`[AudioEngine] Faixa ${targetTrackId} não possui inputNode configurado. Sinal ignorado para evitar vazamento.`);
-      return;
-    }
-
-    const destination: AudioNode = trackNodes.inputNode;
-
-    const now = ctx.currentTime;
-    const voiceGain = ctx.createGain();
-    const stopNodes: Array<{ stop?: (time?: number) => void }> = [];
-    const disconnectNodes: AudioNode[] = [voiceGain];
-
-    // ===== TIMBRES DISTINTOS POR TIPO DE INSTRUMENTO =====
-    let releaseTime = 0.15;
-
-    switch (instrument) {
-      case 'piano': {
-        // ── PIANO ACÚSTICO DE CAUDA (GRAND PIANO) ──
-        // Espectro harmônico acústico rico (madeira de abeto + cordas de aço aveludadas)
-        const real = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        const imag = new Float32Array([0, 1.0, 0.58, 0.35, 0.20, 0.12, 0.08, 0.05, 0.03, 0.02]);
-        const pianoWave = ctx.createPeriodicWave(real, imag);
-
-        const osc = ctx.createOscillator();
-        osc.setPeriodicWave(pianoWave);
-        osc.frequency.setValueAtTime(freq, now);
-
-        // Harmônico superior de ressonância natural (oitava acima suave)
-        const oscBright = ctx.createOscillator();
-        oscBright.type = 'sine';
-        oscBright.frequency.setValueAtTime(freq * 2, now);
-        const brightGain = ctx.createGain();
-        brightGain.gain.setValueAtTime(0.12 * velFactor, now);
-        brightGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-        oscBright.connect(brightGain);
-
-        // Filtro passa-baixas dinâmico sensível à intensidade do toque (sem cliques metálicos)
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        const cutoff = Math.min(10000, 1000 + freq * 3.0 + velFactor * 4500);
-        filter.frequency.setValueAtTime(cutoff, now);
-        filter.frequency.exponentialRampToValueAtTime(Math.max(180, freq * 1.6), now + 2.0);
-        filter.Q.setValueAtTime(1.0, now);
-
-        osc.connect(filter);
-        brightGain.connect(filter);
-        filter.connect(voiceGain);
-
-        const peakVol = 0.32 * velFactor;
-        const decayTime = 1.8 + (1 - velFactor) * 1.0;
-        const sustainLevel = 0.16;
-        releaseTime = 0.3;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.008); // ataque aveludado e suave
-        voiceGain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peakVol * sustainLevel), now + decayTime);
-
-        osc.start(now);
-        oscBright.start(now);
-
-        stopNodes.push(osc, oscBright);
-        disconnectNodes.push(osc, oscBright, brightGain, filter);
-        break;
-      }
-
-      case 'guitar': {
-        // ── GUITARRA / VIOLÃO DEDILHADO (PLUCKED STRING) ──
-        // Onda harmônica de corda dedilhada com ressonância de corpo acústico
-        const real = new Float32Array([0, 0, 0, 0, 0, 0, 0]);
-        const imag = new Float32Array([0, 1.0, 0.72, 0.44, 0.28, 0.16, 0.08]);
-        const guitarWave = ctx.createPeriodicWave(real, imag);
-
-        const osc = ctx.createOscillator();
-        osc.setPeriodicWave(guitarWave);
-        osc.frequency.setValueAtTime(freq, now);
-
-        // Simulação da ressonância de madeira do corpo do violão
-        const bodyFilter = ctx.createBiquadFilter();
-        bodyFilter.type = 'peaking';
-        bodyFilter.frequency.setValueAtTime(280, now);
-        bodyFilter.gain.setValueAtTime(4, now);
-        bodyFilter.Q.setValueAtTime(1.5, now);
-
-        // Decaimento suave das frequências altas
-        const dampFilter = ctx.createBiquadFilter();
-        dampFilter.type = 'lowpass';
-        dampFilter.frequency.setValueAtTime(Math.min(8000, 2400 + velFactor * 3000), now);
-        dampFilter.frequency.exponentialRampToValueAtTime(Math.max(150, freq * 1.2), now + 0.8);
-        dampFilter.Q.setValueAtTime(1.5, now);
-
-        osc.connect(bodyFilter);
-        bodyFilter.connect(dampFilter);
-        dampFilter.connect(voiceGain);
-
-        const peakVol = 0.3 * velFactor;
-        const decayTime = 1.1 + (1 - velFactor) * 0.4;
-        releaseTime = 0.22;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.006);
-        voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + decayTime);
-
-        osc.start(now);
-
-        stopNodes.push(osc);
-        disconnectNodes.push(osc, bodyFilter, dampFilter);
-        break;
-      }
-
-      case 'bass': {
-        // ── BAIXO ELÉTRICO ENCORPADO (SUB-BASS & PUNCH) ──
-        // Osc 1: Senóide profunda na fundamental (graves sólidos de 40-250Hz)
-        const subOsc = ctx.createOscillator();
-        subOsc.type = 'sine';
-        subOsc.frequency.setValueAtTime(freq, now);
-
-        // Osc 2: Onda dente-de-serra passando por filtro com envelope de 'growl/slap'
-        const gritOsc = ctx.createOscillator();
-        gritOsc.type = 'sawtooth';
-        gritOsc.frequency.setValueAtTime(freq, now);
-
-        const gritFilter = ctx.createBiquadFilter();
-        gritFilter.type = 'lowpass';
-        gritFilter.Q.setValueAtTime(4.5, now);
-        // O filtro abre no ataque da palheta/dedo e fecha rápido para o grave
-        gritFilter.frequency.setValueAtTime(Math.min(2200, freq * 4 + 600 * velFactor), now);
-        gritFilter.frequency.exponentialRampToValueAtTime(Math.max(70, freq * 1.4), now + 0.1);
-
-        const subGain = ctx.createGain();
-        subGain.gain.setValueAtTime(0.7, now);
-        const gritGain = ctx.createGain();
-        gritGain.gain.setValueAtTime(0.35, now);
-
-        subOsc.connect(subGain);
-        gritOsc.connect(gritFilter);
-        gritFilter.connect(gritGain);
-
-        subGain.connect(voiceGain);
-        gritGain.connect(voiceGain);
-
-        const peakVol = 0.38 * velFactor;
-        const decayTime = 0.7;
-        const sustainLevel = 0.65;
-        releaseTime = 0.12;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.004);
-        voiceGain.gain.setTargetAtTime(peakVol * sustainLevel, now + 0.004, decayTime * 0.15);
-
-        subOsc.start(now);
-        gritOsc.start(now);
-
-        stopNodes.push(subOsc, gritOsc);
-        disconnectNodes.push(subOsc, gritOsc, subGain, gritGain, gritFilter);
-        break;
-      }
-
-      case 'drums': {
-        // ── BATERIA ELETRÔNICA 808 & KIT DE PERCUSSÃO ──
-        releaseTime = 0.05;
-
-        if (note <= 38) {
-          // BUMBO 808 (KICK): Queda rápida de afinação + transiente de clique
-          const kickOsc = ctx.createOscillator();
-          kickOsc.type = 'sine';
-          kickOsc.frequency.setValueAtTime(160, now);
-          kickOsc.frequency.exponentialRampToValueAtTime(42, now + 0.08);
-
-          // Transiente de clique na cabeça do bumbo
-          const click = ctx.createOscillator();
-          click.type = 'triangle';
-          click.frequency.setValueAtTime(800, now);
-          const clickGain = ctx.createGain();
-          clickGain.gain.setValueAtTime(0.4 * velFactor, now);
-          clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.006);
-          click.connect(clickGain);
-          clickGain.connect(voiceGain);
-
-          kickOsc.connect(voiceGain);
-
-          const peakVol = 0.5 * velFactor;
-          voiceGain.gain.setValueAtTime(0.0001, now);
-          voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.002);
-          voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-
-          kickOsc.start(now);
-          click.start(now);
-          kickOsc.stop(now + 0.46);
-          click.stop(now + 0.02);
-
-          stopNodes.push(kickOsc, click);
-          disconnectNodes.push(kickOsc, click, clickGain);
-        } else if (note <= 42) {
-          // CAIXA (SNARE): Corpo de tambor senoidal + burst de ruído branco filtrado
-          const bodyOsc = ctx.createOscillator();
-          bodyOsc.type = 'triangle';
-          bodyOsc.frequency.setValueAtTime(185, now);
-          bodyOsc.frequency.exponentialRampToValueAtTime(110, now + 0.07);
-
-          const bodyGain = ctx.createGain();
-          bodyGain.gain.setValueAtTime(0.3 * velFactor, now);
-          bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-          bodyOsc.connect(bodyGain);
-          bodyGain.connect(voiceGain);
-
-          // Ruído de esteira da caixa
-          const noiseSrc = ctx.createBufferSource();
-          noiseSrc.buffer = this.getNoiseBuffer();
-          const noiseFilter = ctx.createBiquadFilter();
-          noiseFilter.type = 'bandpass';
-          noiseFilter.frequency.setValueAtTime(1900, now);
-          noiseFilter.Q.setValueAtTime(1.2, now);
-
-          const noiseGain = ctx.createGain();
-          noiseGain.gain.setValueAtTime(0.35 * velFactor, now);
-          noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-
-          noiseSrc.connect(noiseFilter);
-          noiseFilter.connect(noiseGain);
-          noiseGain.connect(voiceGain);
-
-          voiceGain.gain.setValueAtTime(1.0, now);
-
-          bodyOsc.start(now);
-          noiseSrc.start(now);
-          bodyOsc.stop(now + 0.14);
-          noiseSrc.stop(now + 0.2);
-
-          stopNodes.push(bodyOsc, noiseSrc);
-          disconnectNodes.push(bodyOsc, noiseSrc, bodyGain, noiseFilter, noiseGain);
-        } else if (note <= 46) {
-          // HI-HAT FECHADO: Burst ultra-rápido de ruído metálico passa-altas
-          const noiseSrc = ctx.createBufferSource();
-          noiseSrc.buffer = this.getNoiseBuffer();
-          const hatFilter = ctx.createBiquadFilter();
-          hatFilter.type = 'highpass';
-          hatFilter.frequency.setValueAtTime(8200, now);
-
-          const hatGain = ctx.createGain();
-          hatGain.gain.setValueAtTime(0.24 * velFactor, now);
-          hatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
-
-          noiseSrc.connect(hatFilter);
-          hatFilter.connect(hatGain);
-          hatGain.connect(voiceGain);
-
-          voiceGain.gain.setValueAtTime(1.0, now);
-
-          noiseSrc.start(now);
-          noiseSrc.stop(now + 0.05);
-
-          stopNodes.push(noiseSrc);
-          disconnectNodes.push(noiseSrc, hatFilter, hatGain);
-        } else if (note <= 50) {
-          // HI-HAT ABERTO: Ruído metálico passa-altas com decaimento longo
-          const noiseSrc = ctx.createBufferSource();
-          noiseSrc.buffer = this.getNoiseBuffer();
-          const hatFilter = ctx.createBiquadFilter();
-          hatFilter.type = 'highpass';
-          hatFilter.frequency.setValueAtTime(7500, now);
-
-          const hatGain = ctx.createGain();
-          hatGain.gain.setValueAtTime(0.22 * velFactor, now);
-          hatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-
-          noiseSrc.connect(hatFilter);
-          hatFilter.connect(hatGain);
-          hatGain.connect(voiceGain);
-
-          voiceGain.gain.setValueAtTime(1.0, now);
-
-          noiseSrc.start(now);
-          noiseSrc.stop(now + 0.35);
-
-          stopNodes.push(noiseSrc);
-          disconnectNodes.push(noiseSrc, hatFilter, hatGain);
-        } else {
-          // TOMS / PERCUSSÃO AFINADA
-          const tomOsc = ctx.createOscillator();
-          tomOsc.type = 'sine';
-          tomOsc.frequency.setValueAtTime(freq * 1.5, now);
-          tomOsc.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.7), now + 0.15);
-
-          const peakVol = 0.35 * velFactor;
-          voiceGain.gain.setValueAtTime(0.0001, now);
-          voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.003);
-          voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-
-          tomOsc.connect(voiceGain);
-          tomOsc.start(now);
-          tomOsc.stop(now + 0.3);
-
-          stopNodes.push(tomOsc);
-          disconnectNodes.push(tomOsc);
-        }
-        break;
-      }
-
-      case 'organ': {
-        // ── ÓRGÃO HAMMOND B3 (DRAWBARS ADITIVOS CLÁSSICOS + ROTOR LESLIE) ──
-        // 4 Drawbars clássicos: 16' (0.5x), 8' (1.0x), 4' (2.0x), 2' (4.0x)
-        const subOsc = ctx.createOscillator(); // 16'
-        subOsc.type = 'sine';
-        subOsc.frequency.setValueAtTime(freq * 0.5, now);
-
-        const fundOsc = ctx.createOscillator(); // 8'
-        fundOsc.type = 'sine';
-        fundOsc.frequency.setValueAtTime(freq, now);
-
-        const fourthOsc = ctx.createOscillator(); // 4'
-        fourthOsc.type = 'sine';
-        fourthOsc.frequency.setValueAtTime(freq * 2.0, now);
-
-        const secOsc = ctx.createOscillator(); // 2'
-        secOsc.type = 'sine';
-        secOsc.frequency.setValueAtTime(freq * 4.0, now);
-
-        // Leslie Vibrato sutil (5.5Hz)
-        const leslieLfo = ctx.createOscillator();
-        leslieLfo.type = 'sine';
-        leslieLfo.frequency.setValueAtTime(5.5, now);
-        const leslieGain = ctx.createGain();
-        leslieGain.gain.setValueAtTime(3.5, now); // +/- 3.5 Hz pitch modulation
-        leslieLfo.connect(leslieGain);
-        leslieGain.connect(fundOsc.frequency);
-        leslieGain.connect(fourthOsc.frequency);
-
-        const organMix = ctx.createGain();
-        organMix.gain.setValueAtTime(0.24 * velFactor, now);
-
-        subOsc.connect(organMix);
-        fundOsc.connect(organMix);
-        fourthOsc.connect(organMix);
-        secOsc.connect(organMix);
-        organMix.connect(voiceGain);
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(1.0, now + 0.006); // Órgão tem sustain 100%
-        releaseTime = 0.04; // Release rápido de teclas de órgão
-
-        subOsc.start(now);
-        fundOsc.start(now);
-        fourthOsc.start(now);
-        secOsc.start(now);
-        leslieLfo.start(now);
-
-        stopNodes.push(subOsc, fundOsc, fourthOsc, secOsc, leslieLfo);
-        disconnectNodes.push(subOsc, fundOsc, fourthOsc, secOsc, leslieLfo, leslieGain, organMix);
-        break;
-      }
-
-      case 'strings': {
-        // ── CORDAS ORQUESTRAIS (ENSEMBLE SINFÔNICO ESTÉREO) ──
-        // Duas vozes dente-de-serra levemente desafinadas para naturalidade orquestral
-        const oscL = ctx.createOscillator();
-        oscL.type = 'sawtooth';
-        oscL.frequency.setValueAtTime(freq * 0.996, now); // -7 cents
-
-        const oscR = ctx.createOscillator();
-        oscR.type = 'sawtooth';
-        oscR.frequency.setValueAtTime(freq * 1.004, now); // +7 cents
-
-        const stringFilter = ctx.createBiquadFilter();
-        stringFilter.type = 'lowpass';
-        stringFilter.frequency.setValueAtTime(Math.min(6500, freq * 4.5), now);
-        stringFilter.Q.setValueAtTime(1.8, now);
-
-        const mixGain = ctx.createGain();
-        mixGain.gain.setValueAtTime(0.2 * velFactor, now);
-
-        oscL.connect(stringFilter);
-        oscR.connect(stringFilter);
-        stringFilter.connect(mixGain);
-        mixGain.connect(voiceGain);
-
-        const attackTime = 0.14; // Ataque orquestral suave de arco
-        releaseTime = 0.55; // Release orquestral caloroso
-        const peakVol = 1.0;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + attackTime);
-        voiceGain.gain.setTargetAtTime(peakVol * 0.85, now + attackTime, 0.4);
-
-        oscL.start(now);
-        oscR.start(now);
-
-        stopNodes.push(oscL, oscR);
-        disconnectNodes.push(oscL, oscR, stringFilter, mixGain);
-        break;
-      }
-
-      case 'pad': {
-        // ── LUSH WARM PAD (ATMOSFERA SUAVE & CORPO) ──
-        const osc1 = ctx.createOscillator();
-        osc1.type = 'triangle';
-        osc1.frequency.setValueAtTime(freq, now);
-
-        const osc2 = ctx.createOscillator();
-        osc2.type = 'sawtooth';
-        osc2.frequency.setValueAtTime(freq * 1.502, now); // Quinta levemente aberta
-
-        const padFilter = ctx.createBiquadFilter();
-        padFilter.type = 'lowpass';
-        padFilter.frequency.setValueAtTime(Math.min(4000, freq * 2.8), now);
-        padFilter.Q.setValueAtTime(2.2, now);
-
-        const mixGain = ctx.createGain();
-        mixGain.gain.setValueAtTime(0.22 * velFactor, now);
-
-        osc1.connect(padFilter);
-        osc2.connect(padFilter);
-        padFilter.connect(mixGain);
-        mixGain.connect(voiceGain);
-
-        const attackTime = 0.45;
-        releaseTime = 1.2;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(1.0, now + attackTime);
-        voiceGain.gain.setTargetAtTime(0.75, now + attackTime, 0.5);
-
-        osc1.start(now);
-        osc2.start(now);
-
-        stopNodes.push(osc1, osc2);
-        disconnectNodes.push(osc1, osc2, padFilter, mixGain);
-        break;
-      }
-
-      case 'synth':
-      default: {
-        // ── LEAD SYNTH ANALÓGICO MOOG STYLE ──
-        const osc = ctx.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, now);
-
-        const subOsc = ctx.createOscillator();
-        subOsc.type = 'sine';
-        subOsc.frequency.setValueAtTime(freq * 0.5, now);
-
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(Math.min(16000, freq * 4 + velFactor * 4000), now);
-        filter.Q.setValueAtTime(3.2, now);
-
-        const subGain = ctx.createGain();
-        subGain.gain.setValueAtTime(0.28, now);
-
-        osc.connect(filter);
-        subOsc.connect(subGain);
-        subGain.connect(filter);
-        filter.connect(voiceGain);
-
-        const peakVol = 0.26 * velFactor;
-        releaseTime = 0.16;
-
-        voiceGain.gain.setValueAtTime(0.0001, now);
-        voiceGain.gain.exponentialRampToValueAtTime(peakVol, now + 0.015);
-        voiceGain.gain.setTargetAtTime(peakVol * 0.6, now + 0.015, 0.25);
-
-        osc.start(now);
-        subOsc.start(now);
-
-        stopNodes.push(osc, subOsc);
-        disconnectNodes.push(osc, subOsc, subGain, filter);
-        break;
-      }
-    }
-
-    // ── Conexão EXCLUSIVA com o inputNode da trilha ──
-    voiceGain.connect(destination);
-
-    // Se a DAW estiver gravando instrumento virtual nesta mesma trilha, conecta também ao canal gravador isolado
-    // (Apenas se o inputNode já não estiver conectado ao bus para evitar duplicações/somas redundantes)
-    if (this.isRecording && this.isInstrumentRecording && this.instrumentRecordingBus && this.instrumentRecordingTrackId === targetTrackId) {
-      if (this.connectedTrackInputNode !== destination) {
-        try {
-          voiceGain.connect(this.instrumentRecordingBus);
-        } catch (err) {
-          console.warn('Erro ao conectar voz de instrumento ao bus de gravação:', err);
-        }
-      }
-    }
-
-    // Armazenar voz ativa no mapa exclusivo da trilha
-    trackVoices.set(note, {
-      gain: voiceGain,
-      stopNodes,
-      disconnectNodes,
-      releaseTime,
     });
   }
 
-  public playMidiNoteOff(note: number, targetTrackId?: string) {
-    if (!this.ctx) return;
-
-    const stopVoice = (voice: ActiveMidiVoice) => {
-      const ctx = this.ctx!;
-      const releaseTime = voice.releaseTime ?? 0.15;
-      const now = ctx.currentTime;
-      const stopTime = now + releaseTime + 0.02;
-
-      try {
-        voice.gain.gain.cancelScheduledValues(now);
-        const currentGain = Math.max(0.0001, voice.gain.gain.value || 0.1);
-        voice.gain.gain.setValueAtTime(currentGain, now);
-        voice.gain.gain.linearRampToValueAtTime(0, now + releaseTime);
-      } catch {
-        try {
-          voice.gain.gain.setValueAtTime(0, now);
-        } catch {}
-      } finally {
-        for (const node of voice.stopNodes) {
-          try {
-            node.stop?.(stopTime);
-          } catch {}
-        }
-      }
-
-      setTimeout(() => {
-        for (const node of voice.disconnectNodes) {
-          try {
-            node.disconnect();
-          } catch {}
-        }
-      }, (releaseTime + 0.08) * 1000);
-    };
-
-    if (targetTrackId) {
-      this.physicallyHeldMidiKeys.get(targetTrackId)?.delete(note);
-
-      // Se o pedal de sustain estiver ativo, adia a liberação da nota
-      if (this.trackSustainMap.get(targetTrackId) === true) {
-        if (!this.pendingMidiVoices.has(targetTrackId)) {
-          this.pendingMidiVoices.set(targetTrackId, new Set());
-        }
-        this.pendingMidiVoices.get(targetTrackId)!.add(note);
-        return;
-      }
-
-      const trackVoices = this.activeMidiVoices.get(targetTrackId);
-      if (trackVoices) {
-        const voice = trackVoices.get(note);
-        if (voice) {
-          stopVoice(voice);
-          trackVoices.delete(note);
-        }
-      }
-    } else {
-      // Se não especificou trilha, silencia essa nota em todas as trilhas onde estiver soando
-      this.activeMidiVoices.forEach((trackVoices) => {
-        const voice = trackVoices.get(note);
-        if (voice) {
-          stopVoice(voice);
-          trackVoices.delete(note);
-        }
-      });
+  public setPitchBend(targetTrackId: string, bendValue: number): void {
+    const nodes = this.trackNodesMap.get(targetTrackId);
+    if (nodes?.harmonyNode) {
+      nodes.harmonyNode.port.postMessage({ type: 'pitchBend', value: Math.max(-1, Math.min(1, bendValue)) });
     }
   }
 
-  public allMidiNotesOff(targetTrackId?: string) {
-    const ctx = this.ctx;
-    const now = ctx ? ctx.currentTime : 0;
-
-    const stopAllVoicesInMap = (voicesMap: Map<number, ActiveMidiVoice>) => {
-      voicesMap.forEach((voice) => {
-        try {
-          voice.gain.gain.cancelScheduledValues(now);
-          voice.gain.gain.setValueAtTime(0, now);
-        } catch {}
-        for (const node of voice.stopNodes) {
-          try {
-            node.stop?.(now);
-          } catch {}
-        }
-        try {
-          voice.gain.disconnect();
-        } catch {}
-        for (const node of voice.disconnectNodes) {
-          try {
-            node.disconnect();
-          } catch {}
-        }
-      });
-      voicesMap.clear();
-    };
-
-    if (targetTrackId) {
-      this.trackSustainMap.delete(targetTrackId);
-      this.pendingMidiVoices.delete(targetTrackId);
-      this.physicallyHeldMidiKeys.delete(targetTrackId);
-
-      const trackVoices = this.activeMidiVoices.get(targetTrackId);
-      if (trackVoices) {
-        stopAllVoicesInMap(trackVoices);
-        this.activeMidiVoices.delete(targetTrackId);
-      }
-    } else {
-      this.trackSustainMap.clear();
-      this.pendingMidiVoices.clear();
-      this.physicallyHeldMidiKeys.clear();
-
-      for (const [, trackVoices] of this.activeMidiVoices.entries()) {
-        stopAllVoicesInMap(trackVoices);
-      }
-      this.activeMidiVoices.clear();
+  public triggerHarmonyAutoKey(targetTrackId: string): void {
+    const nodes = this.trackNodesMap.get(targetTrackId);
+    if (nodes?.harmonyNode) {
+      nodes.harmonyNode.port.postMessage({ type: 'triggerAutoKey' });
     }
   }
 
-  public setPitchBend(targetTrackId: string, bendValue: number, rangeSemitones = 2) {
-    if (!this.ctx) return;
-    const trackVoices = this.activeMidiVoices.get(targetTrackId);
-    if (!trackVoices) return;
-    const clampedBend = Math.max(-1, Math.min(1, bendValue));
-    const cents = clampedBend * rangeSemitones * 100;
-    const now = this.ctx.currentTime;
-    trackVoices.forEach((voice) => {
-      for (const node of voice.stopNodes) {
-        const osc = node as unknown as OscillatorNode;
-        if (osc?.detune) {
-          try {
-            osc.detune.cancelScheduledValues(now);
-            osc.detune.setValueAtTime(cents, now);
-          } catch {}
-        }
-      }
-    });
+  public getHarmonyTelemetry(trackId: string): HarmonyTelemetry | null {
+    return this.harmonyTelemetryMap.get(trackId) || null;
+  }
+
+  public onHarmonyTelemetry(trackId: string, cb: (t: HarmonyTelemetry) => void): () => void {
+    let set = this.harmonyTelemetryListeners.get(trackId);
+    if (!set) {
+      set = new Set();
+      this.harmonyTelemetryListeners.set(trackId, set);
+    }
+    set.add(cb);
+    return () => {
+      set?.delete(cb);
+    };
   }
 
   public panic(): void {

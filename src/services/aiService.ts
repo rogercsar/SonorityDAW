@@ -152,19 +152,15 @@ export async function requestAIMixAnalysis(
       name.includes('kick') ||
       name.includes('bateria') ||
       name.includes('drum') ||
-      name.includes('snare') ||
-      track.instrument === 'drums';
-    const isBass = name.includes('bass') || name.includes('baixo') || track.instrument === 'bass';
+      name.includes('snare');
+    const isBass = name.includes('bass') || name.includes('baixo');
     const isGuitarOrKeys =
       name.includes('guitar') ||
       name.includes('viol') ||
       name.includes('piano') ||
       name.includes('keys') ||
       name.includes('synth') ||
-      name.includes('pad') ||
-      track.instrument === 'organ' ||
-      track.instrument === 'strings' ||
-      track.instrument === 'guitar';
+      name.includes('pad');
 
     let gainAdjustmentDb = 0;
     let recommendedPan = 0;

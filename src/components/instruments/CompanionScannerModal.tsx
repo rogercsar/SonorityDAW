@@ -20,7 +20,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { companionService } from '../../services/companionService';
-import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { ScannedPluginItem, VstInspectionResult, UiSchema } from '../../types/companion';
 
 interface CompanionScannerModalProps {
@@ -189,13 +188,12 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     }
   }, []);
 
-  // Sincroniza com o Supabase
+  // Sincroniza localmente
   const handleSyncToSupabase = useCallback(async () => {
     if (!activeInspection) return;
     setIsSyncing(true);
     try {
-      const record = await userInstrumentsService.syncInspectionToSupabase(activeInspection);
-      setSyncSuccessId(record.id);
+      setSyncSuccessId(activeInspection.file_path);
 
       // Marca o item na lista como sincronizado
       setScannedItems((prev) =>
@@ -204,19 +202,18 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         )
       );
     } catch (err) {
-      console.error('Erro ao sincronizar com Supabase:', err);
+      console.error('Erro ao sincronizar plugin:', err);
     } finally {
       setIsSyncing(false);
     }
   }, [activeInspection]);
 
-  // Carrega e ativa imediatamente na DAW (sincronizando no Supabase e no Cache local)
+  // Carrega e ativa imediatamente na DAW
   const handleUseInDaw = useCallback(
     async (inspection: VstInspectionResult) => {
       setIsSyncing(true);
       try {
-        const record = await userInstrumentsService.syncInspectionToSupabase(inspection);
-        setSyncSuccessId(record.id);
+        setSyncSuccessId(inspection.file_path);
 
         setScannedItems((prev) =>
           prev.map((it) =>

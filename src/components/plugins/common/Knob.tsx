@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 
 interface KnobProps {
   label: string;
@@ -9,6 +9,7 @@ interface KnobProps {
   unit?: string;
   color?: string;
   size?: number;
+  formatValue?: (val: number) => string;
   onChange: (val: number) => void;
 }
 
@@ -20,126 +21,113 @@ export const Knob: React.FC<KnobProps> = ({
   step = 1,
   unit = '',
   color = '#6366f1',
-  size = 56,
+  size = 52,
+  formatValue,
   onChange,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const startYRef = useRef(0);
-  const startValRef = useRef(value);
+  const startYRef = useRef<number>(0);
+  const startValRef = useRef<number>(value);
 
-  // Normalize value to 0..1
-  const normalized = Math.max(0, Math.min(1, (value - min) / (max - min)));
-  
-  // Angle: -135deg (min) to +135deg (max) -> 270 deg total range
+  const normalized = Math.max(0, Math.min(1, (value - min) / (max - min || 1)));
   const angle = -135 + normalized * 270;
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-    startYRef.current = e.clientY;
-    startValRef.current = value;
-  };
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(true);
+      startYRef.current = e.clientY;
+      startValRef.current = value;
+    },
+    [value]
+  );
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging) return;
-      const deltaY = startYRef.current - e.clientY;
+    if (!isDragging) return;
+    const onMove = (e: PointerEvent) => {
+      const dy = startYRef.current - e.clientY;
       const range = max - min;
-      const sensitivity = 0.005; // pixels to value factor
-      let newVal = startValRef.current + deltaY * range * sensitivity;
-      newVal = Math.max(min, Math.min(max, newVal));
-
-      if (step) {
-        newVal = Math.round(newVal / step) * step;
-      }
-      onChange(Number(newVal.toFixed(2)));
+      const raw = startValRef.current + (dy / 140) * range;
+      const stepped = Math.round(raw / step) * step;
+      const clamped = Math.max(min, Math.min(max, Number(stepped.toFixed(4))));
+      onChange(clamped);
     };
-
-    const handleMouseUp = () => {
-      setIsDragging(false);
-    };
-
-    if (isDragging) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    }
-
+    const onUp = () => setIsDragging(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
     };
   }, [isDragging, min, max, step, onChange]);
 
-  // SVG Arc calculation
-  const radius = (size - 10) / 2;
-  const strokeWidth = 3;
-  const center = size / 2;
-  const circumference = 2 * Math.PI * radius;
-  // 270 deg of arc = 0.75 of circumference
-  const arcLength = circumference * 0.75;
-  const strokeDashoffset = arcLength * (1 - normalized);
+  const displayValue = formatValue
+    ? formatValue(value)
+    : `${Number.isInteger(step) ? Math.round(value) : value.toFixed(1)}${unit}`;
+
+  const r = size * 0.38;
+  const cx = size / 2;
+  const cy = size / 2;
+  const circumference = 2 * Math.PI * r;
+  const arcLen = (270 / 360) * circumference;
+  const activeLen = arcLen * normalized;
 
   return (
-    <div className="flex flex-col items-center select-none group">
-      <div 
-        className="relative cursor-ns-resize flex items-center justify-center"
+    <div className="flex flex-col items-center gap-1 select-none">
+      <div
+        onPointerDown={handlePointerDown}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onChange((min + max) / 2);
+        }}
         style={{ width: size, height: size }}
-        onMouseDown={handleMouseDown}
+        className="relative cursor-ns-resize flex items-center justify-center group"
+        title={`${label}: ${displayValue} (Arraste verticalmente)`}
       >
-        <svg width={size} height={size} className="transform -rotate-225">
-          {/* Background Track */}
+        <svg width={size} height={size} className="overflow-visible">
           <circle
-            cx={center}
-            cy={center}
-            r={radius}
-            fill="transparent"
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
             stroke="#27272a"
-            strokeWidth={strokeWidth}
-            strokeDasharray={`${arcLength} ${circumference}`}
+            strokeWidth={3.5}
+            strokeDasharray={`${arcLen} ${circumference}`}
             strokeLinecap="round"
+            transform={`rotate(135 ${cx} ${cy})`}
           />
-          {/* Active Value Track */}
           <circle
-            cx={center}
-            cy={center}
-            r={radius}
-            fill="transparent"
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
             stroke={color}
-            strokeWidth={strokeWidth}
-            strokeDasharray={`${arcLength} ${circumference}`}
-            strokeDashoffset={strokeDashoffset}
+            strokeWidth={3.5}
+            strokeDasharray={`${activeLen} ${circumference}`}
             strokeLinecap="round"
-            style={{ transition: isDragging ? 'none' : 'stroke-dashoffset 75ms' }}
+            transform={`rotate(135 ${cx} ${cy})`}
           />
         </svg>
-
-        {/* Knob Body */}
-        <div 
-          className="absolute rounded-full bg-gradient-to-b from-zinc-800 to-zinc-900 border border-zinc-700/80 shadow-inner flex items-center justify-center"
-          style={{ 
-            width: size - 16, 
-            height: size - 16,
-            boxShadow: isDragging ? `0 0 10px ${color}40` : 'inset 0 1px 2px rgba(255,255,255,0.08)'
+        <div
+          className="absolute rounded-full bg-zinc-900 border border-zinc-700/80 shadow-inner flex items-center justify-center"
+          style={{
+            width: size * 0.56,
+            height: size * 0.56,
+            transform: `rotate(${angle}deg)`,
           }}
         >
-          {/* Indicator Dot/Line */}
-          <div 
-            className="w-full h-full relative"
-            style={{ transform: `rotate(${angle}deg)` }}
-          >
-            <div 
-              className="w-1 h-2 rounded-full absolute left-1/2 -translate-x-1/2 top-1"
-              style={{ backgroundColor: color }}
-            />
-          </div>
+          <div
+            className="w-0.5 rounded-full absolute top-1"
+            style={{ height: size * 0.16, backgroundColor: color }}
+          />
         </div>
       </div>
-
-      {/* Label and Value */}
-      <span className="text-[10px] font-medium text-zinc-400 mt-1 uppercase tracking-wider">{label}</span>
-      <span className="text-[10px] font-mono text-white mt-0.5">
-        {value}
-        <span className="text-zinc-500 ml-0.5">{unit}</span>
+      <span className="text-[10px] font-medium text-zinc-400 leading-none truncate max-w-[74px]">
+        {label}
+      </span>
+      <span className="text-[10px] font-mono font-bold text-zinc-200 leading-none">
+        {displayValue}
       </span>
     </div>
   );

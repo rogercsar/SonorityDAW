@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { TrackPlugins } from '../../types/daw';
-import { Knob } from '../instruments/Knob';
+import { Knob } from './common/Knob';
 import {
   Mic2,
   Sparkles,

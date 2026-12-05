@@ -15,16 +15,13 @@ export interface MenuBarProps {
   onOpenProfile?: () => void;
   onGoHome?: () => void;
   onAddTrack?: () => void;
-  onAddMidiTrack?: () => void;
-  onAddDrumTrack?: () => void;
-  onAddBassTrack?: () => void;
+  onAddBacksTrack?: () => void;
   onDeleteSelectedTrack?: () => void;
   onDuplicateSelectedTrack?: () => void;
   onMuteSelectedTrack?: () => void;
   onSoloSelectedTrack?: () => void;
   onArmSelectedTrack?: () => void;
   onOpenFXSelectedTrack?: () => void;
-  onOpenVISelectedTrack?: () => void;
   onSelectAll?: () => void;
   onSelectNone?: () => void;
   onUndo?: () => void;
@@ -190,16 +187,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenProfile,
   onGoHome,
   onAddTrack,
-  onAddMidiTrack,
-  onAddDrumTrack,
-  onAddBassTrack,
+  onAddBacksTrack,
   onDeleteSelectedTrack,
   onDuplicateSelectedTrack,
   onMuteSelectedTrack,
   onSoloSelectedTrack,
   onArmSelectedTrack,
   onOpenFXSelectedTrack,
-  onOpenVISelectedTrack,
   onSelectAll,
   onSelectNone,
   onUndo,
@@ -322,10 +316,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     {
       label: "Inserir",
       items: [
-        { label: "Adicionar faixa de áudio", shortcut: "Ctrl+T", action: onAddTrack },
-        { label: "Adicionar faixa MIDI (sintetizador)", action: onAddMidiTrack || onAddTrack },
-        { label: "Adicionar faixa de bateria (808 / kit)", action: onAddDrumTrack || onAddTrack },
-        { label: "Adicionar faixa de baixo (subgrave)", action: onAddBassTrack || onAddTrack },
+        { label: "Adicionar faixa de áudio / voz", shortcut: "Ctrl+T", action: onAddTrack },
+        { label: "Adicionar faixa de Backing Vocals (Harmony AI)", action: onAddBacksTrack || onAddTrack },
         { separator: true },
         { label: "Criar grupo de faixas...", action: onCreateGroup },
         { separator: true },
@@ -344,8 +336,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: "Ativar solo", shortcut: "S", action: onSoloSelectedTrack },
         { label: "Armar para gravação", shortcut: "R", action: onArmSelectedTrack },
         { separator: true },
-        { label: "Abrir cadeia de efeitos...", action: onOpenFXSelectedTrack },
-        { label: "Abrir instrumento virtual...", action: onOpenVISelectedTrack },
+        { label: "Abrir cadeia de efeitos (Backs & Mix)...", action: onOpenFXSelectedTrack },
       ],
     },
     {

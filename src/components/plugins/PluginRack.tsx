@@ -8,7 +8,10 @@ import { DistortionPlugin } from './DistortionPlugin';
 import { FlangerPlugin } from './FlangerPlugin';
 import { LimiterPlugin } from './LimiterPlugin';
 import { AutoTunePlugin } from './AutoTunePlugin';
+import { HarmonyAIPlugin } from './HarmonyAIPlugin';
+import { VocalMixPlugin } from './VocalMixPlugin';
 import { VstEffectSlot } from './VstEffectSlot';
+import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from '../../utils/pluginDefaults';
 import { CompanionScannerModal } from '../instruments/CompanionScannerModal';
 import {
   X,
@@ -24,6 +27,8 @@ import {
   Mic2,
   Power,
   Layers,
+  Users,
+  AudioLines,
 } from 'lucide-react';
 
 interface PluginRackProps {
@@ -35,6 +40,8 @@ interface PluginRackProps {
 }
 
 export type PluginTab =
+  | 'harmony-ai'
+  | 'vocal-mix'
   | 'eq'
   | 'compressor'
   | 'delay'
@@ -55,6 +62,22 @@ interface EffectDefinition {
 }
 
 const EFFECT_DEFINITIONS: EffectDefinition[] = [
+  {
+    id: 'harmony-ai',
+    title: 'Harmony AI (Backs)',
+    category: 'Criação de Backs',
+    icon: <Users className="w-4 h-4 text-pink-400" />,
+    description: 'Gerador nativo de até 4 vozes de backing em tempo real (Modo Escala Auto-Key ou MIDI ao vivo)',
+    accentColor: '#f472b6',
+  },
+  {
+    id: 'vocal-mix',
+    title: 'Vocal & Back Mix',
+    category: 'Mixagem Studio',
+    icon: <AudioLines className="w-4 h-4 text-cyan-400" />,
+    description: 'Cadeia nativa de estúdio: Proximity, Depth, 90s Silk/Air, Glue LA-2A e De-Esser',
+    accentColor: '#22d3ee',
+  },
   {
     id: 'eq',
     title: 'EQ de 3 Bandas',
@@ -159,6 +182,10 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   // Verifica se o efeito correspondente está ativo ou em bypass
   const isEffectEnabled = (tabId: PluginTab): boolean => {
     switch (tabId) {
+      case 'harmony-ai':
+        return Boolean(track.plugins?.harmonyAI?.enabled);
+      case 'vocal-mix':
+        return Boolean(track.plugins?.vocalMix?.enabled);
       case 'eq':
         return Boolean(track.plugins?.eq?.enabled);
       case 'compressor':
@@ -185,6 +212,16 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   // Alterna o estado de ativação / bypass de um efeito
   const toggleEffect = (tabId: PluginTab) => {
     switch (tabId) {
+      case 'harmony-ai': {
+        const cur = track.plugins.harmonyAI || DEFAULT_HARMONY_AI_SETTINGS;
+        patch({ harmonyAI: { ...cur, enabled: !cur.enabled } });
+        break;
+      }
+      case 'vocal-mix': {
+        const cur = track.plugins.vocalMix || DEFAULT_VOCAL_MIX_SETTINGS;
+        patch({ vocalMix: { ...cur, enabled: !cur.enabled } });
+        break;
+      }
       case 'eq':
         patch({ eq: { ...track.plugins.eq, enabled: !track.plugins.eq.enabled } });
         break;
@@ -445,6 +482,19 @@ export const PluginRack: React.FC<PluginRackProps> = ({
                     : 'opacity-40 select-none pointer-events-none'
                 }`}
               >
+                {activeTab === 'harmony-ai' && (
+                  <HarmonyAIPlugin
+                    trackId={track.id}
+                    settings={track.plugins.harmonyAI}
+                    onChange={(harmonyAI) => patch({ harmonyAI })}
+                  />
+                )}
+                {activeTab === 'vocal-mix' && (
+                  <VocalMixPlugin
+                    settings={track.plugins.vocalMix}
+                    onChange={(vocalMix) => patch({ vocalMix })}
+                  />
+                )}
                 {activeTab === 'eq' && (
                   <ParametricEQ
                     eq={track.plugins.eq}

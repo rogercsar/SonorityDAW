@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Volume2,
   Layout,
-  SkipForward,
   Undo2,
   Redo2,
   Scissors,
@@ -17,8 +16,8 @@ import {
   FolderPlus,
   Plus,
   Timer,
-  Film,
 } from 'lucide-react';
+import { ActionTooltip } from '../common/ActionTooltip';
 
 /** Workspace layout modes for the main DAW window */
 export type LayoutMode = 'standard' | 'split-wings' | 'vertical-console';
@@ -104,8 +103,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   projectMode,
   onBackToVS,
   onGoHome,
-  layoutMode = 'standard',
-  onChangeLayout,
   // Transport Controls
   bpm = 120,
   onChangeBpm,
@@ -143,33 +140,32 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   clipboardClip = null,
   onCreateGroup,
   onAddTrack,
-  onOpenVideoSync,
-  onOpenImportVideo,
-  hasVideoTrack = false,
-  isVideoMonitorVisible = false,
 }: ToolbarProps) => {
-  const toolbarButtonBase = 'h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white';
+  const toolbarButtonBase = 'h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
   const toolbarIconButton = `${toolbarButtonBase} flex items-center justify-center p-1.5`;
-  const toolbarChipButton = 'h-8 rounded-md px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800/80 hover:text-white';
+  const toolbarChipButton = 'h-8 rounded-md px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-zinc-800/80 hover:text-white outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
 
   return (
     <header
       className="h-12 bg-zinc-950 border-b border-zinc-900 px-2 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 z-30 select-none shadow-sm w-full overflow-x-auto scrollbar-none flex-nowrap"
     >
       {/* Brand: Logo button ONLY */}
-      <button
-        onClick={onGoHome}
-        className="flex items-center group cursor-pointer flex-shrink-0 rounded-md p-1 transition-all hover:bg-zinc-800/80"
-        title="Ir para a Página Inicial"
-      >
-        <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-sm shadow-indigo-500/20 group-hover:scale-105 transition-transform">
-          <Volume2 className="w-4 h-4 text-white" />
-        </div>
-      </button>
+      <ActionTooltip label="Ir para a Página Inicial">
+        <button
+          onClick={onGoHome}
+          aria-label="Ir para a Página Inicial"
+          className="flex items-center group cursor-pointer flex-shrink-0 rounded-md p-1 transition-all hover:bg-zinc-800/80 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+        >
+          <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-sm shadow-indigo-500/20 group-hover:scale-105 transition-transform">
+            <Volume2 className="w-4 h-4 text-white" />
+          </div>
+        </button>
+      </ActionTooltip>
 
       {projectMode === 'vs' && onBackToVS && (
         <button
           onClick={onBackToVS}
+          aria-label="Voltar para Modo VS"
           className={`${toolbarChipButton} hidden lg:flex items-center gap-1 flex-shrink-0 cursor-pointer`}
         >
           VS
@@ -187,94 +183,99 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           min="40"
           max="240"
           value={bpm}
+          aria-label="Andamento do projeto em Batidas Por Minuto"
           onChange={(e) => onChangeBpm?.(Number(e.target.value))}
-          className="w-10 bg-transparent text-sm font-mono font-bold text-white outline-none text-center"
+          className="w-10 bg-transparent text-sm font-mono font-bold text-white outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 rounded text-center"
         />
       </div>
 
       {/* Metronome */}
-      <button
-        onClick={onToggleMetronome}
-        className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
-          isMetronomeActive
-            ? 'bg-cyan-500/10 text-cyan-300'
-            : 'text-zinc-300'
-        }`}
-        title="Ligar/Desligar Metrônomo"
-      >
-        <MetronomeIcon className="w-4 h-4" />
-        {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
-      </button>
+      <ActionTooltip label={isMetronomeActive ? "Desativar Metrônomo" : "Ativar Metrônomo"} shortcut="C">
+        <button
+          onClick={onToggleMetronome}
+          aria-label="Metrônomo"
+          className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
+            isMetronomeActive
+              ? 'bg-cyan-500/10 text-cyan-300'
+              : 'text-zinc-300'
+          }`}
+        >
+          <MetronomeIcon className="w-4 h-4" />
+          {isMetronomeActive && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
+        </button>
+      </ActionTooltip>
 
       {/* Count-in Toggle */}
       {onToggleCountIn && (
-        <button
-          onClick={onToggleCountIn}
-          className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
-            countInBeat !== null && countInBeat !== undefined
-              ? 'bg-rose-500/10 text-rose-300 animate-pulse'
-              : isCountInActive
-              ? 'bg-amber-500/10 text-amber-300'
-              : 'text-zinc-400'
-          }`}
-          title={
-            countInBeat !== null && countInBeat !== undefined
-              ? `Contagem Regressiva Ativa: ${countInBeat}!`
-              : isCountInActive
-              ? 'Contagem Regressiva Ativa (1 compasso: 4, 3, 2, 1 antes de gravar)'
-              : 'Ativar Contagem Regressiva (Count-in de 1 compasso)'
-          }
-        >
-          <Timer className="w-4 h-4" />
-          <span className="text-[11px] font-bold tracking-tight">
-            {countInBeat !== null && countInBeat !== undefined ? `${countInBeat}!` : '1234'}
-          </span>
-          {isCountInActive && countInBeat === null && (
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-          )}
-        </button>
+        <ActionTooltip label="Contagem Regressiva (Count-in de 1 compasso)">
+          <button
+            onClick={onToggleCountIn}
+            aria-label="Contagem Regressiva antes de Gravar"
+            className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
+              countInBeat !== null && countInBeat !== undefined
+                ? 'bg-rose-500/10 text-rose-300 animate-pulse'
+                : isCountInActive
+                ? 'bg-amber-500/10 text-amber-300'
+                : 'text-zinc-400'
+            }`}
+          >
+            <Timer className="w-4 h-4" />
+            <span className="text-[11px] font-bold tracking-tight">
+              {countInBeat !== null && countInBeat !== undefined ? `${countInBeat}!` : '1234'}
+            </span>
+            {isCountInActive && countInBeat === null && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+            )}
+          </button>
+        </ActionTooltip>
       )}
 
       {/* Loop Toggle */}
       {onToggleLoop && (
-        <button
-          onClick={onToggleLoop}
-          className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
-            isLoopActive
-              ? 'bg-violet-500/10 text-violet-300'
-              : 'text-zinc-300'
-          }`}
-          title={isLoopActive ? 'Loop ativo — clique para desativar' : 'Ativar Loop'}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" className="flex-shrink-0">
-            <path d="M2 8C2 4.69 4.69 2 8 2c2.07 0 3.9.99 5.07 2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
-            <path d="M14 8c0 3.31-2.69 6-6 6-2.07 0-3.9-.99-5.07-2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
-            <polyline points="11,1 13.5,3 11,5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            <polyline points="5,11 2.5,13 5,15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          {isLoopActive && <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />}
-        </button>
+        <ActionTooltip label={isLoopActive ? "Desativar Loop" : "Ativar Reprodução em Loop"} shortcut="R">
+          <button
+            onClick={onToggleLoop}
+            aria-label="Alternar modo Loop"
+            className={`${toolbarChipButton} flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
+              isLoopActive
+                ? 'bg-violet-500/10 text-violet-300'
+                : 'text-zinc-300'
+            }`}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" className="flex-shrink-0">
+              <path d="M2 8C2 4.69 4.69 2 8 2c2.07 0 3.9.99 5.07 2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+              <path d="M14 8c0 3.31-2.69 6-6 6-2.07 0-3.9-.99-5.07-2.52" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+              <polyline points="11,1 13.5,3 11,5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              <polyline points="5,11 2.5,13 5,15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            {isLoopActive && <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />}
+          </button>
+        </ActionTooltip>
       )}
 
       {/* Undo / Redo */}
       {onUndo && onRedo && (
         <div className="flex items-center rounded-md bg-zinc-900/40 p-1 flex-shrink-0">
-          <button
-            onClick={onUndo}
-            disabled={!canUndo}
-            className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            title="Desfazer (Ctrl+Z)"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onRedo}
-            disabled={!canRedo}
-            className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            title="Refazer (Ctrl+Y)"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
+          <ActionTooltip label="Desfazer" shortcut="Ctrl+Z">
+            <button
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label="Desfazer ação"
+              className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-indigo-400"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Refazer" shortcut="Ctrl+Y">
+            <button
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label="Refazer ação"
+              className="p-1.5 rounded text-zinc-300 hover:text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-indigo-400"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </ActionTooltip>
         </div>
       )}
 
@@ -283,73 +284,83 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
       {/* Cortar & Excluir — apenas ícones compactos */}
       <div className="flex items-center gap-0.5 rounded-md bg-zinc-900/40 p-0.5 flex-shrink-0">
-        <button
-          onClick={onSplitClip}
-          disabled={!selectedClipId}
-          className={`${toolbarIconButton} ${
-            selectedClipId
-              ? 'text-zinc-100 hover:text-white'
-              : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
-          }`}
-          title="Dividir Bloco Selecionado na Posição do Marcador (Split / S)"
-        >
-          <Scissors className="w-4 h-4 text-cyan-400" />
-        </button>
+        <ActionTooltip label="Dividir Bloco Selecionado na Posição" shortcut="S">
+          <button
+            onClick={onSplitClip}
+            disabled={!selectedClipId}
+            aria-label="Dividir bloco de áudio selecionado"
+            className={`${toolbarIconButton} ${
+              selectedClipId
+                ? 'text-zinc-100 hover:text-white'
+                : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
+            }`}
+          >
+            <Scissors className="w-4 h-4 text-cyan-400" />
+          </button>
+        </ActionTooltip>
 
-        <button
-          onClick={onDeleteClip}
-          disabled={!selectedClipId}
-          className={`${toolbarIconButton} ${
-            selectedClipId
-              ? 'text-rose-400 hover:text-rose-300'
-              : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
-          }`}
-          title="Excluir Bloco Selecionado (Del)"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+        <ActionTooltip label="Excluir Bloco Selecionado" shortcut="Del">
+          <button
+            onClick={onDeleteClip}
+            disabled={!selectedClipId}
+            aria-label="Excluir bloco selecionado"
+            className={`${toolbarIconButton} ${
+              selectedClipId
+                ? 'text-rose-400 hover:text-rose-300'
+                : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
+            }`}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </ActionTooltip>
       </div>
 
       {/* Alignment & Anchors: Colar Anterior, No Marcador, Snap — apenas ícones compactos */}
       <div className="flex items-center gap-0.5 rounded-md bg-zinc-900/40 p-0.5 flex-shrink-0">
-        <button
-          onClick={onSnapToPreviousClip}
-          disabled={!selectedClipId}
-          className={`${toolbarIconButton} ${
-            selectedClipId
-              ? 'text-zinc-200 hover:text-white'
-              : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
-          }`}
-          title="Colar bloco selecionado imediatamente após o bloco anterior (Âncora)"
-        >
-          <Anchor className="w-4 h-4 text-cyan-400" />
-        </button>
+        <ActionTooltip label="Colar Bloco Imediatamente Após o Anterior">
+          <button
+            onClick={onSnapToPreviousClip}
+            disabled={!selectedClipId}
+            aria-label="Colar bloco imediatamente após o bloco anterior"
+            className={`${toolbarIconButton} ${
+              selectedClipId
+                ? 'text-zinc-200 hover:text-white'
+                : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
+            }`}
+          >
+            <Anchor className="w-4 h-4 text-cyan-400" />
+          </button>
+        </ActionTooltip>
 
-        <button
-          onClick={onSnapToPlayhead}
-          disabled={!selectedClipId}
-          className={`${toolbarIconButton} ${
-            selectedClipId
-              ? 'text-zinc-200 hover:text-white'
-              : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
-          }`}
-          title="Alinhar início do bloco selecionado com o marcador"
-        >
-          <MoveRight className="w-4 h-4 text-rose-400" />
-        </button>
+        <ActionTooltip label="Alinhar Bloco com o Marcador de Reprodução">
+          <button
+            onClick={onSnapToPlayhead}
+            disabled={!selectedClipId}
+            aria-label="Alinhar início do bloco com o marcador de reprodução"
+            className={`${toolbarIconButton} ${
+              selectedClipId
+                ? 'text-zinc-200 hover:text-white'
+                : 'text-zinc-500/50 cursor-not-allowed border-zinc-800/60'
+            }`}
+          >
+            <MoveRight className="w-4 h-4 text-rose-400" />
+          </button>
+        </ActionTooltip>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
 
-        <button
-          onClick={onToggleSnap}
-          className={`h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white flex items-center justify-center gap-0.5 p-1.5 ${
-            isSnapEnabled ? 'text-cyan-400 bg-cyan-500/5' : ''
-          }`}
-          title={isSnapEnabled ? 'Âncoras magnéticas Ativas (Clique para desativar)' : 'Âncoras desativadas'}
-        >
-          <Magnet className={`w-4 h-4 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
-          {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
-        </button>
+        <ActionTooltip label={isSnapEnabled ? "Aderência Magnética Ativa" : "Ativar Aderência Magnética (Snap)"}>
+          <button
+            onClick={onToggleSnap}
+            aria-label="Alternar aderência magnética (Snap)"
+            className={`h-8 min-w-8 rounded-md text-zinc-300 transition-all duration-150 hover:bg-zinc-800/80 hover:text-white flex items-center justify-center gap-0.5 p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              isSnapEnabled ? 'text-cyan-400 bg-cyan-500/5' : ''
+            }`}
+          >
+            <Magnet className={`w-4 h-4 ${isSnapEnabled ? 'text-cyan-400' : 'text-zinc-400'}`} />
+            {isSnapEnabled && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
+          </button>
+        </ActionTooltip>
       </div>
 
       {/* Divider */}
@@ -360,74 +371,86 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         {/* Horizontal Zoom */}
         <div className="flex items-center gap-1 px-1">
           <span className="text-[11px] font-mono text-zinc-500 font-bold">H</span>
-          <button
-            onClick={onZoomOut}
-            disabled={pixelsPerSecond <= 8}
-            className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
-            title="Reduzir Zoom Horizontal"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <span
-            onDoubleClick={onResetZoom}
-            className="text-[11px] font-mono text-zinc-300 w-9 text-center select-none cursor-pointer hover:text-white"
-            title="Duplo clique para 100%"
-          >
-            {Math.round((pixelsPerSecond / 40) * 100)}%
-          </span>
-          <button
-            onClick={onZoomIn}
-            disabled={pixelsPerSecond >= 350}
-            className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
-            title="Aumentar Zoom Horizontal (ou Ctrl+Scroll / Scroll na régua)"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
+          <ActionTooltip label="Reduzir Zoom Horizontal" shortcut="-">
+            <button
+              onClick={onZoomOut}
+              disabled={pixelsPerSecond <= 8}
+              aria-label="Reduzir zoom horizontal"
+              className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Duplo-clique para redefinir zoom para 100%">
+            <span
+              onDoubleClick={onResetZoom}
+              className="text-[11px] font-mono text-zinc-300 w-9 text-center select-none cursor-pointer hover:text-white"
+            >
+              {Math.round((pixelsPerSecond / 40) * 100)}%
+            </span>
+          </ActionTooltip>
+          <ActionTooltip label="Aumentar Zoom Horizontal" shortcut="+">
+            <button
+              onClick={onZoomIn}
+              disabled={pixelsPerSecond >= 350}
+              aria-label="Aumentar zoom horizontal"
+              className={`${toolbarIconButton} h-7 min-w-7 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </ActionTooltip>
         </div>
 
         <div className="h-3 w-px bg-zinc-800 mx-0.5" />
 
         {/* Vertical Track Height Control */}
-        <div className="flex items-center gap-1 rounded-md bg-zinc-900/40 px-1.5 py-1" title="Ajustar Altura das Faixas na Grade">
+        <div className="flex items-center gap-1 rounded-md bg-zinc-900/40 px-1.5 py-1">
           <MoveVertical className="w-3 h-3 text-zinc-400 mx-0.5" />
-          <button
-            onClick={onTrackHeightZoomOut}
-            disabled={defaultTrackHeight <= 64}
-            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
-            title="Reduzir Altura das Faixas (V-)"
-          >
-            <ZoomOut className="w-3 h-3" />
-          </button>
-          <span
-            onDoubleClick={onResetTrackHeight}
-            className="text-[11px] font-mono text-zinc-300 w-8 text-center select-none cursor-pointer hover:text-white"
-            title="Duplo clique para redefinir para 96px"
-          >
-            {defaultTrackHeight}
-          </span>
-          <button
-            onClick={onTrackHeightZoomIn}
-            disabled={defaultTrackHeight >= 200}
-            className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
-            title="Aumentar Altura das Faixas (V+)"
-          >
-            <ZoomIn className="w-3 h-3" />
-          </button>
+          <ActionTooltip label="Reduzir Altura das Faixas">
+            <button
+              onClick={onTrackHeightZoomOut}
+              disabled={defaultTrackHeight <= 64}
+              aria-label="Reduzir altura das faixas"
+              className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Duplo-clique para redefinir altura das faixas">
+            <span
+              onDoubleClick={onResetTrackHeight}
+              className="text-[11px] font-mono text-zinc-300 w-8 text-center select-none cursor-pointer hover:text-white"
+            >
+              {defaultTrackHeight}
+            </span>
+          </ActionTooltip>
+          <ActionTooltip label="Aumentar Altura das Faixas">
+            <button
+              onClick={onTrackHeightZoomIn}
+              disabled={defaultTrackHeight >= 200}
+              aria-label="Aumentar altura das faixas"
+              className={`${toolbarIconButton} h-6 min-w-6 text-zinc-400 disabled:opacity-25 disabled:cursor-not-allowed`}
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </ActionTooltip>
         </div>
       </div>
 
       {/* Grid Toggle Button */}
-      <button
-        onClick={onToggleGrid}
-        className={`h-8 min-w-8 rounded-md p-1.5 transition-all flex-shrink-0 cursor-pointer hover:bg-zinc-800/80 ${
-          isGridVisible
-            ? 'text-indigo-400 bg-indigo-500/10'
-            : 'text-zinc-400'
-        }`}
-        title="Mostrar / Ocultar Grade de Compassos (o snapping magnético continua ativo)"
-      >
-        <Layout className="w-4 h-4" />
-      </button>
+      <ActionTooltip label={isGridVisible ? "Ocultar Grade Visual" : "Mostrar Grade Visual"}>
+        <button
+          onClick={onToggleGrid}
+          aria-label="Alternar exibição da grade"
+          className={`h-8 min-w-8 rounded-md p-1.5 transition-all flex-shrink-0 cursor-pointer hover:bg-zinc-800/80 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+            isGridVisible
+              ? 'text-indigo-400 bg-indigo-500/10'
+              : 'text-zinc-400'
+          }`}
+        >
+          <Layout className="w-4 h-4" />
+        </button>
+      </ActionTooltip>
 
       {/* Clipboard indicator */}
       {clipboardClip && (
@@ -445,24 +468,28 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
       {/* Criar Grupo */}
       {onCreateGroup && (
-        <button
-          onClick={onCreateGroup}
-          className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
-          title="Criar Grupo de Faixas (agrupa faixas selecionadas ou cria pasta)"
-        >
-          <FolderPlus className="w-4 h-4 text-violet-400" />
-        </button>
+        <ActionTooltip label="Criar Grupo de Faixas (Pasta)">
+          <button
+            onClick={onCreateGroup}
+            aria-label="Criar grupo de faixas"
+            className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
+          >
+            <FolderPlus className="w-4 h-4 text-violet-400" />
+          </button>
+        </ActionTooltip>
       )}
 
       {/* Nova Faixa */}
       {onAddTrack && (
-        <button
-          onClick={onAddTrack}
-          className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
-          title="Adicionar Nova Faixa"
-        >
-          <Plus className="w-4 h-4 text-indigo-400" />
-        </button>
+        <ActionTooltip label="Adicionar Nova Faixa de Áudio">
+          <button
+            onClick={onAddTrack}
+            aria-label="Adicionar nova faixa"
+            className={`${toolbarIconButton} text-zinc-300 hover:text-white`}
+          >
+            <Plus className="w-4 h-4 text-indigo-400" />
+          </button>
+        </ActionTooltip>
       )}
 
     </header>

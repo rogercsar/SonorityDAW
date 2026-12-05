@@ -117,10 +117,8 @@ export const MedusaRouterModal: React.FC<MedusaRouterModalProps> = ({
               {/* Linhas da Tabela */}
               {tracks.map((track, index) => {
                 const isConnected = pinStates[track.id] ?? true;
-                const originLabel = track.instrument
-                  ? `VI: ${track.instrument.toUpperCase()}`
-                  : track.viPresetId
-                  ? `Preset: ${track.viPresetId}`
+                const originLabel = track.plugins?.harmonyAI?.enabled
+                  ? 'Canal + Harmony AI (Backs)'
                   : 'Canal de Áudio';
 
                 return (

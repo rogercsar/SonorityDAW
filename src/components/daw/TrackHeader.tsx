@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioTrack, INSTRUMENT_PRESETS, InstrumentType } from '../../types/daw';
-import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X, Piano } from 'lucide-react';
+import { AudioTrack } from '../../types/daw';
+import { Sliders, Mic, Trash2, ChevronDown, GripVertical, Layers, Power, Volume2, Music2, X } from 'lucide-react';
 import { useDialog } from '../../context/DialogContext';
-import { audioEngine, matchAudioDevice, findBestAudioInputDevice, isStudioAudioInterface } from '../../services/audioEngine';
-import { VI_PRESETS, convertUserInstrumentToPreset } from '../../services/virtualInstrumentEngine';
-import { userInstrumentsService } from '../../services/userInstrumentsService';
-import { UserInstrumentRecord, isPluginInstrument } from '../../types/companion';
+import { audioEngine, isStudioAudioInterface } from '../../services/audioEngine';
+import { companionService } from '../../services/companionService';
 import { TrackVUMeter } from './TrackVUMeter';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
-import { useMIDIDevices } from '../../hooks/useMIDI';
 
 interface TrackHeaderProps {
   track: AudioTrack;
@@ -17,7 +14,6 @@ interface TrackHeaderProps {
   onUpdateTrack: (updated: AudioTrack) => void;
   onDeleteTrack: (trackId: string) => void;
   onOpenPlugins: (track: AudioTrack) => void;
-  onOpenVI?: (track: AudioTrack) => void;
   onContextMenu?: (e: React.MouseEvent, track: AudioTrack) => void;
   isSelected: boolean;
   onSelect: (e: React.MouseEvent) => void;
@@ -33,7 +29,7 @@ interface TrackHeaderProps {
 }
 
 /**
- * Metallic REAPER-style rotary knob for Pan
+ * Metallic REAPER-style rotary knob for Pan (accessible, touch-ready via PointerEvents)
  */
 const ReaperPanKnob: React.FC<{
   value: number; // -1 to 1
@@ -44,49 +40,86 @@ const ReaperPanKnob: React.FC<{
   const startYRef = useRef(0);
   const startValRef = useRef(0);
 
-  const angle = Math.max(-135, Math.min(135, (value || 0) * 135));
+  const safeVal = Math.max(-1, Math.min(1, value || 0));
+  const angle = Math.max(-135, Math.min(135, safeVal * 135));
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
     isDraggingRef.current = true;
     startYRef.current = e.clientY;
-    startValRef.current = value || 0;
+    startValRef.current = safeVal;
 
-    const handleMouseMove = (moveEvent: MouseEvent) => {
+    const handlePointerMove = (moveEvent: PointerEvent) => {
       if (!isDraggingRef.current) return;
       const dy = startYRef.current - moveEvent.clientY;
-      const sensitivity = 0.01;
+      const sensitivity = moveEvent.shiftKey ? 0.002 : 0.01;
       const nextVal = Math.max(-1, Math.min(1, startValRef.current + dy * sensitivity));
       onChange(parseFloat(nextVal.toFixed(2)));
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = (upEvent: PointerEvent) => {
       isDraggingRef.current = false;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      try {
+        e.currentTarget.releasePointerCapture(upEvent.pointerId);
+      } catch {}
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 0.01 : 0.05;
+    let nextVal = safeVal;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+      nextVal = Math.min(1, safeVal + step);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+      nextVal = Math.max(-1, safeVal - step);
+    } else if (e.key === 'Home') {
+      nextVal = -1;
+    } else if (e.key === 'End') {
+      nextVal = 1;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    onChange(parseFloat(nextVal.toFixed(2)));
   };
 
   const handleWheel = (e: React.WheelEvent) => {
     e.stopPropagation();
     const delta = -Math.sign(e.deltaY) * 0.05;
-    const nextVal = Math.max(-1, Math.min(1, (value || 0) + delta));
+    const nextVal = Math.max(-1, Math.min(1, safeVal + delta));
     onChange(parseFloat(nextVal.toFixed(2)));
   };
 
-  const panLabel = value === 0 ? 'C' : value < 0 ? `L${Math.round(Math.abs(value) * 100)}` : `R${Math.round(value * 100)}`;
+  const panLabel = safeVal === 0 ? 'C' : safeVal < 0 ? `L${Math.round(Math.abs(safeVal) * 100)}` : `R${Math.round(safeVal * 100)}`;
 
   return (
     <div
-      onMouseDown={handleMouseDown}
+      role="slider"
+      tabIndex={0}
+      aria-label="Panoramização estéreo (Pan)"
+      aria-valuemin={-1}
+      aria-valuemax={1}
+      aria-valuenow={safeVal}
+      aria-valuetext={panLabel}
+      onPointerDown={handlePointerDown}
+      onKeyDown={handleKeyDown}
       onWheel={handleWheel}
       onDoubleClick={(e) => { e.stopPropagation(); onChange(0); }}
-      className="relative flex-shrink-0 cursor-ns-resize select-none"
-      style={{ width: 20, height: 20 }}
-      title={title || `Pan: ${panLabel} (Arraste verticalmente ou duplo-clique para centrar)`}
+      className="relative flex-shrink-0 cursor-ns-resize select-none outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded-full"
+      style={{ width: 20, height: 20, touchAction: 'none' }}
+      title={title || `Pan: ${panLabel} (Arraste verticalmente, setas do teclado ou duplo-clique para centrar)`}
     >
       <div
         className="w-full h-full rounded-full flex items-center justify-center shadow-xs"
@@ -136,28 +169,56 @@ const ReaperVolumeKnob: React.FC<{
   const safeVal = Math.max(0, Math.min(1.5, value ?? 1.0));
   const angle = -135 + (safeVal / 1.5) * 270;
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
     isDraggingRef.current = true;
     startYRef.current = e.clientY;
     startValRef.current = safeVal;
 
-    const handleMouseMove = (moveEvent: MouseEvent) => {
+    const handlePointerMove = (moveEvent: PointerEvent) => {
       if (!isDraggingRef.current) return;
       const dy = startYRef.current - moveEvent.clientY;
-      const sensitivity = 0.008;
+      const sensitivity = moveEvent.shiftKey ? 0.002 : 0.008;
       const nextVal = Math.max(0, Math.min(1.5, startValRef.current + dy * sensitivity));
       onChange(parseFloat(nextVal.toFixed(2)));
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = (upEvent: PointerEvent) => {
       isDraggingRef.current = false;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      try {
+        e.currentTarget.releasePointerCapture(upEvent.pointerId);
+      } catch {}
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 0.01 : 0.05;
+    let nextVal = safeVal;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+      nextVal = Math.min(1.5, safeVal + step);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+      nextVal = Math.max(0, safeVal - step);
+    } else if (e.key === 'Home') {
+      nextVal = 0;
+    } else if (e.key === 'End') {
+      nextVal = 1.5;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    onChange(parseFloat(nextVal.toFixed(2)));
   };
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -171,12 +232,20 @@ const ReaperVolumeKnob: React.FC<{
 
   return (
     <div
-      onMouseDown={handleMouseDown}
+      role="slider"
+      tabIndex={0}
+      aria-label="Volume da faixa"
+      aria-valuemin={0}
+      aria-valuemax={1.5}
+      aria-valuenow={safeVal}
+      aria-valuetext={`${volDb} dB`}
+      onPointerDown={handlePointerDown}
+      onKeyDown={handleKeyDown}
       onWheel={handleWheel}
       onDoubleClick={(e) => { e.stopPropagation(); onChange(1.0); }}
-      className="relative flex-shrink-0 cursor-ns-resize select-none"
-      style={{ width: 20, height: 20 }}
-      title={title || `Volume: ${volDb} dB (Arraste verticalmente ou duplo-clique para 0 dB)`}
+      className="relative flex-shrink-0 cursor-ns-resize select-none outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded-full"
+      style={{ width: 20, height: 20, touchAction: 'none' }}
+      title={title || `Volume: ${volDb} dB (Arraste verticalmente, setas do teclado ou duplo-clique para 0 dB)`}
     >
       <div
         className="w-full h-full rounded-full flex items-center justify-center shadow-xs"
@@ -216,7 +285,6 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   onUpdateTrack,
   onDeleteTrack,
   onOpenPlugins,
-  onOpenVI,
   onContextMenu,
   isSelected,
   onSelect,
@@ -233,13 +301,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   const [nameVal, setNameVal] = useState(track.name);
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [micPermission, setMicPermission] = useState<'idle' | 'granted' | 'denied' | 'not_found'>('idle');
-  const [showInstrumentPicker, setShowInstrumentPicker] = useState(false);
+  const [ctxSuspended, setCtxSuspended] = useState<boolean>(() => {
+    try {
+      return audioEngine.getContext().state === 'suspended';
+    } catch {
+      return false;
+    }
+  });
   const [showSoundProperties, setShowSoundProperties] = useState(false);
+  const [inputRetryNonce, setInputRetryNonce] = useState(0);
+  const fallbackAttemptedRef = useRef<string | null>(null);
   const [trackBpmDraft, setTrackBpmDraft] = useState(track.bpm?.toString() || '');
-  const [userInstruments, setUserInstruments] = useState<UserInstrumentRecord[]>([]);
-  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  const pickerBtnRef = useRef<HTMLDivElement>(null);
   const { showConfirm } = useDialog();
   useEscapeKey(() => setShowSoundProperties(false), showSoundProperties);
 
@@ -252,55 +324,42 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
   }, [track.id, track.bpm]);
 
   useEffect(() => {
-    userInstrumentsService.getUserInstruments().then(setUserInstruments);
-    const unsub = userInstrumentsService.onInstrumentsChanged(setUserInstruments);
-    return unsub;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = audioEngine.getContext();
+      const syncState = () => setCtxSuspended(ctx?.state === 'suspended');
+      syncState();
+      ctx.addEventListener('statechange', syncState);
+      return () => {
+        ctx?.removeEventListener('statechange', syncState);
+      };
+    } catch {
+      return undefined;
+    }
   }, []);
 
   // Enumeração contínua e sob demanda de interfaces de áudio e microfones do sistema
   const refreshDevices = useCallback(async () => {
     if (!navigator?.mediaDevices?.enumerateDevices) return;
     try {
-      let devices = await navigator.mediaDevices.enumerateDevices();
-      let audioInputs = devices.filter((d) => d.kind === 'audioinput');
-      if (audioInputs.some((d) => !d.label)) {
-        try {
-          const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
-          probe.getTracks().forEach((t) => t.stop());
-          devices = await navigator.mediaDevices.enumerateDevices();
-          audioInputs = devices.filter((d) => d.kind === 'audioinput');
-        } catch {}
-      }
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const audioInputs = devices.filter((d) => d.kind === 'audioinput');
       setAudioInputDevices(audioInputs);
     } catch {}
   }, []);
 
-  const defaultDeviceLabel = useMemo(() => {
-    try {
-      const raw = localStorage.getItem('sonority_audio_settings');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.inputDeviceId && parsed.inputDeviceId !== 'default') {
-          const match = matchAudioDevice(parsed.inputDeviceId, audioInputDevices);
-          if (match?.label) return match.label;
-        }
-      }
-      const nativeRaw = localStorage.getItem('sonority_native_audio_settings');
-      if (nativeRaw) {
-        const nativeParsed = JSON.parse(nativeRaw);
-        if (nativeParsed?.inputDevice && nativeParsed.inputDevice !== 'default') {
-          const matchNative = matchAudioDevice(nativeParsed.inputDevice, audioInputDevices);
-          if (matchNative?.label) return matchNative.label;
-          return nativeParsed.inputDevice;
-        }
-      }
-    } catch {}
-    const best = findBestAudioInputDevice(audioInputDevices);
-    if (best?.label) return best.label;
-    return 'Padrão do Sistema';
+  const realInputDevices = useMemo(() => {
+    return audioInputDevices.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
   }, [audioInputDevices]);
 
-  const { devices: midiDevices } = useMIDIDevices();
+  const effectiveInputDeviceId = useMemo(() => {
+    if (track.inputDeviceId && track.inputDeviceId !== 'default') {
+      return track.inputDeviceId;
+    }
+    const studio = realInputDevices.find(isStudioAudioInterface);
+    if (studio?.deviceId) return studio.deviceId;
+    return realInputDevices[0]?.deviceId || 'default';
+  }, [track.inputDeviceId, realInputDevices]);
 
   const cleanLabel = useCallback((label?: string) => {
     if (!label) return 'Interface de Áudio';
@@ -324,23 +383,11 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     };
   }, [refreshDevices]);
 
-  const openInstrumentPicker = useCallback(() => {
-    if (!pickerBtnRef.current) return;
-    const rect = pickerBtnRef.current.getBoundingClientRect();
-    const spaceAbove = rect.top;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceAbove > 260 && spaceAbove > spaceBelow;
-    setDropdownPos({
-      top: openUp ? rect.top : rect.bottom + 4,
-      left: rect.left,
-      openUp,
-    });
-    setShowInstrumentPicker((p) => !p);
-  }, []);
-
-  // Monitoramento de microfone quando a faixa estiver armada OU com monitoramento ativo
+  // Monitoramento de microfone/interface física quando a faixa estiver armada, em monitoramento ou selecionada
   useEffect(() => {
-    if ((!track.isArmed && !track.isMonitoring) || track.viPresetId || track.instrument) {
+    const isListening = Boolean(track.isArmed || track.isMonitoring || isSelected);
+
+    if (!isListening) {
       audioEngine.setTrackInputMonitor(track.id, null);
       audioEngine.setTrackLivePeak(track.id, 0);
       return;
@@ -351,20 +398,35 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       return;
     }
 
-    let activeStream: MediaStream | null = null;
-    let micSource: MediaStreamAudioSourceNode | null = null;
+    let channelNode: GainNode | null = null;
     let micAnalyser: AnalyserNode | null = null;
     let silentGainNode: GainNode | null = null;
     let monitorGainNode: GainNode | null = null;
+    let rafId: number | null = null;
+    let diagTimer: number | null = null;
     let isCancelled = false;
+    let nativePeak = 0;
+    const unsubNative = companionService.onNativeWsMessage((msg) => {
+      if (isCancelled) return;
+      if (msg.type === 'meter' || msg.type === 'status') {
+        const db = typeof msg.input_peak_db === 'number' ? msg.input_peak_db : -96;
+        nativePeak = db > -60 ? Math.min(1, Math.pow(10, db / 20)) : 0;
+        if (msg.is_running || db > -95) {
+          audioEngine.setTrackLivePeak(track.id, nativePeak);
+        }
+      }
+    });
 
     const connectMicStream = async () => {
       try {
-        let stream: MediaStream | null = null;
+        let hwInput: { node: GainNode; stream: MediaStream; channelCount: number; label: string } | null = null;
         try {
-          stream = await audioEngine.getAudioInputStream(track.inputDeviceId);
+          hwInput = await audioEngine.getHardwareInputNode(
+            effectiveInputDeviceId === 'default' ? undefined : effectiveInputDeviceId,
+            track.inputChannel
+          );
         } catch (err: any) {
-          console.warn('[TrackHeader] Erro ao obter stream de áudio da interface:', err);
+          console.warn('[TrackHeader] Erro ao obter entrada de áudio da interface:', err);
           if (err?.name === 'NotFoundError' || err?.message?.toLowerCase().includes('not found')) {
             setMicPermission('not_found');
           } else {
@@ -373,12 +435,11 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           return;
         }
 
-        if (isCancelled || !stream) {
-          stream?.getTracks().forEach((t) => t.stop());
+        if (isCancelled || !hwInput) {
           return;
         }
 
-        activeStream = stream;
+        channelNode = hwInput.node;
         setMicPermission('granted');
 
         try {
@@ -386,116 +447,102 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           if (ctx.state === 'suspended') {
             await ctx.resume().catch(() => {});
           }
-
-          micSource = ctx.createMediaStreamSource(stream);
-          const audioTrack = stream.getAudioTracks()[0];
-          const settings = audioTrack?.getSettings?.();
-          const channelCount = settings?.channelCount || micSource.channelCount || 4;
-          const totalChannels = Math.max(channelCount, 4);
-
-          try {
-            micSource.channelCount = totalChannels;
-            micSource.channelCountMode = 'explicit';
-            micSource.channelInterpretation = 'discrete';
-          } catch {}
+          setCtxSuspended(ctx.state === 'suspended');
+          console.info(`[TrackHeader] Entrada conectada: ${hwInput.label} (${hwInput.channelCount}ch) | ctx: ${ctx.state}`);
 
           micAnalyser = ctx.createAnalyser();
           micAnalyser.fftSize = 256;
-          micAnalyser.smoothingTimeConstant = 0.3;
-
-          let targetSourceNode: AudioNode = micSource;
-          let channelGainNode: GainNode | null = null;
-
-          if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
-            // Suporta qualquer canal físico da interface (In 1=0, In 2=1, In 3=2, In 4=3)
-            const splitter = ctx.createChannelSplitter(totalChannels);
-            splitter.channelCountMode = 'explicit';
-            splitter.channelInterpretation = 'discrete';
-            micSource.connect(splitter);
-
-            const selCh = Math.min(track.inputChannel, totalChannels - 1);
-            const chGain = ctx.createGain();
-            chGain.gain.value = 1.0;
-            chGain.channelInterpretation = 'discrete';
-            splitter.connect(chGain, selCh, 0);
-
-            chGain.connect(micAnalyser);
-            channelGainNode = chGain;
-            targetSourceNode = chGain;
-          } else {
-            micSource.connect(micAnalyser);
-            targetSourceNode = micAnalyser;
-          }
+          micAnalyser.smoothingTimeConstant = 0.2;
+          channelNode.connect(micAnalyser);
 
           // Monitoramento de Retorno ao Vivo nos fones / saída (Input Monitoring)
+          // Ativo ESTRITAMENTE quando o botão de fone (isMonitoring) estiver ligado pelo usuário
           if (track.isMonitoring) {
             const monitorGain = ctx.createGain();
             const trackVol = typeof track.volume === 'number' && !isNaN(track.volume) ? track.volume : 1.0;
             monitorGain.gain.value = track.isMuted ? 0 : trackVol;
-
-            if (channelGainNode) {
-              // Roteia mono centrado para ambos os canais de saída dos fones
-              const monMerger = ctx.createChannelMerger(2);
-              monMerger.channelInterpretation = 'discrete';
-              channelGainNode.connect(monMerger, 0, 0);
-              channelGainNode.connect(monMerger, 0, 1);
-              monMerger.connect(monitorGain);
-            } else {
-              targetSourceNode.connect(monitorGain);
-            }
-
+            channelNode.connect(monitorGain);
             monitorGain.connect(ctx.destination);
             monitorGainNode = monitorGain;
           }
 
-          // Conecta o analisador a um nó de ganho inaudível mas estritamente ativo no destino
-          // (evita que o Chromium otimize e descarte o nó como 'silêncio/poda')
+          // Conecta o analisador a um nó de ganho virtualmente inaudível (-100 dB) no destino
+          // (evita que o Chromium pode o grafo de áudio quando gain === 0)
           const silentGain = ctx.createGain();
-          silentGain.gain.value = 0.00000001;
+          silentGain.gain.value = 0.00001;
           micAnalyser.connect(silentGain);
           silentGain.connect(ctx.destination);
           silentGainNode = silentGain;
 
-          // Monitor Float32 em tempo real direto da interface sem perda de quantização
-          let procNode: ScriptProcessorNode | null = null;
-          try {
-            const numProcInChannels = totalChannels;
-            const proc = ctx.createScriptProcessor ? ctx.createScriptProcessor(512, numProcInChannels, 1) : null;
-            if (proc) {
-              proc.channelCount = numProcInChannels;
-              proc.channelCountMode = 'explicit';
-              proc.channelInterpretation = 'discrete';
-              proc.onaudioprocess = (e) => {
-                let peak = 0;
-                const inBuf = e.inputBuffer;
-                if (typeof track.inputChannel === 'number' && track.inputChannel >= 0) {
-                  const ch = track.inputChannel;
-                  if (ch < inBuf.numberOfChannels) {
-                    const data = inBuf.getChannelData(ch);
-                    for (let i = 0; i < data.length; i++) {
-                      const val = Math.abs(data[i]);
-                      if (val > peak) peak = val;
-                    }
-                  }
-                } else {
-                  // Modo estéreo / todas as entradas: captura sinal de qualquer canal ativo (In 1, 2, 3 ou 4)
-                  for (let ch = 0; ch < inBuf.numberOfChannels; ch++) {
-                    const data = inBuf.getChannelData(ch);
-                    for (let i = 0; i < data.length; i++) {
-                      const val = Math.abs(data[i]);
-                      if (val > peak) peak = val;
-                    }
-                  }
-                }
-                audioEngine.setTrackLivePeak(track.id, peak);
-              };
-              micSource.connect(proc);
-              proc.connect(silentGain);
-              procNode = proc;
+          // Análise de Pico Float32 contínua a 60fps com cancelamento de offset DC e corte de ruído de fundo
+          const floatBuf = new Float32Array(micAnalyser.frequencyBinCount);
+          let diagLogged = false;
+          diagTimer = window.setTimeout(() => {
+            if (isCancelled || !micAnalyser || diagLogged) return;
+            diagLogged = true;
+            const probe = new Float32Array(micAnalyser.frequencyBinCount);
+            micAnalyser.getFloatTimeDomainData(probe);
+            let maxAbs = 0;
+            for (let i = 0; i < probe.length; i++) {
+              const v = Math.abs(probe[i]);
+              if (v > maxAbs) maxAbs = v;
             }
-          } catch (procErr) {
-            console.warn('[TrackHeader] Fallback sem ScriptProcessor:', procErr);
-          }
+            const tr = hwInput?.stream?.getAudioTracks?.()[0];
+            const trSettings = tr?.getSettings?.();
+              console.info(
+                '[TrackHeader] Diagnóstico 1s após conectar: ' +
+                  JSON.stringify({
+                    track: track.name,
+                    device: hwInput?.label,
+                    channelCount: hwInput?.channelCount,
+                    selectedChannel: track.inputChannel ?? 'stereo',
+                    rawPeak: Number(maxAbs.toFixed(6)),
+                    ctxState: ctx.state,
+                    ctxTime: Number(ctx.currentTime.toFixed(3)),
+                    ctxSampleRate: ctx.sampleRate,
+                    streamSampleRate: trSettings?.sampleRate,
+                    trackReadyState: tr?.readyState,
+                    trackEnabled: tr?.enabled,
+                    trackMuted: tr?.muted,
+                  })
+              );
+              const devKey = effectiveInputDeviceId || 'default';
+              if (maxAbs === 0 && nativePeak === 0 && fallbackAttemptedRef.current !== devKey) {
+                fallbackAttemptedRef.current = devKey;
+                console.warn('[TrackHeader] rawPeak=0 detectado; tentando reabrir com resampler padrão do navegador...');
+                audioEngine
+                  .retryInputWithStandardConstraints(
+                    effectiveInputDeviceId === 'default' ? undefined : effectiveInputDeviceId
+                  )
+                  .then(() => {
+                    if (!isCancelled) setInputRetryNonce((n) => n + 1);
+                  })
+                  .catch(() => {});
+              }
+          }, 1000);
+          const updateTrackPeak = () => {
+            if (isCancelled || !micAnalyser) return;
+            micAnalyser.getFloatTimeDomainData(floatBuf);
+            let sum = 0;
+            const len = floatBuf.length;
+            for (let i = 0; i < len; i++) {
+              sum += floatBuf[i];
+            }
+            const dcOffset = sum / len;
+
+            let peak = 0;
+            for (let i = 0; i < len; i++) {
+              const val = Math.abs(floatBuf[i] - dcOffset);
+              if (val > peak) peak = val;
+            }
+
+            // Limiar suave de silêncio (-60 dBFS ≈ 0.001):
+            // Em repouso total sem tocar nada, o pico cai para 0 estrito, mas notas suaves são capturadas
+            const cleanPeak = peak > 0.001 ? peak : 0;
+            audioEngine.setTrackLivePeak(track.id, Math.max(cleanPeak, nativePeak));
+            rafId = requestAnimationFrame(updateTrackPeak);
+          };
+          rafId = requestAnimationFrame(updateTrackPeak);
 
           audioEngine.setTrackInputMonitor(track.id, micAnalyser);
         } catch (err) {
@@ -519,6 +566,13 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
     return () => {
       isCancelled = true;
+      unsubNative();
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      if (diagTimer !== null) {
+        window.clearTimeout(diagTimer);
+      }
       audioEngine.setTrackInputMonitor(track.id, null);
       audioEngine.setTrackLivePeak(track.id, 0);
       if (monitorGainNode) {
@@ -530,36 +584,21 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       if (micAnalyser) {
         try { micAnalyser.disconnect(); } catch {}
       }
-      if (micSource) {
-        try { micSource.disconnect(); } catch {}
+      if (channelNode) {
+        audioEngine.disconnectHardwareNode(channelNode);
       }
     };
   }, [
     track.id,
     track.isArmed,
     track.isMonitoring,
+    isSelected,
     track.isMuted,
     track.volume,
-    track.inputDeviceId,
+    effectiveInputDeviceId,
     track.inputChannel,
-    track.viPresetId,
-    track.instrument,
+    inputRetryNonce,
   ]);
-
-  useEffect(() => {
-    if (!showInstrumentPicker) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        pickerRef.current && !pickerRef.current.contains(target) &&
-        pickerBtnRef.current && !pickerBtnRef.current.contains(target)
-      ) {
-        setShowInstrumentPicker(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [showInstrumentPicker]);
 
   const handleNameBlur = () => {
     setIsEditingName(false);
@@ -576,18 +615,6 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       () => onDeleteTrack(track.id)
     );
   };
-
-  const preset = track.instrument ? INSTRUMENT_PRESETS[track.instrument] : null;
-  const allVIPresets = React.useMemo(() => {
-    const userConverted = userInstruments
-      .filter((i) => isPluginInstrument(i))
-      .map(convertUserInstrumentToPreset);
-    return [...VI_PRESETS, ...userConverted];
-  }, [userInstruments]);
-
-  const activeVIPreset = track.viPresetId
-    ? allVIPresets.find((p) => p.id === track.viPresetId)
-    : null;
 
   const plugins = track.plugins || {};
   const hasActivePlugins = Object.values(plugins).some((p) => (p as any)?.enabled);
@@ -606,7 +633,13 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
   return (
     <div
-      onClick={(e) => onSelect(e)}
+      onPointerDown={() => {
+        audioEngine.resumeContext().catch(() => {});
+      }}
+      onClick={(e) => {
+        audioEngine.resumeContext().catch(() => {});
+        onSelect(e);
+      }}
       onContextMenu={(e) => {
         if (onContextMenu) {
           e.preventDefault();
@@ -669,11 +702,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       </div>
 
       {/* ══ MIDDLE SECTION: REAPER-STYLE MINIMALIST CONTROLS ══ */}
-      <div className="flex-1 flex flex-col justify-center min-w-0 px-1.5 py-1 h-full overflow-hidden" style={{ gap: 3 }}>
+      <div className="flex-1 flex flex-col justify-center min-w-0 px-1.5 py-1 h-full overflow-hidden relative z-20 pointer-events-auto" style={{ gap: 3 }}>
 
-        {/* ROW 1: White inset box (Record Arm ◎, Speaker 🔈, Track Name) + Pan Knob + M/S + FX/Power */}
         {/* ROW 1: White inset box (Record Arm ◎, Track Icon, Track Name) + Volume Knob + Pan Knob + M/S + FX/Power */}
-        <div className="flex items-center gap-1 flex-shrink-0 min-w-0">
+        <div className="flex items-center gap-1 flex-shrink-0 min-w-0 relative z-30">
 
           {/* Light-colored Inset Box */}
           <div
@@ -859,11 +891,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           </div>
         </div>
 
-        {/* ROW 2: Unified Audio Input / MIDI & VI Selector */}
-        <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0" style={{ height: 18 }}>
-          {!track.viPresetId && !track.instrument ? (
-            // Faixa de ÁUDIO PURO - Seletor Unificado de Interface e Canal + Retorno ao Vivo
-            <div className="flex-1 min-w-0 flex items-center gap-1">
+        {/* ROW 2: Audio Input Selector + Input Monitor */}
+        <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0 relative z-30 pointer-events-auto" style={{ height: 18 }}>
+          <div className="flex-1 min-w-0 flex items-center gap-1">
               <div
                 className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
                 style={{
@@ -873,25 +903,62 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 }}
               >
                 {/* Badge IN com status de monitoramento ativo */}
-                <div
-                  className="px-1.5 h-full flex items-center justify-center gap-1 border-r border-[#2a2c36] select-none flex-shrink-0"
-                  style={{ background: '#16171d', color: track.isArmed ? '#4ade80' : '#8c909c' }}
-                  title={track.isArmed ? 'Canal Armado e Monitorando Áudio' : 'Entrada de Áudio'}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    audioEngine.resumeContext();
+                  }}
+                  className="px-1.5 h-full flex items-center justify-center gap-1 border-r border-[#2a2c36] select-none flex-shrink-0 cursor-pointer"
+                  style={{
+                    background: '#16171d',
+                    color:
+                      micPermission === 'denied' || micPermission === 'not_found'
+                        ? '#f87171'
+                        : ctxSuspended
+                          ? '#fbbf24'
+                          : track.isArmed
+                            ? '#4ade80'
+                            : '#8c909c',
+                  }}
+                  title={
+                    micPermission === 'denied'
+                      ? 'Permissão de áudio/microfone negada pelo navegador ou dispositivo ocupado'
+                      : micPermission === 'not_found'
+                        ? 'Interface de áudio não encontrada'
+                        : ctxSuspended
+                          ? 'Clique para ativar o motor de áudio do navegador'
+                          : track.isArmed
+                            ? 'Canal Armado e Monitorando Áudio'
+                            : 'Entrada de Áudio'
+                  }
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      track.isArmed
-                        ? 'bg-emerald-400 shadow-[0_0_5px_#4ade80] animate-pulse'
-                        : 'bg-zinc-600'
+                      micPermission === 'denied' || micPermission === 'not_found'
+                        ? 'bg-rose-500 shadow-[0_0_5px_#f43f5e]'
+                        : ctxSuspended
+                          ? 'bg-amber-400 shadow-[0_0_5px_#fbbf24] animate-pulse'
+                          : track.isArmed
+                            ? 'bg-emerald-400 shadow-[0_0_5px_#4ade80] animate-pulse'
+                            : 'bg-zinc-600'
                     }`}
                   />
-                  <span className="text-[7.5px] font-mono font-black">IN</span>
-                </div>
+                  <span className="text-[7.5px] font-mono font-black">
+                    {micPermission === 'denied'
+                      ? 'NEGADO'
+                      : micPermission === 'not_found'
+                        ? 'OFF'
+                        : ctxSuspended
+                          ? 'ATIVAR'
+                          : 'IN'}
+                  </span>
+                </button>
 
                 {/* Seletor Unificado de Hardware + Canal de Entrada (Mono / Estéreo) */}
                 <div className="relative flex-1 min-w-0 h-full flex items-center">
                   <select
-                    value={`${track.inputDeviceId || 'default'}:${track.inputChannel !== undefined ? track.inputChannel : 'stereo'}`}
+                    value={`${effectiveInputDeviceId}:${track.inputChannel !== undefined ? track.inputChannel : 'stereo'}`}
                     onFocus={() => {
                       audioEngine.resumeContext().catch(() => {});
                       refreshDevices();
@@ -905,7 +972,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                       const [devId, chStr] = e.target.value.split(':');
                       onUpdateTrack({
                         ...track,
-                        inputDeviceId: devId === 'default' ? undefined : devId,
+                        inputDeviceId: devId,
                         inputChannel: chStr === 'stereo' ? undefined : Number(chStr),
                         isArmed: true,
                       });
@@ -914,49 +981,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                     className="w-full h-full bg-transparent text-[8px] font-semibold text-zinc-300 outline-none cursor-pointer pl-1.5 pr-4 truncate appearance-none hover:text-white transition-colors"
                     title="Selecionar Interface de Áudio e Canal de Entrada Físico"
                   >
-                    {track.inputDeviceId && !audioInputDevices.some((d) => d.deviceId === track.inputDeviceId) && (
-                      <optgroup label="Interface de Entrada Selecionada" className="bg-zinc-900 text-zinc-400 font-bold">
-                        <option value={`${track.inputDeviceId}:0`} className="bg-zinc-800 text-white font-normal">
-                          Interface Selecionada — In 1 (Mono / L)
-                        </option>
-                        <option value={`${track.inputDeviceId}:1`} className="bg-zinc-800 text-white font-normal">
-                          Interface Selecionada — In 2 (Mono / R)
-                        </option>
-                        <option value={`${track.inputDeviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
-                          Interface Selecionada — In 1/2 (Estéreo L+R)
-                        </option>
-                        <option value={`${track.inputDeviceId}:2`} className="bg-zinc-800 text-white font-normal">
-                          Interface Selecionada — In 3 (Mono / Inst 3)
-                        </option>
-                        <option value={`${track.inputDeviceId}:3`} className="bg-zinc-800 text-white font-normal">
-                          Interface Selecionada — In 4 (Mono / Inst 4)
-                        </option>
-                      </optgroup>
-                    )}
-                    {/* Grupo Padrão do Sistema com o nome real do dispositivo */}
-                    <optgroup
-                      label={`Padrão do Sistema (${cleanLabel(defaultDeviceLabel)})`}
-                      className="bg-zinc-900 text-zinc-400 font-bold"
-                    >
-                      <option value="default:0" className="bg-zinc-800 text-white font-normal">
-                        {cleanLabel(defaultDeviceLabel)} — In 1 (Mono / L)
-                      </option>
-                      <option value="default:1" className="bg-zinc-800 text-white font-normal">
-                        {cleanLabel(defaultDeviceLabel)} — In 2 (Mono / R)
-                      </option>
-                      <option value="default:stereo" className="bg-zinc-800 text-white font-normal">
-                        {cleanLabel(defaultDeviceLabel)} — In 1/2 (Estéreo L+R)
-                      </option>
-                      <option value="default:2" className="bg-zinc-800 text-white font-normal">
-                        {cleanLabel(defaultDeviceLabel)} — In 3 (Mono / Inst 3)
-                      </option>
-                      <option value="default:3" className="bg-zinc-800 text-white font-normal">
-                        {cleanLabel(defaultDeviceLabel)} — In 4 (Mono / Inst 4)
-                      </option>
-                    </optgroup>
-
-                    {/* Dispositivos físicos enumerados ordenados: placas de áudio de estúdio primeiro */}
-                    {[...audioInputDevices]
+                    {/* Dispositivos físicos reais: placas de estúdio (Behringer, etc.) no topo */}
+                    {[...realInputDevices]
                       .sort((a, b) => (isStudioAudioInterface(b) ? 1 : 0) - (isStudioAudioInterface(a) ? 1 : 0))
                       .map((device, idx) => {
                         const isStudio = isStudioAudioInterface(device);
@@ -971,10 +997,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                             className="bg-zinc-900 text-zinc-400 font-bold"
                           >
                             <option value={`${device.deviceId}:0`} className="bg-zinc-800 text-white font-normal">
-                              {name} — In 1 (Mono / Mic 1 / L)
+                              {name} — In 1 (Mono / Inst 1 / L)
                             </option>
                             <option value={`${device.deviceId}:1`} className="bg-zinc-800 text-white font-normal">
-                              {name} — In 2 (Mono / Mic 2 / R)
+                              {name} — In 2 (Mono / Inst 2 / R)
                             </option>
                             <option value={`${device.deviceId}:stereo`} className="bg-zinc-800 text-white font-normal">
                               {name} — In 1/2 (Estéreo L+R)
@@ -1003,8 +1029,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 }}
                 title={
                   track.isMonitoring
-                    ? 'Retorno ao Vivo ATIVO (Ouvindo microfone nos fones/saída) — Clique para desligar'
-                    : 'Ativar Retorno ao Vivo nos Fones (Input Monitor)'
+                    ? 'Retorno ao Vivo ATIVO nos fones — Clique para silenciar o retorno e evitar microfonia'
+                    : 'Ativar Retorno ao Vivo nos Fones (Recomendado usar fones de ouvido para evitar microfonia nas caixas de som)'
                 }
                 className="flex items-center justify-center rounded-xs cursor-pointer transition-all flex-shrink-0 hover:bg-zinc-700"
                 style={{
@@ -1017,89 +1043,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               >
                 <Volume2 className={`w-2.5 h-2.5 ${track.isMonitoring ? 'text-white' : 'text-zinc-400'}`} />
               </button>
-            </div>
-          ) : (
-            // Faixa de INSTRUMENTO VIRTUAL
-            <div className="flex-1 min-w-0 flex items-center gap-1">
-              <div
-                ref={pickerBtnRef}
-                className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
-                style={{
-                  height: 18,
-                  background: '#1c1d24',
-                  border: '1px solid #2a2c36',
-                }}
-              >
-                {/* Botão VI: Abre a Janela de Rack de Instrumentos */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenVI?.(track);
-                  }}
-                  className="px-1.5 h-full flex items-center justify-center text-[7.5px] font-mono font-black border-r border-[#2a2c36] cursor-pointer hover:bg-indigo-900/60 hover:text-white transition-colors"
-                  style={{ color: '#818cf8', background: '#16171d' }}
-                  title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
-                >
-                  VI
-                </button>
-
-                {/* Nome do Instrumento: Clicar também abre o Rack */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenVI?.(track);
-                  }}
-                  className="flex-1 min-w-0 px-1.5 text-left text-[8.5px] font-semibold text-zinc-200 truncate cursor-pointer hover:text-white hover:bg-zinc-800/40 h-full flex items-center transition-colors"
-                  title="Abrir Rack de Instrumentos Virtuais (Sintetizador)"
-                >
-                  {activeVIPreset
-                    ? `${activeVIPreset.icon} ${activeVIPreset.name}`
-                    : preset
-                      ? `${preset.icon} ${preset.name}`
-                      : '🎵 Instrumento'}
-                </button>
-
-                {/* Seta Chevron: Abre o seletor rápido de Presets */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openInstrumentPicker();
-                  }}
-                  className="h-full px-1 flex items-center justify-center cursor-pointer hover:bg-zinc-800/80 text-zinc-400 hover:text-white transition-colors border-l border-zinc-800/60"
-                  title="Alterar Preset de Instrumento"
-                >
-                  <ChevronDown className="w-2.5 h-2.5 shrink-0" />
-                </button>
-              </div>
-
-              {/* Seletor Rápido de Teclado/Dispositivo MIDI para a Faixa */}
-              <div
-                className="flex items-center rounded-xs overflow-hidden flex-shrink-0"
-                style={{ height: 18, background: '#1c1d24', border: '1px solid #2a2c36', maxWidth: 75 }}
-                title={`Dispositivo MIDI de Entrada: ${midiDevices.find((d) => d.id === track.midiInputDeviceId)?.name || 'Todos os Dispositivos (Omni)'}`}
-              >
-                <div className="px-1 h-full flex items-center justify-center text-indigo-400 bg-[#16171d] border-r border-[#2a2c36] pointer-events-none">
-                  <Piano className="w-2 h-2" />
-                </div>
-                <select
-                  value={track.midiInputDeviceId || 'all'}
-                  onChange={(e) => onUpdateTrack({ ...track, midiInputDeviceId: e.target.value })}
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-transparent text-[7.5px] font-mono font-semibold text-zinc-300 outline-none cursor-pointer px-1 truncate w-full hover:text-white appearance-none"
-                >
-                  <option value="all" className="bg-zinc-850 text-white">Omni</option>
-                  {midiDevices.map((d) => (
-                    <option key={d.id} value={d.id} className="bg-zinc-850 text-white">
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
+          </div>
         </div>
 
         {showSoundProperties && createPortal(
@@ -1186,93 +1130,6 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               </div>
             </section>
           </div>,
-          document.body
-        )}
-
-        {/* Dropdown Modal de Seleção de Instrumentos */}
-        {showInstrumentPicker && dropdownPos && createPortal(
-          <>
-            <div
-              className="fixed inset-0"
-              style={{ zIndex: 9998 }}
-              onMouseDown={() => setShowInstrumentPicker(false)}
-            />
-            <div
-              ref={pickerRef}
-              style={{
-                position: 'fixed',
-                zIndex: 9999,
-                left: dropdownPos.left,
-                ...(dropdownPos.openUp
-                  ? { bottom: window.innerHeight - dropdownPos.top, top: 'auto' }
-                  : { top: dropdownPos.top }),
-                width: 256,
-              }}
-              className="bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl py-1 max-h-72 overflow-y-auto"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-indigo-400 border-b border-zinc-800">
-                Sintetizadores & Instrumentos Nativos
-              </div>
-              {VI_PRESETS.map((vp) => (
-                <button
-                  key={vp.id}
-                  onClick={() => {
-                    onUpdateTrack({ ...track, viPresetId: vp.id, instrument: undefined });
-                    setShowInstrumentPicker(false);
-                  }}
-                  className={`w-full text-left px-2.5 py-1.5 text-[10.5px] flex items-center gap-2 transition-colors ${track.viPresetId === vp.id
-                      ? 'bg-indigo-600/30 text-indigo-300 font-bold'
-                      : 'text-zinc-200 hover:bg-zinc-800 hover:text-white'
-                    }`}
-                >
-                  <span className="text-sm flex-shrink-0">{vp.icon}</span>
-                  <span className="truncate flex-1">{vp.name}</span>
-                  <span className="text-[8.5px] font-mono text-zinc-500 uppercase">{vp.category}</span>
-                </button>
-              ))}
-
-              {userInstruments.filter((i) => isPluginInstrument(i)).length > 0 && (
-                <>
-                  <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-purple-400 border-t border-b border-zinc-800 mt-1">
-                    Plugins VST & Meus Instrumentos
-                  </div>
-                  {userInstruments
-                    .filter((i) => isPluginInstrument(i))
-                    .map((inst) => {
-                      const vp = convertUserInstrumentToPreset(inst);
-                      return (
-                        <button
-                          key={inst.id}
-                          onClick={() => {
-                            onUpdateTrack({ ...track, viPresetId: inst.id, instrument: undefined });
-                            setShowInstrumentPicker(false);
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 text-[10.5px] flex items-center gap-2 transition-colors ${track.viPresetId === inst.id
-                              ? 'bg-purple-600/30 text-purple-300 font-bold'
-                              : 'text-zinc-200 hover:bg-zinc-800 hover:text-white'
-                            }`}
-                        >
-                          <span className="text-sm flex-shrink-0">{vp.icon}</span>
-                          <span className="truncate flex-1">{inst.name}</span>
-                          <span className="text-[8.5px] font-mono text-zinc-500 uppercase">{inst.format}</span>
-                        </button>
-                      );
-                    })}
-                </>
-              )}
-              <div className="border-t border-zinc-800 my-1" />
-              <button
-                onClick={() => {
-                  onUpdateTrack({ ...track, instrument: undefined, viPresetId: undefined });
-                  setShowInstrumentPicker(false);
-                }}
-                className="w-full text-left px-2.5 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
-              >
-                🚫 Desativar Instrumento (Áudio Puro)
-              </button>
-            </div>
-          </>,
           document.body
         )}
       </div>

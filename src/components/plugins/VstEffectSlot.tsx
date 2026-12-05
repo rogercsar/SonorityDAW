@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AudioTrack, TrackPlugins } from '../../types/daw';
-import { userInstrumentsService } from '../../services/userInstrumentsService';
 import { UserInstrumentRecord, UiControl, isPluginEffect } from '../../types/companion';
-import { Knob } from '../instruments/Knob';
+import { Knob } from '../plugins/common/Knob';
 import {
   Cpu,
   FolderSearch,
@@ -93,21 +92,20 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
     }
   };
 
-  // Carrega e escuta plugins de efeito do usuário em tempo real
   useEffect(() => {
-    const updateEffects = (list: UserInstrumentRecord[]) => {
-      const effectList = list.filter((i) => isPluginEffect(i));
-      setEffects(effectList);
-      if (effectList.length > 0) {
-        setSelectedEffectId((prev) =>
-          prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
-        );
+    try {
+      const raw = localStorage.getItem('sonority_user_vst_effects');
+      if (raw) {
+        const list: UserInstrumentRecord[] = JSON.parse(raw);
+        const effectList = list.filter((i) => isPluginEffect(i));
+        setEffects(effectList);
+        if (effectList.length > 0) {
+          setSelectedEffectId((prev) =>
+            prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
+          );
+        }
       }
-    };
-
-    userInstrumentsService.getUserInstruments().then(updateEffects);
-    const unsub = userInstrumentsService.onInstrumentsChanged(updateEffects);
-    return unsub;
+    } catch {}
   }, []);
 
   const activeEffect = useMemo(() => {
