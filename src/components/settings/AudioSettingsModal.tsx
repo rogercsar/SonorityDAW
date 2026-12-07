@@ -228,8 +228,23 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     // 2. Enumera dispositivos de hardware nativo do Companion App (ASIO / WASAPI / CoreAudio)
     companionService.getNativeAudioDevices().then((devs) => {
       setNativeDevices(devs);
-      const defaultOut = devs.find((d) => d.is_default_output) || devs[0];
-      const defaultIn = devs.find((d) => d.is_default_input) || devs[0];
+      const isPreferredHardware = (d: NativeDeviceInfo) => {
+        const n = d.name.toLowerCase();
+        return (
+          !n.includes('asio4all') &&
+          !n.includes('flexasio') &&
+          !n.includes('jack') &&
+          (n.includes('umc') || n.includes('behringer') || d.max_input_channels >= 4 || d.host_api === 'ASIO')
+        );
+      };
+      const defaultOut =
+        devs.find((d) => isPreferredHardware(d) && d.max_output_channels > 0) ||
+        devs.find((d) => d.is_default_output) ||
+        devs[0];
+      const defaultIn =
+        devs.find((d) => isPreferredHardware(d) && d.max_input_channels > 0) ||
+        devs.find((d) => d.is_default_input) ||
+        devs[0];
       setSelectedNativeOut((prev) => prev || defaultOut?.name || '');
       setSelectedNativeIn((prev) => prev || defaultIn?.name || '');
     });

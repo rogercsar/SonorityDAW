@@ -331,6 +331,62 @@ impl NativeAudioEngine {
             .map_err(|e| e.to_string())
     }
 
+    fn find_preferred_hardware_device(
+        host: &Host,
+        is_input: bool,
+        hint: Option<&str>,
+    ) -> Option<cpal::Device> {
+        let devices: Vec<cpal::Device> = if is_input {
+            host.input_devices().ok()?.collect()
+        } else {
+            host.output_devices().ok()?.collect()
+        };
+        if devices.is_empty() {
+            return None;
+        }
+        let hint_lower = hint.unwrap_or("").to_lowercase();
+        let is_generic_wrapper = |n: &str| {
+            let nl = n.to_lowercase();
+            nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack")
+        };
+
+        // 1. Se o hint mencionar Behringer/UMC/Focusrite/etc., casa com o driver ASIO correspondente
+        let brand_kws = [
+            "umc", "behringer", "scarlett", "focusrite", "presonus",
+            "steinberg", "audient", "motu", "arturia", "m-audio", "volt",
+        ];
+        for kw in brand_kws {
+            if hint_lower.contains(kw) {
+                if let Some(d) = devices.iter().find(|d| {
+                    d.name().map(|n| n.to_lowercase().contains(kw)).unwrap_or(false)
+                }) {
+                    return Some(d.clone());
+                }
+            }
+        }
+
+        // 2. Prioriza qualquer driver ASIO de hardware dedicado (não-ASIO4ALL/FlexASIO/JACK)
+        if let Some(d) = devices.iter().find(|d| {
+            d.name()
+                .map(|n| {
+                    let nl = n.to_lowercase();
+                    !is_generic_wrapper(&n) && brand_kws.iter().any(|kw| nl.contains(kw))
+                })
+                .unwrap_or(false)
+        }) {
+            return Some(d.clone());
+        }
+
+        // 3. Qualquer dispositivo não-wrapper
+        if let Some(d) = devices.iter().find(|d| {
+            d.name().map(|n| !is_generic_wrapper(&n)).unwrap_or(false)
+        }) {
+            return Some(d.clone());
+        }
+
+        None
+    }
+
     /// Lista todos os dispositivos de áudio físicos disponíveis (ASIO, WASAPI, CoreAudio, ALSA)
     pub fn get_available_devices() -> Vec<NativeDeviceInfo> {
         let mut list = Vec::new();
@@ -439,15 +495,17 @@ impl NativeAudioEngine {
 
         let host_name = host.id().name().to_string();
 
-        // 2. Dispositivo de Saída (com fallback para o dispositivo padrão do host caso o nome salvo seja de outro host)
+        // 2. Dispositivo de Saída (prioriza driver ASIO de hardware dedicado como UMC ASIO antes do ASIO4ALL)
         let out_device = if let Some(ref dev_name) = settings.output_device_name {
             host.output_devices()
                 .ok()
                 .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false)))
+                .or_else(|| Self::find_preferred_hardware_device(&host, false, Some(dev_name)))
                 .or_else(|| host.default_output_device())
                 .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
         } else {
-            host.default_output_device()
+            Self::find_preferred_hardware_device(&host, false, None)
+                .or_else(|| host.default_output_device())
                 .ok_or_else(|| "Nenhum dispositivo de saída de áudio padrão encontrado.".to_string())?
         };
 
@@ -562,9 +620,11 @@ impl NativeAudioEngine {
             host.input_devices()
                 .ok()
                 .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
+                .or_else(|| Self::find_preferred_hardware_device(&host, true, Some(in_name)))
                 .or_else(|| host.default_input_device())
         } else {
-            host.default_input_device()
+            Self::find_preferred_hardware_device(&host, true, None)
+                .or_else(|| host.default_input_device())
         };
 
         let mut active_in_str = "Nenhum".to_string();
