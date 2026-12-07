@@ -411,7 +411,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       if (isCancelled) return;
       if (msg.type === 'meter' || msg.type === 'status') {
         const db = typeof msg.input_peak_db === 'number' ? msg.input_peak_db : -96;
-        nativePeak = db > -60 ? Math.min(1, Math.pow(10, db / 20)) : 0;
+        nativePeak = db > -75 ? Math.min(1, Math.pow(10, db / 20)) : 0;
         if (msg.is_running || db > -95) {
           audioEngine.setTrackLivePeak(track.id, nativePeak);
         }

@@ -34,6 +34,7 @@ class CompanionService {
   private wsConnecting = false;
   private wsSubscribers = new Set<(msg: NativeWsMessage) => void>();
   private currentNativeStatus: NativeEngineStatus | null = null;
+  private pendingInputChannel: number | null = null;
   private recordingResolve: ((data: number[]) => void) | null = null;
 
   private isTauriAvailable(): boolean {
@@ -429,6 +430,13 @@ class CompanionService {
         this.wsConnecting = false;
         console.info('[CompanionService] Conectado ao WebSocket de Áudio Nativo (ws://127.0.0.1:4849)');
         this.sendWsMessage({ type: 'get_status' });
+        if (this.pendingInputChannel !== null) {
+          this.sendWsMessage({
+            type: 'set_input_channel',
+            input_channel: this.pendingInputChannel,
+            channel: this.pendingInputChannel,
+          });
+        }
       };
 
       socket.onmessage = (event) => {
@@ -799,6 +807,7 @@ class CompanionService {
    */
   setNativeInputChannel(inputChannel?: number): void {
     const ch = typeof inputChannel === 'number' ? inputChannel : -1;
+    this.pendingInputChannel = ch;
     this.sendWsMessage({
       type: 'set_input_channel',
       input_channel: ch,

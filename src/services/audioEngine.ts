@@ -1758,8 +1758,19 @@ export class AudioEngine {
    * utilizando setSinkId padrão da Web Audio API e Tone.js.
    */
   public async setOutputDevice(deviceId?: string): Promise<boolean> {
-    const targetSink = (!deviceId || deviceId === 'default') ? '' : deviceId;
+    let targetSink = (!deviceId || deviceId === 'default') ? '' : deviceId;
     let success = false;
+
+    if (targetSink && typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const existsInBrowser = devices.some((d) => d.kind === 'audiooutput' && d.deviceId === targetSink);
+        if (!existsInBrowser) {
+          // Drivers nativos (ex: "UMC ASIO Driver") não são IDs válidos de setSinkId no navegador
+          targetSink = '';
+        }
+      } catch {}
+    }
 
     try {
       const ctx = this.getContext() as any;
