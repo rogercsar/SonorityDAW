@@ -900,6 +900,48 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
                   </a>
 
+                  {/* Botão Ponte Companion Leve (Windows) */}
+                  <a
+                    href="/downloads/Sonority.Companion_0.2.0_x64.exe"
+                    download="Sonority.Companion_0.2.0_x64.exe"
+                    className="px-5 py-3.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-200 hover:text-white text-xs font-semibold rounded-2xl flex items-center justify-center gap-2.5 shadow-md transition-all cursor-pointer"
+                    title="Baixar apenas a Ponte ASIO/MIDI para usar com o site Netlify (Windows)"
+                  >
+                    <Download className="w-4 h-4 text-emerald-400" />
+                    <div className="text-left">
+                      <div className="leading-tight font-bold">Ponte Companion</div>
+                      <div className="text-[9px] text-emerald-300/80 font-normal">Windows • Só Ponte Web</div>
+                    </div>
+                  </a>
+
+                  {/* Botão Instalador macOS (.dmg) */}
+                  <a
+                    href="/downloads/Sonority.DAW_0.2.0_macOS.dmg"
+                    download="Sonority.DAW_0.2.0_macOS.dmg"
+                    className="px-5 py-3.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold rounded-2xl flex items-center justify-center gap-2.5 shadow-md transition-all cursor-pointer"
+                    title="Baixar instalador completo para macOS (.dmg)"
+                  >
+                    <Download className="w-4 h-4 text-zinc-400" />
+                    <div className="text-left">
+                      <div className="leading-tight font-bold">macOS (.dmg)</div>
+                      <div className="text-[9px] text-zinc-400 font-normal">App Completo</div>
+                    </div>
+                  </a>
+
+                  {/* Botão Ponte Companion Leve (macOS) */}
+                  <a
+                    href="/downloads/Sonority.Companion_0.2.0_macOS"
+                    download="Sonority.Companion_0.2.0_macOS"
+                    className="px-5 py-3.5 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold rounded-2xl flex items-center justify-center gap-2.5 shadow-md transition-all cursor-pointer"
+                    title="Baixar apenas a Ponte CoreAudio/MIDI para macOS"
+                  >
+                    <Download className="w-4 h-4 text-zinc-400" />
+                    <div className="text-left">
+                      <div className="leading-tight font-bold">Ponte macOS</div>
+                      <div className="text-[9px] text-zinc-400 font-normal">Só Ponte Web</div>
+                    </div>
+                  </a>
+
                   {/* Opção para customizar link externo se desejar */}
                   {isEditingUrl ? (
                     <div className="flex items-center gap-1.5 w-full sm:w-auto">
