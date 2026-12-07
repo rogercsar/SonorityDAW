@@ -128,27 +128,34 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    setLocalSettings(settings);
+    if (!isOpen) {
+      setLocalSettings(settings);
+    }
     if (settings.inputDeviceId && settings.inputDeviceId !== 'default') {
       setSelectedNativeIn((prev) => prev || settings.inputDeviceId);
     }
     if (settings.outputDeviceId && settings.outputDeviceId !== 'default') {
       setSelectedNativeOut((prev) => prev || settings.outputDeviceId);
     }
-  }, [settings]);
+  }, [settings, isOpen]);
 
   // Carrega e restaura com precisão as preferências salvas no localStorage
   useEffect(() => {
     if (!isOpen) return;
     try {
+      const savedGeneral = localStorage.getItem('sonority_audio_settings');
+      if (savedGeneral) {
+        const parsedGen = JSON.parse(savedGeneral);
+        setLocalSettings((prev) => ({ ...prev, ...parsedGen }));
+      }
       const savedNative = localStorage.getItem(NATIVE_SETTINGS_STORAGE_KEY);
       if (savedNative) {
         const parsed = JSON.parse(savedNative);
         if (parsed.hostApi) setSelectedHostApi(parsed.hostApi);
-        if (parsed.outputDeviceId && parsed.outputDeviceId !== 'default') setSelectedNativeOut(parsed.outputDeviceId);
-        else if (parsed.outputDevice && parsed.outputDevice !== 'default') setSelectedNativeOut(parsed.outputDevice);
-        if (parsed.inputDeviceId && parsed.inputDeviceId !== 'default') setSelectedNativeIn(parsed.inputDeviceId);
-        else if (parsed.inputDevice && parsed.inputDevice !== 'default') setSelectedNativeIn(parsed.inputDevice);
+        if (parsed.outputDevice && parsed.outputDevice !== 'default') setSelectedNativeOut(parsed.outputDevice);
+        else if (parsed.outputDeviceId && parsed.outputDeviceId !== 'default') setSelectedNativeOut(parsed.outputDeviceId);
+        if (parsed.inputDevice && parsed.inputDevice !== 'default') setSelectedNativeIn(parsed.inputDevice);
+        else if (parsed.inputDeviceId && parsed.inputDeviceId !== 'default') setSelectedNativeIn(parsed.inputDeviceId);
         if (parsed.bufferSize) setNativeBufferSize(parsed.bufferSize);
         if (parsed.sampleRate) setNativeSampleRate(parsed.sampleRate);
         if (parsed.directMonitoring !== undefined) setDirectMonitoring(parsed.directMonitoring);
@@ -156,26 +163,30 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     } catch {}
   }, [isOpen]);
 
-  // Sincroniza labels e deviceIds assim que as listas de hardware físico do sistema forem detectadas
+  // Sincroniza labels e deviceIds apenas quando selectedNativeIn/Out NÃO for um driver nativo ASIO selecionado
   useEffect(() => {
     if (inputDevices.length > 0 && selectedNativeIn) {
+      const isNativeName = nativeDevices.some((d) => d.name === selectedNativeIn);
+      if (isNativeName) return;
       const matched = matchAudioDevice(selectedNativeIn, inputDevices);
       if (matched && matched.deviceId && matched.deviceId !== selectedNativeIn) {
         setSelectedNativeIn(matched.deviceId);
         setLocalSettings((prev) => ({ ...prev, inputDeviceId: matched.deviceId }));
       }
     }
-  }, [inputDevices, selectedNativeIn]);
+  }, [inputDevices, nativeDevices, selectedNativeIn]);
 
   useEffect(() => {
     if (outputDevices.length > 0 && selectedNativeOut) {
+      const isNativeName = nativeDevices.some((d) => d.name === selectedNativeOut);
+      if (isNativeName) return;
       const matched = matchAudioDevice(selectedNativeOut, outputDevices);
       if (matched && matched.deviceId && matched.deviceId !== selectedNativeOut) {
         setSelectedNativeOut(matched.deviceId);
         setLocalSettings((prev) => ({ ...prev, outputDeviceId: matched.deviceId }));
       }
     }
-  }, [outputDevices, selectedNativeOut]);
+  }, [outputDevices, nativeDevices, selectedNativeOut]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -222,18 +233,23 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       setSelectedNativeIn((prev) => prev || defaultIn?.name || '');
     });
 
-    // 3. Obtém status atual do motor nativo
+    // 3. Obtém status atual do motor nativo apenas como fallback caso não haja preferências salvas
     companionService.getNativeAudioStatus().then((status) => {
       if (status) {
         setNativeStatus(status);
-        if (status.buffer_size) setNativeBufferSize(status.buffer_size);
-        if (status.sample_rate) setNativeSampleRate(status.sample_rate);
-        if (status.direct_monitoring !== undefined) setDirectMonitoring(status.direct_monitoring);
-        if (status.active_host) setSelectedHostApi(status.active_host);
-        if (status.active_output_device && status.active_output_device !== 'Nenhum') {
+        let saved: any = null;
+        try {
+          const raw = localStorage.getItem(NATIVE_SETTINGS_STORAGE_KEY);
+          if (raw) saved = JSON.parse(raw);
+        } catch {}
+        if (!saved?.bufferSize && status.buffer_size) setNativeBufferSize(status.buffer_size);
+        if (!saved?.sampleRate && status.sample_rate) setNativeSampleRate(status.sample_rate);
+        if (saved?.directMonitoring === undefined && status.direct_monitoring !== undefined) setDirectMonitoring(status.direct_monitoring);
+        if (!saved?.hostApi && status.active_host) setSelectedHostApi(status.active_host);
+        if (!saved?.outputDevice && !saved?.outputDeviceId && status.active_output_device && status.active_output_device !== 'Nenhum') {
           setSelectedNativeOut(status.active_output_device);
         }
-        if (status.active_input_device && status.active_input_device !== 'Nenhum') {
+        if (!saved?.inputDevice && !saved?.inputDeviceId && status.active_input_device && status.active_input_device !== 'Nenhum') {
           setSelectedNativeIn(status.active_input_device);
         }
       }
@@ -356,15 +372,17 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   const handleApplyNativeAudio = async () => {
     setIsStartingNative(true);
     try {
-      const matchedIn = matchAudioDevice(selectedNativeIn, inputDevices);
-      const matchedOut = matchAudioDevice(selectedNativeOut, outputDevices);
+      const isNativeIn = nativeDevices.some((d) => d.name === selectedNativeIn);
+      const isNativeOut = nativeDevices.some((d) => d.name === selectedNativeOut);
+      const matchedIn = isNativeIn ? undefined : matchAudioDevice(selectedNativeIn, inputDevices);
+      const matchedOut = isNativeOut ? undefined : matchAudioDevice(selectedNativeOut, outputDevices);
 
       const nativePrefs = {
         hostApi: selectedHostApi,
-        outputDevice: matchedOut?.label || selectedNativeOut,
-        outputDeviceId: matchedOut?.deviceId || selectedNativeOut,
-        inputDevice: matchedIn?.label || selectedNativeIn,
-        inputDeviceId: matchedIn?.deviceId || selectedNativeIn,
+        outputDevice: isNativeOut ? selectedNativeOut : (matchedOut?.label || selectedNativeOut),
+        outputDeviceId: isNativeOut ? selectedNativeOut : (matchedOut?.deviceId || selectedNativeOut),
+        inputDevice: isNativeIn ? selectedNativeIn : (matchedIn?.label || selectedNativeIn),
+        inputDeviceId: isNativeIn ? selectedNativeIn : (matchedIn?.deviceId || selectedNativeIn),
         bufferSize: nativeBufferSize,
         sampleRate: nativeSampleRate,
         directMonitoring,
@@ -451,16 +469,18 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   };
 
   const handleSaveGeneral = () => {
-    // 1. Salva preferências do motor nativo no localStorage
-    const matchedOut = matchAudioDevice(selectedNativeOut, outputDevices);
-    const matchedIn = matchAudioDevice(selectedNativeIn, inputDevices);
+    // 1. Salva preferências do motor nativo no localStorage preservando drivers ASIO selecionados
+    const isNativeOut = nativeDevices.some((d) => d.name === selectedNativeOut);
+    const isNativeIn = nativeDevices.some((d) => d.name === selectedNativeIn);
+    const matchedOut = isNativeOut ? undefined : matchAudioDevice(selectedNativeOut, outputDevices);
+    const matchedIn = isNativeIn ? undefined : matchAudioDevice(selectedNativeIn, inputDevices);
 
     const nativePrefs = {
       hostApi: selectedHostApi,
-      outputDevice: matchedOut?.label || selectedNativeOut,
-      outputDeviceId: matchedOut?.deviceId || selectedNativeOut,
-      inputDevice: matchedIn?.label || selectedNativeIn,
-      inputDeviceId: matchedIn?.deviceId || selectedNativeIn,
+      outputDevice: isNativeOut ? selectedNativeOut : (matchedOut?.label || selectedNativeOut),
+      outputDeviceId: isNativeOut ? selectedNativeOut : (matchedOut?.deviceId || selectedNativeOut),
+      inputDevice: isNativeIn ? selectedNativeIn : (matchedIn?.label || selectedNativeIn),
+      inputDeviceId: isNativeIn ? selectedNativeIn : (matchedIn?.deviceId || selectedNativeIn),
       bufferSize: nativeBufferSize,
       sampleRate: nativeSampleRate,
       directMonitoring,

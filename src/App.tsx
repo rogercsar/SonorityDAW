@@ -258,9 +258,27 @@ export function App() {
     }
   }, [currentView]);
 
-  // Inicializa o link WebSocket com o Companion App
+  // Inicializa o link WebSocket com o Companion App e restaura preferências nativas salvas
   useEffect(() => {
     companionService.initWebSocket();
+    companionService.checkConnection().then((conn) => {
+      if (!conn?.connected) return;
+      try {
+        const raw = localStorage.getItem('sonority_native_audio_settings');
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (saved && (saved.inputDevice || saved.outputDevice || saved.hostApi)) {
+          companionService.startNativeAudio({
+            host_api: saved.hostApi || 'ASIO',
+            output_device_name: saved.outputDevice || null,
+            input_device_name: saved.inputDevice || null,
+            sample_rate: saved.sampleRate || 48000,
+            buffer_size: saved.bufferSize || 128,
+            direct_monitoring: Boolean(saved.directMonitoring),
+          }).catch(() => null);
+        }
+      } catch {}
+    }).catch(() => null);
   }, []);
 
   // ─── Startup Plugin Pre-scan (roda na primeira abertura ou ao forçar rescan) ──
@@ -1235,7 +1253,7 @@ export function App() {
         isInstrumentTrack,
         armedTrack?.inputChannel
       );
-      companionService.startNativeRecording().catch(() => null);
+      companionService.startNativeRecording(armedTrack?.inputChannel).catch(() => null);
 
       setIsRecording(true);
       isRecordingRef.current = true;

@@ -760,10 +760,16 @@ class CompanionService {
   /**
    * Inicia gravação física de microfone/instrumentos direto na placa de som
    */
-  async startNativeRecording(): Promise<void> {
-    this.sendWsMessage({ type: 'start_recording' });
+  async startNativeRecording(inputChannel?: number): Promise<void> {
+    this.sendWsMessage({
+      type: 'start_recording',
+      input_channel: inputChannel ?? 0,
+      channel: inputChannel ?? 0,
+    });
     if (this.isTauriAvailable()) {
-      await window.__TAURI__!.invoke('start_native_recording').catch(() => null);
+      await window.__TAURI__!.invoke('start_native_recording', {
+        inputChannel: inputChannel ?? 0,
+      }).catch(() => null);
     }
   }
 

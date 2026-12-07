@@ -1,0 +1,84 @@
+name: Build macOS Installers
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - public/downloads/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-installers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build macOS DMG and Companion bridge
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Build macOS installers
+        run: npm run tauri:build
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/sonority-target
+
+      - name: Build standalone Companion bridge
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin sonority-companion
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/sonority-target
+
+      - name: Update public downloads
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').package.version")
+          BUNDLE_ROOT="${CARGO_TARGET_DIR}/release/bundle"
+          DMG=$(find "${BUNDLE_ROOT}/dmg" -maxdepth 1 -name "*.dmg" | head -n 1)
+          COMPANION="${CARGO_TARGET_DIR}/release/sonority-companion"
+
+          if [ -z "$DMG" ]; then
+            echo "DMG installer for version ${VERSION} was not generated."
+            exit 1
+          fi
+          if [ ! -f "$COMPANION" ]; then
+            echo "Standalone macOS Companion binary was not generated."
+            exit 1
+          fi
+
+          mkdir -p public/downloads
+          cp -f "$DMG" "public/downloads/Sonority.DAW_${VERSION}_macOS.dmg"
+          cp -f "$COMPANION" "public/downloads/Sonority.Companion_${VERSION}_macOS"
+          chmod +x "public/downloads/Sonority.Companion_${VERSION}_macOS"
+
+      - name: Commit installer updates
+        shell: bash
+        run: |
+          git add public/downloads
+          if git diff --cached --quiet; then
+            echo "The macOS installer files are already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(release): update macOS installers"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}"

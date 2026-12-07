@@ -10,7 +10,7 @@
  * - Síntese polifônica nativa de 32-bit float e acoplamento direto com o VstSessionManager.
  */
 
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI32, Ordering}};
 use serde::{Deserialize, Serialize};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, Host, Stream, StreamConfig, SampleRate, BufferSize, SupportedStreamConfig};
@@ -139,6 +139,7 @@ pub struct NativeAudioEngine {
     recorded_input_buffer: Arc<Mutex<Vec<f32>>>,
     direct_monitoring_flag: Arc<AtomicBool>,
     is_recording_flag: Arc<AtomicBool>,
+    selected_input_channel: Arc<AtomicI32>,
     output_peak: Arc<Mutex<f32>>,
     input_peak: Arc<Mutex<f32>>,
     active_host_name: String,
@@ -157,6 +158,7 @@ impl NativeAudioEngine {
             recorded_input_buffer: Arc::new(Mutex::new(Vec::with_capacity(48000 * 10))),
             direct_monitoring_flag: Arc::new(AtomicBool::new(false)),
             is_recording_flag: Arc::new(AtomicBool::new(false)),
+            selected_input_channel: Arc::new(AtomicI32::new(-1)),
             output_peak: Arc::new(Mutex::new(-96.0)),
             input_peak: Arc::new(Mutex::new(-96.0)),
             active_host_name: "Inativo".to_string(),
@@ -381,64 +383,91 @@ impl NativeAudioEngine {
         if let Some(in_device) = in_device_res {
             active_in_str = in_device.name().unwrap_or_else(|_| "Entrada Principal".to_string());
 
-            let in_config = StreamConfig {
-                channels: 1, // Canal físico de microfone/linha
-                sample_rate,
-                buffer_size,
-            };
+            let max_supported_ch = in_device
+                .supported_input_configs()
+                .ok()
+                .and_then(|cfgs| cfgs.map(|c| c.channels()).max())
+                .unwrap_or(2)
+                .clamp(1, 8);
 
-            let in_mon_ring = self.input_monitor_ring.clone();
-            let in_peak_clone = self.input_peak.clone();
-            let rec_buffer_clone = self.recorded_input_buffer.clone();
-            let is_rec_clone = self.is_recording_flag.clone();
-            let input_gain = settings.input_gain;
+            let mut candidate_channels = vec![max_supported_ch];
+            if !candidate_channels.contains(&2) { candidate_channels.push(2); }
+            if !candidate_channels.contains(&1) { candidate_channels.push(1); }
 
-            if let Ok(in_stream) = in_device.build_input_stream(
-                &in_config,
-                move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    let mut max_in_abs: f32 = 0.0;
-                    let mut processed = Vec::with_capacity(data.len());
+            for ch_count in candidate_channels {
+                let in_config = StreamConfig {
+                    channels: ch_count,
+                    sample_rate,
+                    buffer_size,
+                };
 
-                    for &sample in data {
-                        let mut s = sample * input_gain;
-                        if s.is_nan() || s.is_infinite() {
-                            s = 0.0;
-                        } else if s > 1.0 || s < -1.0 {
-                            s = s.tanh();
+                let in_mon_ring = self.input_monitor_ring.clone();
+                let in_peak_clone = self.input_peak.clone();
+                let rec_buffer_clone = self.recorded_input_buffer.clone();
+                let is_rec_clone = self.is_recording_flag.clone();
+                let sel_ch_clone = self.selected_input_channel.clone();
+                let input_gain = settings.input_gain;
+                let ch_usize = ch_count as usize;
+
+                if let Ok(in_stream) = in_device.build_input_stream(
+                    &in_config,
+                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                        let mut max_in_abs: f32 = 0.0;
+                        let sel_ch = sel_ch_clone.load(Ordering::Relaxed);
+                        let frame_count = data.len() / ch_usize.max(1);
+                        let mut processed = Vec::with_capacity(frame_count);
+
+                        for frame in data.chunks_exact(ch_usize.max(1)) {
+                            let raw_sample = if sel_ch >= 0 && (sel_ch as usize) < frame.len() {
+                                frame[sel_ch as usize]
+                            } else if frame.len() >= 2 {
+                                (frame[0] + frame[1]) * 0.5
+                            } else {
+                                frame[0]
+                            };
+
+                            let mut s = raw_sample * input_gain;
+                            if s.is_nan() || s.is_infinite() {
+                                s = 0.0;
+                            } else if s > 1.0 || s < -1.0 {
+                                s = s.tanh();
+                            }
+                            let abs = s.abs();
+                            if abs > max_in_abs {
+                                max_in_abs = abs;
+                            }
+                            processed.push(s);
                         }
-                        let abs = s.abs();
-                        if abs > max_in_abs {
-                            max_in_abs = abs;
-                        }
-                        processed.push(s);
-                    }
 
-                    // Se estiver gravando, alimenta o buffer de gravação
-                    if is_rec_clone.load(Ordering::Relaxed) {
-                        if let Ok(mut rec) = rec_buffer_clone.lock() {
-                            rec.extend(&processed);
+                        // Se estiver gravando, alimenta o buffer mono de gravação no canal selecionado
+                        if is_rec_clone.load(Ordering::Relaxed) {
+                            if let Ok(mut rec) = rec_buffer_clone.lock() {
+                                rec.extend(&processed);
+                            }
                         }
-                    }
 
-                    // Alimenta o buffer de monitoramento direto em tempo real
-                    if let Ok(mut mon) = in_mon_ring.lock() {
-                        if mon.len() > 4096 {
-                            mon.clear();
+                        // Alimenta o buffer de monitoramento direto em tempo real
+                        if let Ok(mut mon) = in_mon_ring.lock() {
+                            if mon.len() > 4096 {
+                                mon.clear();
+                            }
+                            mon.extend(&processed);
                         }
-                        mon.extend(&processed);
-                    }
 
-                    if let Ok(mut in_p) = in_peak_clone.lock() {
-                        *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
-                    }
-                },
-                |err| {
-                    eprintln!("[NativeAudioEngine] Erro no stream de entrada: {}", err);
-                },
-                None,
-            ) {
-                let _ = in_stream.play();
-                self.input_stream = Some(SendStream(in_stream));
+                        if let Ok(mut in_p) = in_peak_clone.lock() {
+                            *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
+                        }
+                    },
+                    |err| {
+                        eprintln!("[NativeAudioEngine] Erro no stream de entrada: {}", err);
+                    },
+                    None,
+                ) {
+                    let _ = in_stream.play();
+                    self.input_stream = Some(SendStream(in_stream));
+                    println!("[NativeAudioEngine] Entrada iniciada: '{}' ({} canais físicos)", active_in_str, ch_count);
+                    break;
+                }
             }
         }
 
@@ -496,8 +525,9 @@ impl NativeAudioEngine {
         self.direct_monitoring_flag.store(enabled, Ordering::SeqCst);
     }
 
-    /// Inicia gravação física de microfones da placa
-    pub fn start_recording(&self) {
+    /// Inicia gravação física de microfones da placa no canal físico solicitado (0, 1, 2, 3...)
+    pub fn start_recording(&self, input_channel: Option<i32>) {
+        self.selected_input_channel.store(input_channel.unwrap_or(-1), Ordering::SeqCst);
         if let Ok(mut rec) = self.recorded_input_buffer.lock() {
             rec.clear();
         }

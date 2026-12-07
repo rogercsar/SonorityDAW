@@ -43,6 +43,11 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}\sonority-target
 
+      - name: Build standalone Companion bridge
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin sonority-companion
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}\sonority-target
+
       - name: Update public downloads
         shell: pwsh
         run: |
@@ -50,13 +55,16 @@ jobs:
           $bundleRoot = Join-Path $env:CARGO_TARGET_DIR 'release/bundle'
           $msi = Get-ChildItem (Join-Path $bundleRoot 'msi') -Filter "Sonority.DAW_${version}_x64_en-US.msi" -File | Select-Object -First 1
           $exe = Get-ChildItem (Join-Path $bundleRoot 'nsis') -Filter "Sonority.DAW_${version}_x64-setup.exe" -File | Select-Object -First 1
+          $companion = Join-Path $env:CARGO_TARGET_DIR 'release/sonority-companion.exe'
 
           if (-not $msi) { throw "MSI installer for version $version was not generated." }
           if (-not $exe) { throw "NSIS installer for version $version was not generated." }
+          if (-not (Test-Path $companion)) { throw "Standalone Companion binary was not generated." }
 
           New-Item -ItemType Directory -Path 'public/downloads' -Force | Out-Null
           Copy-Item $msi.FullName 'public/downloads' -Force
           Copy-Item $exe.FullName 'public/downloads' -Force
+          Copy-Item $companion (Join-Path 'public/downloads' "Sonority.Companion_${version}_x64.exe") -Force
 
       - name: Commit installer updates
         shell: pwsh
@@ -75,4 +83,5 @@ jobs:
           git commit -m "chore(release): update Windows installers"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          git pull --rebase origin $env:GITHUB_REF_NAME
           git push origin "HEAD:$env:GITHUB_REF_NAME"

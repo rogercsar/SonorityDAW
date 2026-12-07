@@ -5,6 +5,19 @@ description = "Sonority.DAW - Digital Audio Workstation"
 authors = ["Sonority.DAW Team"]
 license = "MIT"
 edition = "2021"
+default-run = "sonority-daw"
+
+[lib]
+name = "sonority_daw"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sonority-daw"
+path = "src/main.rs"
+
+[[bin]]
+name = "sonority-companion"
+path = "src/companion_main.rs"
 
 [build-dependencies]
 tauri-build = { version = "1.5", features = [] }
