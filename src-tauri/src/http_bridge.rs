@@ -120,7 +120,7 @@ pub fn start_local_daemon_bridge() {
                 let mut search_paths = Vec::new();
                 let query = url.split('?').nth(1).unwrap_or("");
                 for pair in query.split('&') {
-                    let mut parts = pair.split('=');
+                    let mut parts = pair.splitn(2, '=');
                     if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
                         if k == "path" || k == "paths" {
                             let decoded = urlencoding_decode(v);
@@ -245,20 +245,20 @@ pub fn start_local_daemon_bridge() {
 }
 
 fn urlencoding_decode(input: &str) -> String {
-    let mut out = String::new();
+    let mut buf: Vec<u8> = Vec::with_capacity(input.len());
     let mut bytes = input.bytes();
     while let Some(b) = bytes.next() {
         if b == b'%' {
             let h1 = bytes.next().unwrap_or(b'0') as char;
             let h2 = bytes.next().unwrap_or(b'0') as char;
             if let Ok(val) = u8::from_str_radix(&format!("{}{}", h1, h2), 16) {
-                out.push(val as char);
+                buf.push(val);
             }
         } else if b == b'+' {
-            out.push(' ');
+            buf.push(b' ');
         } else {
-            out.push(b as char);
+            buf.push(b);
         }
     }
-    out
+    String::from_utf8_lossy(&buf).into_owned()
 }

@@ -86,6 +86,9 @@ class CompanionService {
 
       this.daemonTested = true;
       if (res && res.ok) {
+        if (!this.daemonAvailable) {
+          this.cachedPaths = null;
+        }
         this.daemonAvailable = true;
         const result = {
           connected: true,
@@ -132,6 +135,10 @@ class CompanionService {
       }
     }
 
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/paths`).catch(() => null);
@@ -147,16 +154,14 @@ class CompanionService {
       }
     }
 
-    // Caminhos padrão de referência do Windows e macOS
-    const defaults = [
+    // Caminhos padrão de referência do Windows e macOS (não cachear para permitir reconexão ao Companion)
+    return [
       'C:\\Program Files\\Vstplugins',
       'C:\\Program Files\\Common Files\\VST3',
       'C:\\Program Files\\Steinberg\\Vstplugins',
       'C:\\Program Files (x86)\\Vstplugins',
       'C:\\Program Files\\Common Files\\Steinberg\\VST2',
     ];
-    this.cachedPaths = defaults;
-    return defaults;
   }
 
   /**
@@ -228,6 +233,10 @@ class CompanionService {
       }
     }
 
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const queryPaths = encodeURIComponent((options.customPaths || []).join(';'));
@@ -277,6 +286,10 @@ class CompanionService {
       }
     }
 
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/inspect`, {
@@ -314,6 +327,10 @@ class CompanionService {
     if (this.isTauriAvailable()) {
       return await window.__TAURI__!.invoke<string>('vst_get_chunk', { sessionId });
     }
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       const res = await fetch(`${LOCAL_BRIDGE_URL}/api/vst/chunk`, {
         method: 'POST',
@@ -334,6 +351,10 @@ class CompanionService {
       await window.__TAURI__!.invoke('vst_set_chunk', { sessionId, chunkBase64 });
       return;
     }
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       await fetch(`${LOCAL_BRIDGE_URL}/api/vst/chunk`, {
         method: 'POST',
@@ -358,6 +379,7 @@ class CompanionService {
         inputRight,
       });
     }
+
     if (this.daemonAvailable) {
       const res = await fetch(`${LOCAL_BRIDGE_URL}/api/vst/process`, {
         method: 'POST',
@@ -496,6 +518,10 @@ class CompanionService {
       }
     }
 
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/devices`).catch(() => null);
@@ -590,6 +616,10 @@ class CompanionService {
       }
     }
 
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/start`, {
@@ -645,6 +675,10 @@ class CompanionService {
         console.warn(err);
       }
     }
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       await fetch(`${LOCAL_BRIDGE_URL}/api/native/stop`, { method: 'POST' }).catch(() => null);
     }
@@ -664,6 +698,10 @@ class CompanionService {
         console.warn(err);
       }
     }
+    if (!this.daemonAvailable) {
+      await this.checkConnection(true);
+    }
+
     if (this.daemonAvailable) {
       try {
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/status`).catch(() => null);

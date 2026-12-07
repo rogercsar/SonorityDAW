@@ -48,6 +48,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const [scanPaths, setScanPaths] = useState<string[]>([]);
   const [newPathInput, setNewPathInput] = useState('');
   const [isScanning, setIsScanning] = useState(false);
+  const [hasScanned, setHasScanned] = useState(false);
   const [scannedItems, setScannedItems] = useState<ScannedPluginItem[]>([]);
   const [selectedItem, setSelectedItem] = useState<ScannedPluginItem | null>(null);
   const [activeInspection, setActiveInspection] = useState<VstInspectionResult | null>(null);
@@ -56,30 +57,60 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const [syncSuccessId, setSyncSuccessId] = useState<string | null>(null);
   const [filterFormat, setFilterFormat] = useState<'all' | 'vst2' | 'vst3' | 'soundfont' | 'sample_pack'>('all');
 
-  // Inicializa caminhos e conexão (silencia tentativas de rede se não houver Tauri)
+  // Inicializa conexão (força ping real ao Companion) e depois carrega caminhos padrão e cache local
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
 
-    companionService.checkConnection(false).then(setConnectionStatus);
-    companionService.getDefaultPaths().then(setScanPaths);
+    try {
+      const cached = localStorage.getItem('sonority_scanned_plugins');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setScannedItems((prev) => (prev.length > 0 ? prev : parsed));
+        }
+      }
+    } catch {}
+
+    companionService.checkConnection(true).then(async (status) => {
+      if (cancelled) return;
+      setConnectionStatus(status);
+      const paths = await companionService.getDefaultPaths();
+      if (!cancelled) {
+        setScanPaths(paths);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen]);
 
   // Inicia varredura dos diretórios
   const handleStartScan = useCallback(async (pathsToScan?: string[]) => {
     setIsScanning(true);
+    setHasScanned(false);
     setSelectedItem(null);
     setActiveInspection(null);
     try {
+      const status = await companionService.checkConnection(true);
+      setConnectionStatus(status);
+
       const targetPaths = pathsToScan || scanPaths;
       const items = await companionService.scanDirectories({
         customPaths: targetPaths,
       });
       setScannedItems(items);
+      setHasScanned(true);
+      try {
+        localStorage.setItem('sonority_scanned_plugins', JSON.stringify(items));
+      } catch {}
       if (items.length > 0) {
         setSelectedItem(items[0]);
       }
     } catch (err) {
       console.error('Erro na varredura:', err);
+      setHasScanned(true);
     } finally {
       setIsScanning(false);
     }
@@ -112,11 +143,17 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     }
 
     const realItems = companionService.scanRealBrowserFiles(files);
+    e.target.value = '';
+    setHasScanned(true);
     if (realItems.length > 0) {
       setScannedItems((prev) => {
         const existing = new Set(prev.map((p) => p.file_path));
         const added = realItems.filter((it) => !existing.has(it.file_path));
-        return [...added, ...prev];
+        const next = [...added, ...prev];
+        try {
+          localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+        } catch {}
+        return next;
       });
       setSelectedItem(realItems[0]);
     }
@@ -188,19 +225,48 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     }
   }, []);
 
+  const persistInspectionToLocalLibrary = (inspection: VstInspectionResult) => {
+    try {
+      const raw = localStorage.getItem('sonority_user_vst_effects');
+      const list = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(list) ? list : [];
+      const record = {
+        id: inspection.unique_id || inspection.file_path,
+        user_id: 'local',
+        name: inspection.name,
+        format: inspection.format,
+        category: inspection.category,
+        vendor: inspection.vendor,
+        version: inspection.version,
+        unique_id: inspection.unique_id,
+        file_name: inspection.file_name,
+        file_path: inspection.file_path,
+        ui_schema: inspection.ui_schema,
+      };
+      const filtered = arr.filter((r: any) => r.file_path !== inspection.file_path && r.id !== record.id);
+      localStorage.setItem('sonority_user_vst_effects', JSON.stringify([record, ...filtered]));
+      window.dispatchEvent(new Event('sonority:vst-library-updated'));
+    } catch {}
+  };
+
   // Sincroniza localmente
   const handleSyncToSupabase = useCallback(async () => {
     if (!activeInspection) return;
     setIsSyncing(true);
     try {
       setSyncSuccessId(activeInspection.file_path);
+      persistInspectionToLocalLibrary(activeInspection);
 
       // Marca o item na lista como sincronizado
-      setScannedItems((prev) =>
-        prev.map((it) =>
+      setScannedItems((prev) => {
+        const next = prev.map((it) =>
           it.file_path === activeInspection.file_path ? { ...it, is_synced: true, is_inspected: true } : it
-        )
-      );
+        );
+        try {
+          localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
     } catch (err) {
       console.error('Erro ao sincronizar plugin:', err);
     } finally {
@@ -214,12 +280,17 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
       setIsSyncing(true);
       try {
         setSyncSuccessId(inspection.file_path);
+        persistInspectionToLocalLibrary(inspection);
 
-        setScannedItems((prev) =>
-          prev.map((it) =>
+        setScannedItems((prev) => {
+          const next = prev.map((it) =>
             it.file_path === inspection.file_path ? { ...it, is_synced: true, is_inspected: true } : it
-          )
-        );
+          );
+          try {
+            localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
 
         onSelectInstrument?.(inspection);
         onClose();
@@ -453,9 +524,13 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
               {scannedItems.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center p-6 text-center text-neutral-500">
                   <FolderSearch className="w-10 h-10 mb-2 opacity-40 text-neutral-400" />
-                  <p className="text-sm font-medium text-neutral-400">Nenhum plugin escaneado ainda</p>
+                  <p className="text-sm font-medium text-neutral-400">
+                    {hasScanned ? 'Nenhum plugin encontrado nessas pastas' : 'Nenhum plugin escaneado ainda'}
+                  </p>
                   <p className="text-xs text-neutral-500 mt-1 max-w-sm">
-                    Clique em "Iniciar Varredura" ou "Pasta do PC" para ler pastas locais com DLLs de VST2/3, SoundFonts e Samples.
+                    {hasScanned
+                      ? 'Adicione outro caminho acima ou use "Pasta do PC" para selecionar diretamente a pasta onde seus plugins (.dll, .vst3, .sf2, .wav) estão salvos.'
+                      : 'Clique em "Iniciar Varredura" ou "Pasta do PC" para ler pastas locais com DLLs de VST2/3, SoundFonts e Samples.'}
                   </p>
                 </div>
               ) : (

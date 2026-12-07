@@ -117,10 +117,14 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
 
                     let (format, category) = match ext.as_str() {
                         "dll" => {
-                            let cat = if file_name.to_lowercase().contains("synth")
-                                || file_name.to_lowercase().contains("instrument")
-                                || file_name.to_lowercase().contains("piano")
-                                || file_name.to_lowercase().contains("drum")
+                            let lower = file_name.to_lowercase();
+                            let cat = if lower.contains("synth")
+                                || lower.contains("instrument")
+                                || lower.contains("piano")
+                                || lower.contains("drum")
+                                || lower.contains("vital")
+                                || lower.contains("serum")
+                                || lower.contains("kontakt")
                             {
                                 "instrument"
                             } else {
@@ -128,7 +132,22 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                             };
                             ("vst2", cat)
                         }
-                        "vst3" => ("vst3", "instrument"),
+                        "vst3" => {
+                            let lower = file_name.to_lowercase();
+                            let cat = if lower.contains("synth")
+                                || lower.contains("instrument")
+                                || lower.contains("piano")
+                                || lower.contains("drum")
+                                || lower.contains("vital")
+                                || lower.contains("serum")
+                                || lower.contains("kontakt")
+                            {
+                                "instrument"
+                            } else {
+                                "effect"
+                            };
+                            ("vst3", cat)
+                        }
                         "sf2" | "sfz" => ("soundfont", "instrument"),
                         "wav" => {
                             // Detecta pacotes de sample ou multitrack se o arquivo for significativo (> 500KB)

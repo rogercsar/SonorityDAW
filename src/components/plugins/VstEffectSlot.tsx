@@ -93,19 +93,25 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   };
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('sonority_user_vst_effects');
-      if (raw) {
-        const list: UserInstrumentRecord[] = JSON.parse(raw);
-        const effectList = list.filter((i) => isPluginEffect(i));
-        setEffects(effectList);
-        if (effectList.length > 0) {
-          setSelectedEffectId((prev) =>
-            prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
-          );
+    const loadLibrary = () => {
+      try {
+        const raw = localStorage.getItem('sonority_user_vst_effects');
+        if (raw) {
+          const list: UserInstrumentRecord[] = JSON.parse(raw);
+          const effectList = list.filter((i) => isPluginEffect(i));
+          setEffects(effectList);
+          if (effectList.length > 0) {
+            setSelectedEffectId((prev) =>
+              prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
+            );
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    };
+
+    loadLibrary();
+    window.addEventListener('sonority:vst-library-updated', loadLibrary);
+    return () => window.removeEventListener('sonority:vst-library-updated', loadLibrary);
   }, []);
 
   const activeEffect = useMemo(() => {
