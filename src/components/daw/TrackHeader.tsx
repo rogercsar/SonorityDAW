@@ -457,8 +457,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           channelNode.connect(micAnalyser);
 
           // Monitoramento de Retorno ao Vivo nos fones / saída (Input Monitoring)
-          // Ativo ESTRITAMENTE quando o botão de fone (isMonitoring) estiver ligado pelo usuário
-          if (track.isMonitoring) {
+          // Quando o Companion ASIO está ativo, o retorno de ultra-baixa latência é feito pelo ASIO (evita dobra/atraso com WebAudio)
+          if (track.isMonitoring && !companionService.isNativeRunning()) {
             const monitorGain = ctx.createGain();
             const trackVol = typeof track.volume === 'number' && !isNaN(track.volume) ? track.volume : 1.0;
             monitorGain.gain.value = track.isMuted ? 0 : trackVol;

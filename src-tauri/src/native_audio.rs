@@ -144,7 +144,7 @@ pub struct NativeAudioEngine {
     output_stream: Option<SendStream>,
     input_stream: Option<SendStream>,
     active_voices: Arc<Mutex<Vec<NativeMidiVoice>>>,
-    input_monitor_ring: Arc<Mutex<Vec<f32>>>,
+    input_monitor_ring: Arc<Mutex<std::collections::VecDeque<f32>>>,
     recorded_input_buffer: Arc<Mutex<Vec<f32>>>,
     direct_monitoring_flag: Arc<AtomicBool>,
     is_recording_flag: Arc<AtomicBool>,
@@ -163,7 +163,7 @@ impl NativeAudioEngine {
             output_stream: None,
             input_stream: None,
             active_voices: Arc::new(Mutex::new(Vec::with_capacity(32))),
-            input_monitor_ring: Arc::new(Mutex::new(Vec::with_capacity(2048))),
+            input_monitor_ring: Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(2048))),
             recorded_input_buffer: Arc::new(Mutex::new(Vec::with_capacity(48000 * 10))),
             direct_monitoring_flag: Arc::new(AtomicBool::new(false)),
             is_recording_flag: Arc::new(AtomicBool::new(false)),
@@ -181,7 +181,7 @@ impl NativeAudioEngine {
         out_config: &StreamConfig,
         voices_clone: Arc<Mutex<Vec<NativeMidiVoice>>>,
         direct_mon_clone: Arc<AtomicBool>,
-        mon_ring_clone: Arc<Mutex<Vec<f32>>>,
+        mon_ring_clone: Arc<Mutex<std::collections::VecDeque<f32>>>,
         out_peak_clone: Arc<Mutex<f32>>,
         master_vol: f32,
     ) -> Result<Stream, String>
@@ -201,11 +201,15 @@ impl NativeAudioEngine {
                         Err(_) => return,
                     };
 
-                    let mut mon_samples = Vec::new();
+                    let mut mon_samples = Vec::with_capacity(num_frames);
                     if direct_mon_clone.load(Ordering::Relaxed) {
-                        if let Ok(mut ring) = mon_ring_clone.lock() {
+                        if let Ok(mut ring) = mon_ring_clone.try_lock() {
                             let take_count = num_frames.min(ring.len());
-                            mon_samples.extend(ring.drain(..take_count));
+                            for _ in 0..take_count {
+                                if let Some(s) = ring.pop_front() {
+                                    mon_samples.push(s);
+                                }
+                            }
                         }
                     }
 
@@ -254,7 +258,8 @@ impl NativeAudioEngine {
     fn build_typed_input_stream<T>(
         in_device: &cpal::Device,
         in_config: &StreamConfig,
-        in_mon_ring: Arc<Mutex<Vec<f32>>>,
+        in_mon_ring: Arc<Mutex<std::collections::VecDeque<f32>>>,
+        direct_mon_clone: Arc<AtomicBool>,
         in_peak_clone: Arc<Mutex<f32>>,
         rec_buffer_clone: Arc<Mutex<Vec<f32>>>,
         is_rec_clone: Arc<AtomicBool>,
@@ -312,11 +317,16 @@ impl NativeAudioEngine {
                         }
                     }
 
-                    if let Ok(mut mon) = in_mon_ring.lock() {
-                        if mon.len() > 4096 {
+                    if let Ok(mut mon) = in_mon_ring.try_lock() {
+                        if direct_mon_clone.load(Ordering::Relaxed) {
+                            let max_cap = frame_count.saturating_mul(4).max(1024);
+                            while mon.len() + processed.len() > max_cap {
+                                mon.pop_front();
+                            }
+                            mon.extend(&processed);
+                        } else if !mon.is_empty() {
                             mon.clear();
                         }
-                        mon.extend(&processed);
                     }
 
                     if let Ok(mut in_p) = in_peak_clone.lock() {
@@ -747,6 +757,7 @@ impl NativeAudioEngine {
                           &in_device,
                           &in_config,
                           self.input_monitor_ring.clone(),
+                          self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
                           self.recorded_input_buffer.clone(),
                           self.is_recording_flag.clone(),
@@ -757,6 +768,7 @@ impl NativeAudioEngine {
                           &in_device,
                           &in_config,
                           self.input_monitor_ring.clone(),
+                          self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
                           self.recorded_input_buffer.clone(),
                           self.is_recording_flag.clone(),
@@ -767,6 +779,7 @@ impl NativeAudioEngine {
                           &in_device,
                           &in_config,
                           self.input_monitor_ring.clone(),
+                          self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
                           self.recorded_input_buffer.clone(),
                           self.is_recording_flag.clone(),
