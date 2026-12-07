@@ -832,99 +832,124 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             onChange={(pan) => onUpdateTrack({ ...track, pan })}
           />
 
-          {/* Mute and Solo buttons */}
-          <div className="flex items-center gap-0.5 flex-shrink-0">
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onUpdateTrack({ ...track, isMuted: !track.isMuted });
-              }}
-              title="Mute"
-              className="flex items-center justify-center text-[9px] font-black rounded-xs cursor-pointer transition-colors flex-shrink-0"
-              style={{
-                width: 18,
-                height: 20,
-                background: track.isMuted ? '#dc2626' : '#222328',
-                color: track.isMuted ? '#ffffff' : '#c46a6a',
-                border: `1px solid ${track.isMuted ? '#ef4444' : '#3a3c46'}`,
-                boxShadow: track.isMuted ? '0 0 5px rgba(220,38,38,0.5)' : 'none',
-              }}
-            >
-              M
-            </button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
-              }}
-              title="Solo"
-              className="flex items-center justify-center text-[9px] font-black rounded-xs cursor-pointer transition-colors flex-shrink-0"
-              style={{
-                width: 18,
-                height: 20,
-                background: track.isSoloed ? '#eab308' : '#222328',
-                color: track.isSoloed ? '#000000' : '#d4b248',
-                border: `1px solid ${track.isSoloed ? '#facc15' : '#3a3c46'}`,
-                boxShadow: track.isSoloed ? '0 0 5px rgba(234,179,8,0.5)' : 'none',
-              }}
-            >
-              S
-            </button>
-          </div>
+          {/* Mute, Solo e FX|Power na linha 1 (omitidos no Canal de Efeitos FX Bus) */}
+          {track.trackRole !== 'fx-bus' && (
+            <>
+              <div className="flex items-center gap-0.5 flex-shrink-0">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateTrack({ ...track, isMuted: !track.isMuted });
+                  }}
+                  title="Mute"
+                  className="flex items-center justify-center text-[9px] font-black rounded-xs cursor-pointer transition-colors flex-shrink-0"
+                  style={{
+                    width: 18,
+                    height: 20,
+                    background: track.isMuted ? '#dc2626' : '#222328',
+                    color: track.isMuted ? '#ffffff' : '#c46a6a',
+                    border: `1px solid ${track.isMuted ? '#ef4444' : '#3a3c46'}`,
+                    boxShadow: track.isMuted ? '0 0 5px rgba(220,38,38,0.5)' : 'none',
+                  }}
+                >
+                  M
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateTrack({ ...track, isSoloed: !track.isSoloed });
+                  }}
+                  title="Solo"
+                  className="flex items-center justify-center text-[9px] font-black rounded-xs cursor-pointer transition-colors flex-shrink-0"
+                  style={{
+                    width: 18,
+                    height: 20,
+                    background: track.isSoloed ? '#eab308' : '#222328',
+                    color: track.isSoloed ? '#000000' : '#d4b248',
+                    border: `1px solid ${track.isSoloed ? '#facc15' : '#3a3c46'}`,
+                    boxShadow: track.isSoloed ? '0 0 5px rgba(234,179,8,0.5)' : 'none',
+                  }}
+                >
+                  S
+                </button>
+              </div>
 
-          {/* Joined FX | Power Bypass Button */}
-          <div
-            className="flex items-center rounded-xs overflow-hidden flex-shrink-0"
-            style={{
-              height: 20,
-              background: '#252730',
-              border: '1px solid #363944',
-            }}
-          >
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenPlugins(track);
-              }}
-              title="FX Chain"
-              className="px-1.5 h-full text-[8.5px] font-black cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
-              style={{
-                color: hasActivePlugins ? '#4ade80' : '#8c909c',
-                borderRight: '1px solid #363944',
-              }}
-            >
-              FX
-            </button>
-            <button
-              onClick={togglePluginsBypass}
-              title={hasActivePlugins ? 'Bypass FX (Desativar efeitos)' : 'Ativar FX'}
-              className="px-1.5 h-full cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
-              style={{
-                color: hasActivePlugins ? '#22c55e' : '#4b505c',
-              }}
-            >
-              <Power className="w-2.5 h-2.5 stroke-[2.5]" />
-            </button>
-          </div>
+              {/* Joined FX | Power Bypass Button */}
+              <div
+                className="flex items-center rounded-xs overflow-hidden flex-shrink-0"
+                style={{
+                  height: 20,
+                  background: '#252730',
+                  border: '1px solid #363944',
+                }}
+              >
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenPlugins(track);
+                  }}
+                  title="FX Chain"
+                  className="px-1.5 h-full text-[8.5px] font-black cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
+                  style={{
+                    color: hasActivePlugins ? '#4ade80' : '#8c909c',
+                    borderRight: '1px solid #363944',
+                  }}
+                >
+                  FX
+                </button>
+                <button
+                  onClick={togglePluginsBypass}
+                  title={hasActivePlugins ? 'Bypass FX (Desativar efeitos)' : 'Ativar FX'}
+                  className="px-1.5 h-full cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
+                  style={{
+                    color: hasActivePlugins ? '#22c55e' : '#4b505c',
+                  }}
+                >
+                  <Power className="w-2.5 h-2.5 stroke-[2.5]" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        {/* ROW 2: Audio Input Selector + Input Monitor (oculto em FX Bus) */}
+        {/* ROW 2: Seletor de FX embaixo do nome (para FX Bus) ou Input Selector + Monitor */}
         <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0 relative z-30 pointer-events-auto" style={{ height: 18 }}>
           {track.trackRole === 'fx-bus' ? (
             <div
-              className="flex-1 min-w-0 flex items-center justify-between px-2 rounded-xs"
+              className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
               style={{
                 height: 18,
-                background: '#0d261f',
-                border: '1px solid #10b98155',
+                background: '#252730',
+                border: '1px solid #363944',
               }}
             >
-              <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-emerald-300 truncate">
-                FX BUS · Retorno Auxiliar (Sem entrada física)
-              </span>
-              <span className="text-[7.5px] font-mono text-emerald-400/80 flex-shrink-0 ml-1">
-                AUX
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPlugins(track);
+                }}
+                title="Abrir e selecionar efeitos do canal FX Bus"
+                className="flex-1 h-full px-2 text-[8.5px] font-black cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-between"
+                style={{
+                  color: hasActivePlugins ? '#4ade80' : '#8c909c',
+                  borderRight: '1px solid #363944',
+                }}
+              >
+                <span>FX · Selecionar Efeitos</span>
+                <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+              </button>
+              <button
+                type="button"
+                onClick={togglePluginsBypass}
+                title={hasActivePlugins ? 'Bypass FX (Desativar efeitos)' : 'Ativar FX'}
+                className="px-2 h-full cursor-pointer transition-colors hover:bg-zinc-700 flex items-center justify-center"
+                style={{
+                  color: hasActivePlugins ? '#22c55e' : '#4b505c',
+                }}
+              >
+                <Power className="w-2.5 h-2.5 stroke-[2.5]" />
+              </button>
             </div>
           ) : (
             <div className="flex-1 min-w-0 flex items-center gap-1">
