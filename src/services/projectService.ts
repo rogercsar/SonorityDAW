@@ -270,6 +270,7 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
       timeSignature: project.timeSignature,
       duration: project.duration,
       projectMode: project.projectMode,
+      masterPlugins: project.masterPlugins,
       markers: (project.markers || []).map((m) => ({ id: m.id, name: m.name, time: m.time, color: m.color })),
       trackGroups: (project.trackGroups || []).map((g) => ({ id: g.id, name: g.name, color: g.color })),
       tracks: (project.tracks || []).map((t) => ({

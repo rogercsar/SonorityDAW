@@ -2,6 +2,12 @@ import React, { useState, useRef, useCallback, useEffect } from "react";
 import ReactDOM from "react-dom";
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 
+export interface RecentProjectItem {
+  id: string;
+  name: string;
+  updatedAt?: string;
+}
+
 export interface MenuBarProps {
   projectName?: string;
   hasUnsavedChanges?: boolean;
@@ -10,6 +16,8 @@ export interface MenuBarProps {
   onSaveAsProject?: () => void;
   onNewProject?: () => void;
   onOpenProject?: () => void;
+  recentProjects?: RecentProjectItem[];
+  onOpenRecentProject?: (projectId: string) => void;
   onOpenExport?: () => void;
   onOpenSettings?: () => void;
   onOpenProfile?: () => void;
@@ -20,6 +28,7 @@ export interface MenuBarProps {
   onDuplicateSelectedTrack?: () => void;
   onMuteSelectedTrack?: () => void;
   onSoloSelectedTrack?: () => void;
+  onClearAllSolos?: () => void;
   onArmSelectedTrack?: () => void;
   onOpenFXSelectedTrack?: () => void;
   onSelectAll?: () => void;
@@ -30,6 +39,13 @@ export interface MenuBarProps {
   canRedo?: boolean;
   onToggleGrid?: () => void;
   isGridVisible?: boolean;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomFit?: () => void;
+  onToggleMetronome?: () => void;
+  isMetronomeActive?: boolean;
+  onGoToStart?: () => void;
+  onAddMarker?: () => void;
   onOpenAIMaster?: () => void;
   onOpenMedusaRouter?: () => void;
   onOpenCompanionScanner?: () => void;
@@ -46,6 +62,8 @@ export interface MenuBarProps {
   onStop?: () => void;
   onPanic?: () => void;
   onShowAbout?: () => void;
+  autoCheckUpdates?: boolean;
+  onToggleAutoCheckUpdates?: () => void;
   selectedTrackName?: string;
 }
 
@@ -56,6 +74,7 @@ interface MenuItemDef {
   separator?: boolean;
   disabled?: boolean;
   checked?: boolean;
+  submenu?: MenuItemDef[];
 }
 
 interface MenuDef {
@@ -64,34 +83,55 @@ interface MenuDef {
 }
 
 const MenuItem: React.FC<{ item: MenuItemDef; onClose: () => void }> = ({ item, onClose }) => {
+  const [subOpen, setSubOpen] = useState(false);
   if (item.separator) return <div className="h-px bg-zinc-700/60 my-0.5 mx-1" />;
+  const hasSubmenu = Boolean(item.submenu && item.submenu.length > 0);
   return (
-    <button
-      onMouseDown={(event) => {
-        event.preventDefault();
-        if (!item.disabled) {
-          if (item.action) item.action();
-          onClose();
-        }
-      }}
-      disabled={item.disabled}
-      className={
-        "w-full flex items-center justify-between px-3 py-1 text-[13px] text-left transition-colors " +
-        (item.disabled
-          ? "text-zinc-600 cursor-not-allowed"
-          : "text-zinc-300 hover:bg-[#3d6ea8] hover:text-white cursor-pointer")
-      }
+    <div
+      className="relative"
+      onMouseEnter={() => hasSubmenu && setSubOpen(true)}
+      onMouseLeave={() => hasSubmenu && setSubOpen(false)}
     >
-      <div className="flex items-center gap-2 truncate pr-2">
-        {item.checked !== undefined && (
-          <span className="w-3 text-center text-[12px] text-zinc-200">{item.checked ? "✓" : ""}</span>
-        )}
-        <span className="truncate">{item.label}</span>
-      </div>
-      {item.shortcut && (
-        <span className="text-[11px] text-zinc-500 font-mono ml-4 flex-shrink-0">{item.shortcut}</span>
+      <button
+        onMouseDown={(event) => {
+          event.preventDefault();
+          if (hasSubmenu) {
+            setSubOpen((v) => !v);
+            return;
+          }
+          if (!item.disabled) {
+            if (item.action) item.action();
+            onClose();
+          }
+        }}
+        disabled={item.disabled}
+        className={
+          "w-full flex items-center justify-between px-3 py-1 text-[13px] text-left transition-colors " +
+          (item.disabled
+            ? "text-zinc-600 cursor-not-allowed"
+            : "text-zinc-300 hover:bg-[#3d6ea8] hover:text-white cursor-pointer")
+        }
+      >
+        <div className="flex items-center gap-2 truncate pr-2">
+          {item.checked !== undefined && (
+            <span className="w-3 text-center text-[12px] text-zinc-200">{item.checked ? "✓" : ""}</span>
+          )}
+          <span className="truncate">{item.label}</span>
+        </div>
+        {hasSubmenu ? (
+          <span className="text-[11px] text-zinc-400 ml-4 flex-shrink-0">▸</span>
+        ) : item.shortcut ? (
+          <span className="text-[11px] text-zinc-500 font-mono ml-4 flex-shrink-0">{item.shortcut}</span>
+        ) : null}
+      </button>
+      {hasSubmenu && subOpen && (
+        <div className="daw-menu-dropdown absolute left-full top-0 min-w-[210px] max-h-[300px] overflow-y-auto bg-[#1c1c1c] border border-[#3a3a3a] shadow-2xl py-1 flex flex-col rounded-xs z-[100000]">
+          {item.submenu!.map((sub, idx) => (
+            <MenuItem key={idx} item={sub} onClose={onClose} />
+          ))}
+        </div>
       )}
-    </button>
+    </div>
   );
 };
 
@@ -182,6 +222,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onSaveAsProject,
   onNewProject,
   onOpenProject,
+  recentProjects = [],
+  onOpenRecentProject,
   onOpenExport,
   onOpenSettings,
   onOpenProfile,
@@ -192,6 +234,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onDuplicateSelectedTrack,
   onMuteSelectedTrack,
   onSoloSelectedTrack,
+  onClearAllSolos,
   onArmSelectedTrack,
   onOpenFXSelectedTrack,
   onSelectAll,
@@ -202,6 +245,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   canRedo = false,
   onToggleGrid,
   isGridVisible = true,
+  onZoomIn,
+  onZoomOut,
+  onZoomFit,
+  onToggleMetronome,
+  isMetronomeActive = false,
+  onGoToStart,
+  onAddMarker,
   onOpenAIMaster,
   onOpenMedusaRouter,
   onOpenCompanionScanner,
@@ -216,6 +266,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onStop,
   onPanic,
   onShowAbout,
+  autoCheckUpdates = true,
+  onToggleAutoCheckUpdates,
   selectedTrackName,
 }) => {
   // Estado centralizado e timer compartilhado:
@@ -269,16 +321,26 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     return () => window.removeEventListener('mousedown', handleMouseDown);
   }, [openMenuLabel, closeMenu]);
 
+  const recentSubmenu: MenuItemDef[] =
+    recentProjects.length > 0
+      ? recentProjects.slice(0, 8).map((rp) => ({
+          label: rp.name,
+          action: () => onOpenRecentProject?.(rp.id),
+        }))
+      : [{ label: "Nenhum projeto recente", disabled: true }];
+
   const menus: MenuDef[] = [
     {
       label: "Arquivo",
       items: [
         { label: "Novo projeto", shortcut: "Ctrl+N", action: onNewProject },
         { label: "Abrir projeto...", shortcut: "Ctrl+O", action: onOpenProject },
+        { label: "Abrir recentes", submenu: recentSubmenu },
         { separator: true },
         { label: "Salvar projeto", shortcut: "Ctrl+S", action: onSaveProject },
         { label: "Salvar como...", shortcut: "Ctrl+Shift+S", action: onSaveAsProject || onSaveProject },
         { separator: true },
+        { label: "Importar vídeo para sincronização...", action: onOpenImportVideo },
         { label: "Exportar áudio / renderizar...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
         { separator: true },
         { label: "Voltar ao painel", action: onGoHome },
@@ -296,6 +358,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { label: "Desfazer", shortcut: "Ctrl+Z", action: onUndo, disabled: !canUndo },
         { label: "Refazer", shortcut: "Ctrl+Y", action: onRedo, disabled: !canRedo },
         { separator: true },
+        { label: "Duplicar faixa selecionada", shortcut: "Ctrl+D", action: onDuplicateSelectedTrack, disabled: !selectedTrackName },
+        { label: "Remover faixa selecionada", shortcut: "Del", action: onDeleteSelectedTrack, disabled: !selectedTrackName },
+        { separator: true },
         { label: "Selecionar todas as faixas", shortcut: "Ctrl+A", action: onSelectAll },
         { label: "Desmarcar seleção", shortcut: "Escape", action: onSelectNone },
         { separator: true },
@@ -306,8 +371,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       label: "Exibir",
       items: [
         { label: "Exibir grade", checked: isGridVisible, action: onToggleGrid },
-        { label: "Exibir mixer", checked: isMixerOpen, action: onToggleMixer },
+        { label: "Exibir mixer", shortcut: "Ctrl+M", checked: isMixerOpen, action: onToggleMixer },
         { separator: true },
+        ...(onZoomIn ? [{ label: "Aumentar zoom", shortcut: "+", action: onZoomIn }] : []),
+        ...(onZoomOut ? [{ label: "Diminuir zoom", shortcut: "-", action: onZoomOut }] : []),
+        ...(onZoomFit ? [{ label: "Ajustar projeto à janela", action: onZoomFit }] : []),
+        ...(onZoomIn || onZoomOut || onZoomFit ? [{ separator: true }] : []),
         { label: "Matriz de roteamento (Medusa)", action: onOpenMedusaRouter },
         { label: "Monitor de sincronização de vídeo", action: onOpenVideoSync },
         { label: "Atalhos do teclado", shortcut: "?", action: onToggleShortcuts },
@@ -316,10 +385,11 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     {
       label: "Inserir",
       items: [
-        { label: "Adicionar faixa de áudio / voz", shortcut: "Ctrl+T", action: onAddTrack },
+        { label: "Adicionar faixa de áudio / instrumento", shortcut: "Ctrl+T", action: onAddTrack },
         { label: "Adicionar faixa de Backing Vocals (Harmony AI)", action: onAddBacksTrack || onAddTrack },
         { separator: true },
         { label: "Criar grupo de faixas...", action: onCreateGroup },
+        ...(onAddMarker ? [{ label: "Marcador de seção na agulha", action: onAddMarker }] : []),
         { separator: true },
         { label: "Importar vídeo para sincronização...", action: onOpenImportVideo },
       ],
@@ -329,14 +399,15 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       items: [
         { label: selectedTrackName ? `Selecionada: \"${selectedTrackName}\"` : "Nenhuma faixa selecionada", disabled: true },
         { separator: true },
-        { label: "Remover faixa selecionada", shortcut: "Del", action: onDeleteSelectedTrack },
-        { label: "Duplicar faixa", shortcut: "Ctrl+D", action: onDuplicateSelectedTrack },
+        { label: "Duplicar faixa", shortcut: "Ctrl+D", action: onDuplicateSelectedTrack, disabled: !selectedTrackName },
+        { label: "Remover faixa selecionada", shortcut: "Del", action: onDeleteSelectedTrack, disabled: !selectedTrackName },
         { separator: true },
-        { label: "Silenciar faixa", shortcut: "M", action: onMuteSelectedTrack },
-        { label: "Ativar solo", shortcut: "S", action: onSoloSelectedTrack },
-        { label: "Armar para gravação", shortcut: "R", action: onArmSelectedTrack },
+        { label: "Silenciar faixa (Mute)", shortcut: "M", action: onMuteSelectedTrack, disabled: !selectedTrackName },
+        { label: "Ativar solo", shortcut: "S", action: onSoloSelectedTrack, disabled: !selectedTrackName },
+        ...(onClearAllSolos ? [{ label: "Desativar todos os solos", action: onClearAllSolos }] : []),
+        { label: "Armar para gravação (REC)", shortcut: "R", action: onArmSelectedTrack, disabled: !selectedTrackName },
         { separator: true },
-        { label: "Abrir cadeia de efeitos (Backs & Mix)...", action: onOpenFXSelectedTrack },
+        { label: "Abrir cadeia de efeitos (FX)...", action: onOpenFXSelectedTrack, disabled: !selectedTrackName },
       ],
     },
     {
@@ -344,6 +415,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       items: [
         { label: "Dispositivos de áudio e buffer...", action: onOpenSettings },
         { label: "Controladores e portas MIDI...", action: onOpenSettings },
+        { separator: true },
+        ...(onToggleMetronome ? [{ label: "Metrônomo", checked: isMetronomeActive, action: onToggleMetronome }] : []),
+        { label: "Grade de compasso visível", checked: isGridVisible, action: onToggleGrid },
         { separator: true },
         { label: "MIDI conectado: " + (midiDeviceCount > 0 ? midiDeviceCount + (midiDeviceCount === 1 ? " dispositivo" : " dispositivos") : "nenhum dispositivo"), disabled: true },
         { separator: true },
@@ -358,6 +432,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         { separator: true },
         { label: "Reproduzir / pausar", shortcut: "Espaço", action: onPlayPause },
         { label: "Parar reprodução", shortcut: "Enter", action: onStop },
+        ...(onGoToStart ? [{ label: "Ir para o início do projeto", shortcut: "Home", action: onGoToStart }] : []),
         { label: "Pânico (desligar notas / silenciar)", action: onPanic },
         { separator: true },
         { label: "Exportar áudio renderizado...", shortcut: "Ctrl+Alt+R", action: onOpenExport },
@@ -366,11 +441,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     {
       label: "Ajuda",
       items: [
-        { label: "Atalhos do teclado", action: onToggleShortcuts },
-        { separator: true },
+        { label: "Atalhos do teclado", shortcut: "?", action: onToggleShortcuts },
         { label: "Perfil e conta do usuário", action: onOpenProfile },
         { separator: true },
-        { label: "Sobre e atualizações...", action: onShowAbout },
+        { label: "Buscar atualizações automaticamente", checked: autoCheckUpdates, action: onToggleAutoCheckUpdates },
+        { label: "Verificar atualizações agora...", action: onShowAbout },
+        { separator: true },
+        { label: "Sobre o Sonority.DAW...", action: onShowAbout },
       ],
     },
   ];

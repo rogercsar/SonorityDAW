@@ -279,8 +279,8 @@ impl NativeAudioEngine {
 
                         if mixed.is_nan() || mixed.is_infinite() {
                             mixed = 0.0;
-                        } else if mixed > 1.0 || mixed < -1.0 {
-                            mixed = mixed.tanh();
+                        } else {
+                            mixed = mixed.clamp(-1.0, 1.0);
                         }
 
                         let abs = mixed.abs();
@@ -354,8 +354,8 @@ impl NativeAudioEngine {
                         let mut s = raw_sample * input_gain;
                         if s.is_nan() || s.is_infinite() {
                             s = 0.0;
-                        } else if s > 1.0 || s < -1.0 {
-                            s = s.tanh();
+                        } else {
+                            s = s.clamp(-1.0, 1.0);
                         }
                         if sel_ch < 0 && frame.len() > 2 {
                             for ch_v in frame {

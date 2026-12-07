@@ -676,6 +676,23 @@ export function App() {
   const recordingStartTimeRef = useRef<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isMetronomeActive, setIsMetronomeActive] = useState(false);
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(() => {
+    try {
+      const val = localStorage.getItem('sonority_auto_check_updates');
+      return val === null ? true : val === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const handleToggleAutoCheckUpdates = useCallback(() => {
+    setAutoCheckUpdates((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('sonority_auto_check_updates', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     let lastStateUpdateTime = 0;
@@ -734,9 +751,17 @@ export function App() {
   const handleUpdateMasterPlugins = (trackId: string, plugins: TrackPlugins) => {
     if (trackId !== 'master-bus') return;
     setMasterTrack((prev) => ({ ...prev, plugins }));
+    setProject((prev) => ({ ...prev, masterPlugins: plugins }));
     // Keep activePluginTrack in sync if open
     setActivePluginTrack((prev) => prev?.id === 'master-bus' ? { ...prev, plugins } : prev);
   };
+
+  // Sincroniza plugins salvos do Master Bus ao abrir ou trocar de projeto
+  useEffect(() => {
+    if (project.masterPlugins) {
+      setMasterTrack((prev) => ({ ...prev, plugins: project.masterPlugins! }));
+    }
+  }, [project.id]);
 
   // ─── Settings ────────────────────────────────────────────────────────────────
   const [audioSettings, setAudioSettings] = useState<AudioDeviceSettings>(() => {
@@ -2111,24 +2136,37 @@ export function App() {
       };
     });
 
-    setProject((prev) => ({ ...prev, tracks: updatedTracks }));
-    updatedTracks.forEach((t) => audioEngine.updateTrackParams(t, updatedTracks));
-
+    let nextMasterPlugins: TrackPlugins | undefined = project.masterPlugins;
     // Aplica plugins do Master Bus recomendados pela IA (Cola de Buss, Air EQ, True Peak Limiter)
     if (rec.masterSuggestions?.masterPluginSettings) {
       const ms = rec.masterSuggestions.masterPluginSettings;
-      setMasterTrack((prev) => {
-        const updatedPlugins: TrackPlugins = {
-          ...prev.plugins,
-          eq: ms.eq ? { ...prev.plugins.eq, ...ms.eq, enabled: true } : prev.plugins.eq,
-          compressor: ms.compressor ? { ...prev.plugins.compressor, ...ms.compressor, enabled: true } : prev.plugins.compressor,
-          limiter: ms.limiter ? { ...prev.plugins.limiter, ...ms.limiter, enabled: true } : prev.plugins.limiter,
-        };
-        return {
-          ...prev,
-          plugins: updatedPlugins,
-        };
-      });
+      nextMasterPlugins = {
+        ...masterTrack.plugins,
+        eq: ms.eq ? { ...masterTrack.plugins.eq, ...ms.eq, enabled: true } : masterTrack.plugins.eq,
+        compressor: ms.compressor ? { ...masterTrack.plugins.compressor, ...ms.compressor, enabled: true } : masterTrack.plugins.compressor,
+        limiter: ms.limiter ? { ...masterTrack.plugins.limiter, ...ms.limiter, enabled: true } : masterTrack.plugins.limiter,
+      };
+      setMasterTrack((prev) => ({
+        ...prev,
+        plugins: nextMasterPlugins!,
+      }));
+    }
+
+    const nextProject: ProjectData = {
+      ...project,
+      tracks: updatedTracks,
+      ...(nextMasterPlugins ? { masterPlugins: nextMasterPlugins } : {}),
+    };
+    setProject(nextProject);
+    setOpenProjectTabs((prev) => prev.map((t) => (t.id === nextProject.id ? nextProject : t)));
+    updatedTracks.forEach((t) => audioEngine.updateTrackParams(t, updatedTracks));
+    if (activePluginTrack) {
+      if (activePluginTrack.id === 'master-bus' && nextMasterPlugins) {
+        setActivePluginTrack({ ...masterTrack, plugins: nextMasterPlugins });
+      } else {
+        const refreshed = updatedTracks.find((t) => t.id === activePluginTrack.id);
+        if (refreshed) setActivePluginTrack(refreshed);
+      }
     }
 
     showAlert(
@@ -2494,6 +2532,18 @@ export function App() {
           }}
           onNewProject={handleNewProjectRequested}
           onOpenProject={handleOpenProjectRequested}
+          recentProjects={(savedProjectsList.length > 0 ? savedProjectsList : getStoredLocalProjects())
+            .slice()
+            .sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))
+            .slice(0, 8)
+            .map((p) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt }))}
+          onOpenRecentProject={(projectId) => {
+            const all = savedProjectsList.length > 0 ? savedProjectsList : getStoredLocalProjects();
+            const found = all.find((p) => p.id === projectId);
+            if (found) {
+              activateProjectTab(found);
+            }
+          }}
           onOpenExport={() => setIsExportOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenProfile={() => navigateTo('profile')}
@@ -2518,6 +2568,12 @@ export function App() {
           onSoloSelectedTrack={() => {
             if (selectedTrack) handleUpdateTrack({ ...selectedTrack, isSoloed: !selectedTrack.isSoloed });
           }}
+          onClearAllSolos={() => {
+            const soloed = project.tracks.filter((t) => t.isSoloed);
+            if (soloed.length > 0) {
+              handleUpdateTracks(soloed.map((t) => ({ ...t, isSoloed: false })));
+            }
+          }}
           onArmSelectedTrack={() => {
             if (selectedTrack) handleUpdateTrack({ ...selectedTrack, isArmed: !selectedTrack.isArmed });
           }}
@@ -2534,6 +2590,11 @@ export function App() {
           canRedo={redoStack.length > 0}
           onToggleGrid={() => setIsGridVisible((v) => !v)}
           isGridVisible={isGridVisible}
+          onToggleMetronome={handleToggleMetronome}
+          isMetronomeActive={isMetronomeActive}
+          onGoToStart={() => handleSeek(0)}
+          autoCheckUpdates={autoCheckUpdates}
+          onToggleAutoCheckUpdates={handleToggleAutoCheckUpdates}
           onOpenAIMaster={() => setIsAIMasterOpen(true)}
           onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
           onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}

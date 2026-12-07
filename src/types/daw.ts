@@ -201,6 +201,7 @@ export interface ProjectData {
   projectMode?: 'vs' | 'recording'; // NEW: mode tag
   videoTrack?: VideoTrackData; // Trilha de sincronização de vídeo (Legada / Primeira)
   videoTracks?: VideoTrackData[]; // Múltiplas trilhas/canais de vídeo
+  masterPlugins?: TrackPlugins; // Cadeia de plugins do Master Bus (EQ, Compressor, Limiter, etc.)
 }
 
 export type VSSubTrackType = 'click' | 'guide' | 'drums' | 'bass' | 'keys' | 'guitar' | 'vocals' | 'other';
