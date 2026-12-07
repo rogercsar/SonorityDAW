@@ -35,6 +35,7 @@ class CompanionService {
   private wsSubscribers = new Set<(msg: NativeWsMessage) => void>();
   private currentNativeStatus: NativeEngineStatus | null = null;
   private pendingInputChannel: number | null = null;
+  private pendingDirectMonitoring: boolean | null = null;
   private recordingResolve: ((data: number[]) => void) | null = null;
 
   private isTauriAvailable(): boolean {
@@ -437,6 +438,12 @@ class CompanionService {
             channel: this.pendingInputChannel,
           });
         }
+        if (this.pendingDirectMonitoring !== null) {
+          this.sendWsMessage({
+            type: 'set_direct_monitoring',
+            enabled: this.pendingDirectMonitoring,
+          });
+        }
       };
 
       socket.onmessage = (event) => {
@@ -793,7 +800,15 @@ class CompanionService {
    * Liga ou desliga o Direct Monitoring (retorno sem atraso direto para os fones)
    */
   async setDirectMonitoring(enabled: boolean): Promise<void> {
-    this.sendWsMessage({ type: 'set_direct_monitoring', enabled });
+    this.pendingDirectMonitoring = enabled;
+    const sent = this.sendWsMessage({ type: 'set_direct_monitoring', enabled });
+    if (!sent && this.daemonAvailable) {
+      fetch(`${LOCAL_BRIDGE_URL}/api/native/direct_monitoring`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      }).catch(() => null);
+    }
     if (this.isTauriAvailable()) {
       await window.__TAURI__!.invoke('set_native_direct_monitoring', { enabled }).catch(() => null);
     }

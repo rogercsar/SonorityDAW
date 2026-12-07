@@ -308,7 +308,7 @@ export function App() {
             input_device_name: inDev,
             sample_rate: saved?.sampleRate || 48000,
             buffer_size: saved?.bufferSize || 256,
-            direct_monitoring: Boolean(saved?.directMonitoring),
+            direct_monitoring: false,
           }).catch(() => null);
         }
       } catch {}
@@ -397,6 +397,12 @@ export function App() {
   const [openProjectTabs, setOpenProjectTabs] = useState<ProjectData[]>(() => [project]);
   const [activeProjectTabId, setActiveProjectTabId] = useState(project.id);
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
+
+  // Mantém o Direct Monitoring ASIO estritamente sincronizado com o botão de Monitor das faixas
+  const anyTrackMonitoring = project.tracks.some((t) => Boolean(t.isMonitoring) && !Boolean(t.isMuted));
+  useEffect(() => {
+    companionService.setDirectMonitoring(anyTrackMonitoring).catch(() => null);
+  }, [anyTrackMonitoring]);
   const [asyncStatus, setAsyncStatus] = useState<{ kind: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [isImportingMedia, setIsImportingMedia] = useState(false);

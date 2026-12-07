@@ -386,13 +386,33 @@ impl NativeAudioEngine {
 
     /// Lista todos os dispositivos de áudio físicos disponíveis (ASIO, WASAPI, CoreAudio, ALSA)
     pub fn get_available_devices() -> Vec<NativeDeviceInfo> {
+        static CACHED_ASIO_DEVICES: std::sync::Mutex<Option<Vec<NativeDeviceInfo>>> = std::sync::Mutex::new(None);
         let mut list = Vec::new();
 
-        // 1. Tentar host ASIO se compilado no Windows
+        // 1. Tentar host ASIO se compilado no Windows (cacheado para nunca re-enumerar drivers ASIO com stream ativo)
         #[cfg(all(target_os = "windows", feature = "asio"))]
         {
-            if let Ok(asio_host) = cpal::host_from_id(cpal::HostId::Asio) {
-                Self::collect_host_devices(&asio_host, "ASIO", &mut list);
+            let cached = CACHED_ASIO_DEVICES.lock().ok().and_then(|g| g.clone());
+            if let Some(asio_devs) = cached {
+                list.extend(asio_devs);
+            } else {
+                let asio_running = get_native_audio_engine()
+                    .lock()
+                    .map(|e| e.output_stream.is_some() && e.active_host_name == "ASIO")
+                    .unwrap_or(false);
+
+                if !asio_running {
+                    if let Ok(asio_host) = cpal::host_from_id(cpal::HostId::Asio) {
+                        let mut asio_list = Vec::new();
+                        Self::collect_host_devices(&asio_host, "ASIO", &mut asio_list);
+                        if !asio_list.is_empty() {
+                            if let Ok(mut guard) = CACHED_ASIO_DEVICES.lock() {
+                                *guard = Some(asio_list.clone());
+                            }
+                            list.extend(asio_list);
+                        }
+                    }
+                }
             }
         }
 
@@ -475,6 +495,21 @@ impl NativeAudioEngine {
 
     /// Inicializa os streams de áudio de ultra-baixa latência (ASIO / WASAPI / CoreAudio)
     pub fn start(&mut self, settings: NativeAudioSettings) -> Result<NativeEngineStatus, String> {
+        // Se já estiver rodando com exatamente a mesma configuração de hardware, evita reiniciar o driver ASIO
+        if self.output_stream.is_some()
+            && self.input_stream.is_some()
+            && self.settings.host_api == settings.host_api
+            && self.settings.output_device_name == settings.output_device_name
+            && self.settings.input_device_name == settings.input_device_name
+            && self.settings.sample_rate == settings.sample_rate
+            && self.settings.buffer_size == settings.buffer_size
+        {
+            self.direct_monitoring_flag.store(settings.direct_monitoring, Ordering::SeqCst);
+            self.settings.direct_monitoring = settings.direct_monitoring;
+            self.settings.input_gain = settings.input_gain;
+            return Ok(self.get_status());
+        }
+
         // 1. Seleciona o Host de Áudio (ASIO preferencial no Windows, CoreAudio no Mac)
         let host = if let Some(ref api_name) = settings.host_api {
             if api_name.to_uppercase() == "ASIO" {
@@ -503,6 +538,9 @@ impl NativeAudioEngine {
         };
 
         let host_name = host.id().name().to_string();
+
+        // Para o stream atual ANTES de enumerar drivers ASIO (evita carregar outro driver como JACK sobre o stream ativo)
+        self.stop();
 
         // 2. Dispositivo de Saída (usa host.devices() para não carregar DLLs de ASIO4ALL/JACK durante a busca)
         let out_device = if let Some(ref dev_name) = settings.output_device_name {
@@ -645,7 +683,10 @@ impl NativeAudioEngine {
         let out_stream = built_out_stream.ok_or(last_out_err)?;
 
         // 5. Stream de Entrada de Áudio (construído ANTES de chamar play() na saída para não travar buffers ASIO)
-        let in_device_res = if let Some(ref in_name) = settings.input_device_name {
+        let in_device_res = if host_name == "ASIO" {
+            // Em ASIO, entrada e saída compartilham o mesmo driver; re-enumerar host.devices() carregaria outros drivers ASIO (ex: JACK) e derrubaria o driver ativo
+            Some(out_device.clone())
+        } else if let Some(ref in_name) = settings.input_device_name {
             let nl = in_name.to_lowercase();
             let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
             if is_generic {
