@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import ReactDOM from 'react-dom';
 import {
   FolderSearch,
   FolderOpen,
@@ -422,9 +423,20 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     (item) => filterFormat === 'all' || item.format === filterFormat
   );
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-5xl h-[90vh] flex flex-col bg-neutral-925 border border-neutral-750 rounded-2xl shadow-2xl overflow-hidden text-neutral-100">
+  return ReactDOM.createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="w-full max-w-5xl h-[90vh] flex flex-col bg-neutral-925 border border-neutral-750 rounded-2xl shadow-2xl overflow-hidden text-neutral-100"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-800 bg-neutral-950/80">
           <div className="flex items-center gap-3">
@@ -845,6 +857,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

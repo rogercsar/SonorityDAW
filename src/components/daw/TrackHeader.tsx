@@ -383,9 +383,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     };
   }, [refreshDevices]);
 
-  // Monitoramento de microfone/interface física quando a faixa estiver armada, em monitoramento ou selecionada
+  // Monitoramento de microfone/interface física apenas quando a faixa estiver armada (REC) ou com Monitor ativo
   useEffect(() => {
-    const isListening = Boolean(track.isArmed || track.isMonitoring || isSelected);
+    const isListening = Boolean(track.isArmed || track.isMonitoring);
 
     if (!isListening) {
       audioEngine.setTrackInputMonitor(track.id, null);

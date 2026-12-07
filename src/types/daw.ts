@@ -20,6 +20,8 @@ export interface AudioTrack {
   clips: AudioClip[];
   takes?: AudioClip[][]; // Histórico de gravações passadas (Take Lanes)
   icon?: string; // Ícone personalizado da faixa (ex: 'drums.png' ou 'guitar.png')
+  trackRole?: 'audio' | 'fx-bus'; // 'fx-bus' = Canal de Efeitos (Aux Send) linkável por múltiplas faixas
+  fxSends?: { targetTrackId: string; amount: number }[]; // Envios deste canal para Canais de Efeitos
   plugins: TrackPlugins;
 }
 

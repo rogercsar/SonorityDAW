@@ -37,6 +37,8 @@ interface PluginRackProps {
   onClose: () => void;
   onOpenAIAnalysis?: (track: AudioTrack) => void;
   onUpdateTrack?: (track: AudioTrack) => void;
+  allTracks?: AudioTrack[];
+  onUpdateTracks?: (tracks: AudioTrack[]) => void;
 }
 
 export type PluginTab =
@@ -158,21 +160,23 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   onClose,
   onOpenAIAnalysis,
   onUpdateTrack,
+  allTracks = [],
+  onUpdateTracks,
 }) => {
-  const [activeTab, setActiveTab] = useState<PluginTab>('eq');
+  const [activeTab, setActiveTab] = useState<PluginTab>(track.trackRole === 'fx-bus' ? 'delay-reverb' : 'eq');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isVstEnabled, setIsVstEnabled] = useState(true);
 
-  // Close on Escape key press
+  // Close on Escape key press (ignora se o modal de scanner estiver aberto por cima)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isScannerOpen) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, isScannerOpen]);
 
   const patch = (partial: Partial<TrackPlugins>) =>
     onUpdateTrackPlugins(track.id, { ...track.plugins, ...partial });
@@ -328,6 +332,105 @@ export const PluginRack: React.FC<PluginRackProps> = ({
             </button>
           </div>
         </div>
+
+        {/* ── Barra de Roteamento FX Bus (quando é Canal de Efeitos ou quando há FX Bus no projeto) ── */}
+        {(() => {
+          const isFxBus = track.trackRole === 'fx-bus';
+          const fxBuses = allTracks.filter((t) => t.trackRole === 'fx-bus' && t.id !== track.id);
+          const sourceCandidates = allTracks.filter((t) => t.trackRole !== 'fx-bus' && t.id !== track.id);
+
+          if (isFxBus && sourceCandidates.length > 0 && onUpdateTracks) {
+            return (
+              <div className="px-5 py-2 border-b border-zinc-800/80 bg-emerald-950/20 flex flex-wrap items-center gap-2 flex-shrink-0">
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-emerald-400 flex items-center gap-1.5 mr-1">
+                  <Sparkles className="w-3 h-3" />
+                  Canais linkados a este FX Bus:
+                </span>
+                {sourceCandidates.map((src) => {
+                  const sendEntry = src.fxSends?.find((s) => s.targetTrackId === track.id);
+                  const isLinked = Boolean(sendEntry && sendEntry.amount > 0);
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => {
+                        const existing = src.fxSends || [];
+                        const nextSends = isLinked
+                          ? existing.filter((s) => s.targetTrackId !== track.id)
+                          : [...existing.filter((s) => s.targetTrackId !== track.id), { targetTrackId: track.id, amount: 0.5 }];
+                        onUpdateTracks([{ ...src, fxSends: nextSends }]);
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        isLinked
+                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                          : 'bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                    >
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: src.color }} />
+                      <span>{src.name}</span>
+                      {isLinked && <span className="text-[9px] font-mono text-emerald-300">50%</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          }
+
+          if (!isFxBus && !isMaster && fxBuses.length > 0 && onUpdateTrack) {
+            return (
+              <div className="px-5 py-2 border-b border-zinc-800/80 bg-zinc-900/40 flex flex-wrap items-center gap-2 flex-shrink-0">
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-zinc-400 flex items-center gap-1.5 mr-1">
+                  <Sparkles className="w-3 h-3 text-emerald-400" />
+                  Enviar para FX Bus:
+                </span>
+                {fxBuses.map((bus) => {
+                  const sendEntry = track.fxSends?.find((s) => s.targetTrackId === bus.id);
+                  const isLinked = Boolean(sendEntry && sendEntry.amount > 0);
+                  return (
+                    <div key={bus.id} className="flex items-center gap-1.5 bg-zinc-950/70 border border-zinc-800 rounded-md px-2 py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const existing = track.fxSends || [];
+                          const nextSends = isLinked
+                            ? existing.filter((s) => s.targetTrackId !== bus.id)
+                            : [...existing.filter((s) => s.targetTrackId !== bus.id), { targetTrackId: bus.id, amount: 0.5 }];
+                          onUpdateTrack({ ...track, fxSends: nextSends });
+                        }}
+                        className={`text-[11px] font-medium cursor-pointer flex items-center gap-1.5 ${
+                          isLinked ? 'text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bus.color }} />
+                        <span>{bus.name}</span>
+                      </button>
+                      {isLinked && (
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round((sendEntry?.amount ?? 0.5) * 100)}
+                          onChange={(e) => {
+                            const amt = Number(e.target.value) / 100;
+                            const existing = track.fxSends || [];
+                            const nextSends = existing.map((s) =>
+                              s.targetTrackId === bus.id ? { ...s, amount: amt } : s
+                            );
+                            onUpdateTrack({ ...track, fxSends: nextSends });
+                          }}
+                          className="w-16 h-1 accent-emerald-500 cursor-pointer"
+                          title={`Nível de envio para ${bus.name}: ${Math.round((sendEntry?.amount ?? 0.5) * 100)}%`}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
+
+          return null;
+        })()}
 
         {/* ── Master-Detail Layout ─────────────────────────────────────────── */}
         <div className="flex flex-1 min-h-0 divide-x divide-zinc-800/80">

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Mic, Users, Guitar, Activity, X, Plus, FolderPlus, Folder, Layers, Film } from 'lucide-react';
+import { Mic, Users, Guitar, Activity, X, Plus, FolderPlus, Folder, Layers, Film, Sparkles } from 'lucide-react';
 
-export type TrackPresetType = 'audio' | 'backs' | 'guitar' | 'bass';
+export type TrackPresetType = 'audio' | 'backs' | 'guitar' | 'bass' | 'fx-bus';
 
 export interface AddTrackModalProps {
   isOpen: boolean;
@@ -14,7 +14,7 @@ export interface AddTrackModalProps {
   onOpenImportVideo?: () => void;
   onAddTrack: (trackConfig: {
     name: string;
-    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
+    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums' | 'fx-bus';
     color: string;
     groupId?: string;
     groupName?: string;
@@ -28,7 +28,7 @@ export interface AddTrackModalProps {
     targetTrackIds?: string[];
     initialTrack?: {
       name: string;
-      type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
+      type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums' | 'fx-bus';
       color: string;
     };
   }) => void;
@@ -66,6 +66,14 @@ const TRACK_TYPES = [
     icon: Activity,
     defaultColor: '#8b5cf6',
     defaultName: 'Baixo / Percussão',
+  },
+  {
+    id: 'fx-bus' as const,
+    title: 'Canal de Efeitos (FX Bus / Aux)',
+    desc: 'Canal dedicado para Reverb, Delay e efeitos compartilhados por vários canais',
+    icon: Sparkles,
+    defaultColor: '#10b981',
+    defaultName: 'FX Bus (Reverb / Delay)',
   },
 ];
 

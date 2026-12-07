@@ -82,7 +82,7 @@ interface TimelineProps {
   onDuplicateTrack: (track: AudioTrack) => void;
   onAddTrackWithPreset: (config: {
     name: string;
-    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
+    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums' | 'fx-bus';
     color: string;
     count?: number;
     groupId?: string;

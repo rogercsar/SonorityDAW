@@ -212,6 +212,8 @@ export class AudioEngine {
   private trackNodesMap: Map<string, TrackAudioNodes> = new Map();
   // Matriz Central de Roteamento Dinâmica (Medusa / Patchbay)
   private patchbayNodes: Map<string, GainNode> = new Map();
+  // Envios Auxiliares para Canais de Efeitos (sourceTrackId -> targetFxBusId -> GainNode)
+  private fxSendNodes: Map<string, Map<string, GainNode>> = new Map();
   // Telemetria & AudioWorklet do Harmony AI por trilha
   private harmonyWorkletModule: Promise<boolean> | null = null;
   private harmonyWorkletReady: boolean = false;
@@ -923,9 +925,70 @@ export class AudioEngine {
         analyserNode,
         activeSources: [],
       });
+      if (allTracks && allTracks.length > 0) {
+        this.syncFxSends(allTracks);
+      }
     } catch (err) {
       console.warn(`[AudioEngine] Erro ao configurar canal ${track.id}:`, err);
     }
+  }
+
+  /**
+   * Sincroniza os envios auxiliares (FX Sends) de múltiplos canais para Canais de Efeitos (fx-bus).
+   */
+  public syncFxSends(tracks: AudioTrack[]) {
+    if (!this.ctx) return;
+
+    // Desconecta envios antigos que não existem mais ou atualiza ganhos
+    const fxBusIds = new Set(tracks.filter((t) => t.trackRole === 'fx-bus').map((t) => t.id));
+
+    tracks.forEach((srcTrack) => {
+      const srcNodes = this.trackNodesMap.get(srcTrack.id);
+      if (!srcNodes?.gainNode) return;
+
+      let sendMap = this.fxSendNodes.get(srcTrack.id);
+      if (!sendMap) {
+        sendMap = new Map();
+        this.fxSendNodes.set(srcTrack.id, sendMap);
+      }
+
+      const activeSends = new Map<string, number>();
+      if (srcTrack.trackRole !== 'fx-bus' && Array.isArray(srcTrack.fxSends)) {
+        srcTrack.fxSends.forEach((s) => {
+          if (s.targetTrackId && s.targetTrackId !== srcTrack.id && fxBusIds.has(s.targetTrackId) && s.amount > 0) {
+            activeSends.set(s.targetTrackId, Math.max(0, Math.min(1.5, s.amount)));
+          }
+        });
+      }
+
+      // Remove envios desativados
+      for (const [targetId, sendGain] of sendMap.entries()) {
+        if (!activeSends.has(targetId)) {
+          try { srcNodes.gainNode.disconnect(sendGain); } catch {}
+          try { sendGain.disconnect(); } catch {}
+          sendMap.delete(targetId);
+        }
+      }
+
+      // Cria ou atualiza envios ativos
+      for (const [targetId, amount] of activeSends.entries()) {
+        const targetNodes = this.trackNodesMap.get(targetId);
+        if (!targetNodes?.inputNode) continue;
+
+        let sendGain = sendMap.get(targetId);
+        if (!sendGain) {
+          sendGain = this.ctx.createGain();
+          sendGain.gain.value = amount;
+          try {
+            srcNodes.gainNode.connect(sendGain);
+            sendGain.connect(targetNodes.inputNode);
+          } catch {}
+          sendMap.set(targetId, sendGain);
+        } else {
+          sendGain.gain.setTargetAtTime(amount, this.ctx.currentTime, 0.015);
+        }
+      }
+    });
   }
 
   public getTrackMedusaPin(trackId: string): GainNode | null {
@@ -1164,6 +1227,7 @@ export class AudioEngine {
     // Preservação isolada do histórico de tracks apenas quando allTracks for explicitamente fornecido
     if (allTracks && allTracks.length > 0) {
       this.lastPlayedTracks = allTracks;
+      this.syncFxSends(allTracks);
     }
   }
 
@@ -1367,6 +1431,7 @@ export class AudioEngine {
           }
         });
       });
+      this.syncFxSends(tracks);
     } catch (err) {
       console.warn('[AudioEngine] Erro ao agendar reprodução:', err);
     }

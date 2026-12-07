@@ -1456,7 +1456,7 @@ export function App() {
 
   const handleAddTrack = (config?: {
     name: string;
-    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums';
+    type: 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'drums' | 'fx-bus';
     color: string;
     count?: number;
     groupId?: string;
@@ -1467,6 +1467,7 @@ export function App() {
     const count = Math.max(1, Math.min(32, config?.count || 1));
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
     const isBacksTrack = config?.type === 'backs';
+    const isFxBusTrack = config?.type === 'fx-bus';
 
     const newTracks: AudioTrack[] = [];
     const baseTrackNumber = project.tracks.length + 1;
@@ -1485,9 +1486,10 @@ export function App() {
         pan: 0,
         isMuted: false,
         isSoloed: false,
-        isArmed: i === 0,
+        isArmed: isFxBusTrack ? false : i === 0,
         isMonitoring: false,
-        inputDeviceId: audioSettings.inputDeviceId && audioSettings.inputDeviceId !== 'default' ? audioSettings.inputDeviceId : undefined,
+        trackRole: isFxBusTrack ? 'fx-bus' : 'audio',
+        inputDeviceId: isFxBusTrack ? undefined : (audioSettings.inputDeviceId && audioSettings.inputDeviceId !== 'default' ? audioSettings.inputDeviceId : undefined),
         groupId: config?.groupId,
         groupName: config?.groupName,
         groupColor: config?.groupColor,
@@ -1495,7 +1497,7 @@ export function App() {
         plugins: {
           eq: { enabled: true, lowGain: 0, lowFreq: 100, midGain: 0, midFreq: 1000, midQ: 1.0, highGain: 0, highFreq: 8000 },
           compressor: { enabled: false, threshold: -20, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
-          delayReverb: { enabled: false, delayTime: 0.3, feedback: 0.25, reverbDecay: 1.5, mix: 0.2 },
+          delayReverb: { enabled: isFxBusTrack, delayTime: 0.3, feedback: 0.25, reverbDecay: 2.2, mix: isFxBusTrack ? 0.8 : 0.2 },
           delay: { enabled: false, delayMs: 300, feedback: 0.3, cutoff: 4000, mix: 0.25, syncToBpm: false },
           distortion: { enabled: false, drive: 50, tone: 3000, mode: 'soft' as const },
           flanger: { enabled: false, rate: 0.5, depth: 0.5, feedback: 0.3, mix: 0.4 },
@@ -2860,6 +2862,8 @@ export function App() {
                 setIsAIMasterOpen(true);
               }}
               onUpdateTrack={handleUpdateTrack}
+              allTracks={project.tracks}
+              onUpdateTracks={handleUpdateTracks}
               onClose={() => setActivePluginTrack(null)}
             />
           )}
