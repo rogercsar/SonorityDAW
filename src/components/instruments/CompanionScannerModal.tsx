@@ -77,7 +77,21 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
       setConnectionStatus(status);
       const paths = await companionService.getDefaultPaths();
       if (!cancelled) {
-        setScanPaths(paths);
+        let savedCustom: string[] = [];
+        try {
+          const raw = localStorage.getItem('sonority_custom_vst_paths');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) savedCustom = parsed.filter((p) => typeof p === 'string' && p.trim());
+          }
+        } catch {}
+        const merged = [...paths];
+        for (const cp of savedCustom) {
+          if (!merged.some((m) => m.toLowerCase() === cp.toLowerCase())) {
+            merged.push(cp);
+          }
+        }
+        setScanPaths(merged);
       }
     });
 
@@ -116,17 +130,51 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     }
   }, [scanPaths]);
 
-  // Adiciona novo caminho personalizado e dispara varredura imediata
-  const handleAddPath = async () => {
-    const trimmed = newPathInput.trim();
-    if (trimmed && !scanPaths.includes(trimmed)) {
-      const nextPaths = [...scanPaths, trimmed];
-      setScanPaths(nextPaths);
-      setNewPathInput('');
+  const saveCustomPaths = (paths: string[]) => {
+    try {
+      localStorage.setItem('sonority_custom_vst_paths', JSON.stringify(paths));
+    } catch {}
+  };
 
-      // Varre imediatamente o novo caminho para carregar seus plugins
-      await handleStartScan(nextPaths);
+  // Adiciona novo caminho personalizado e dispara varredura imediata
+  const handleAddPath = async (explicitPath?: string) => {
+    const raw = typeof explicitPath === 'string' ? explicitPath : newPathInput;
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+    if (!cleaned) return;
+
+    const alreadyExists = scanPaths.some((p) => p.toLowerCase() === cleaned.toLowerCase());
+    const nextPaths = alreadyExists ? scanPaths : [...scanPaths, cleaned];
+    if (!alreadyExists) {
+      setScanPaths(nextPaths);
+      saveCustomPaths(nextPaths);
     }
+    if (typeof explicitPath !== 'string') {
+      setNewPathInput('');
+    }
+
+    // Varre imediatamente os diretórios atualizados para listar os plugins
+    await handleStartScan(nextPaths);
+  };
+
+  // Abre seletor nativo (Tauri) ou seletor de pasta do navegador
+  const handleBrowseFolder = async () => {
+    if (typeof window !== 'undefined' && (window as any).__TAURI__?.invoke) {
+      try {
+        const { open } = await import('@tauri-apps/api/dialog');
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: 'Selecionar pasta de plugins VST (.dll, .vst3, .sf2)',
+        });
+        if (typeof selected === 'string' && selected.trim()) {
+          await handleAddPath(selected);
+          return;
+        }
+      } catch (err) {
+        console.warn('Falha ao abrir diálogo nativo de pasta, usando fallback:', err);
+      }
+    }
+    folderInputRef.current?.click();
   };
 
   // Upload/Seleção de pasta real do computador via navegador
@@ -138,8 +186,10 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
     const folderName = firstRel.split('/')[0] || 'Pasta_Local';
     const fakePath = `C:\\${folderName}`;
 
-    if (!scanPaths.includes(fakePath)) {
-      setScanPaths((prev) => [...prev, fakePath]);
+    if (!scanPaths.some((p) => p.toLowerCase() === fakePath.toLowerCase())) {
+      const nextPaths = [...scanPaths, fakePath];
+      setScanPaths(nextPaths);
+      saveCustomPaths(nextPaths);
     }
 
     const realItems = companionService.scanRealBrowserFiles(files);
@@ -162,6 +212,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const handleRemovePath = (index: number) => {
     const next = scanPaths.filter((_, i) => i !== index);
     setScanPaths(next);
+    saveCustomPaths(next);
   };
 
   // Inspeciona um item (.dll ou SoundFont)
@@ -472,12 +523,18 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                   placeholder="Adicionar caminho (ex: D:\Plugins ou C:\Vstplugins)..."
                   value={newPathInput}
                   onChange={(e) => setNewPathInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleAddPath()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPath();
+                    }
+                  }}
                   className="flex-1 px-3 py-1.5 bg-neutral-900 border border-neutral-800 rounded-lg text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-indigo-500"
                 />
                 <button
                   type="button"
-                  onClick={handleAddPath}
+                  onClick={() => handleAddPath()}
                   className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-medium flex items-center gap-1 cursor-pointer"
                   title="Adicionar e escanear pasta"
                 >
@@ -486,7 +543,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => folderInputRef.current?.click()}
+                  onClick={handleBrowseFolder}
                   className="px-2.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer"
                   title="Selecionar pasta do seu computador para ler arquivos reais"
                 >
