@@ -490,6 +490,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             }
             const tr = hwInput?.stream?.getAudioTracks?.()[0];
             const trSettings = tr?.getSettings?.();
+              const nativeSt = companionService.getCurrentNativeStatus();
               console.info(
                 '[TrackHeader] Diagnóstico 1s após conectar: ' +
                   JSON.stringify({
@@ -498,6 +499,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                     channelCount: hwInput?.channelCount,
                     selectedChannel: track.inputChannel ?? 'stereo',
                     rawPeak: Number(maxAbs.toFixed(6)),
+                    nativePeak: Number(nativePeak.toFixed(6)),
+                    asioRunning: Boolean(nativeSt?.is_running),
+                    asioDevice: nativeSt?.active_input_device || 'Inativo',
                     ctxState: ctx.state,
                     ctxTime: Number(ctx.currentTime.toFixed(3)),
                     ctxSampleRate: ctx.sampleRate,

@@ -261,20 +261,54 @@ export function App() {
   // Inicializa o link WebSocket com o Companion App e restaura preferências nativas salvas
   useEffect(() => {
     companionService.initWebSocket(true);
-    companionService.checkConnection(true).then((conn) => {
+    companionService.checkConnection(true).then(async (conn) => {
       if (!conn?.connected || conn.mode === 'simulation') return;
       try {
         const raw = localStorage.getItem('sonority_native_audio_settings');
-        if (!raw) return;
-        const saved = JSON.parse(raw);
-        if (saved && (saved.inputDevice || saved.outputDevice || saved.hostApi)) {
+        const saved = raw ? JSON.parse(raw) : {};
+        const devs = await companionService.getNativeAudioDevices().catch(() => []);
+        const hwAsio = devs.find((d) => {
+          const n = d.name.toLowerCase();
+          return (
+            d.host_api === 'ASIO' &&
+            !n.includes('asio4all') &&
+            !n.includes('flexasio') &&
+            !n.includes('jack') &&
+            (n.includes('umc') || n.includes('behringer') || d.max_input_channels >= 4)
+          );
+        });
+
+        let outDev = saved?.outputDevice || null;
+        let inDev = saved?.inputDevice || null;
+        const isGenericOrWdm = (name?: string | null) => {
+          if (!name) return true;
+          const nl = name.toLowerCase();
+          return nl.includes('asio4all') || nl.includes('flexasio') || nl.includes('linha (') || nl.includes('alto-falantes');
+        };
+        if (hwAsio && (isGenericOrWdm(inDev) || isGenericOrWdm(outDev))) {
+          outDev = hwAsio.name;
+          inDev = hwAsio.name;
+          localStorage.setItem(
+            'sonority_native_audio_settings',
+            JSON.stringify({
+              ...saved,
+              hostApi: 'ASIO',
+              outputDevice: hwAsio.name,
+              outputDeviceId: hwAsio.name,
+              inputDevice: hwAsio.name,
+              inputDeviceId: hwAsio.name,
+            })
+          );
+        }
+
+        if (inDev || outDev || saved?.hostApi) {
           companionService.startNativeAudio({
-            host_api: saved.hostApi || 'ASIO',
-            output_device_name: saved.outputDevice || null,
-            input_device_name: saved.inputDevice || null,
-            sample_rate: saved.sampleRate || 48000,
-            buffer_size: saved.bufferSize || 128,
-            direct_monitoring: Boolean(saved.directMonitoring),
+            host_api: saved?.hostApi || 'ASIO',
+            output_device_name: outDev,
+            input_device_name: inDev,
+            sample_rate: saved?.sampleRate || 48000,
+            buffer_size: saved?.bufferSize || 256,
+            direct_monitoring: Boolean(saved?.directMonitoring),
           }).catch(() => null);
         }
       } catch {}
