@@ -1040,7 +1040,7 @@ export class AudioEngine {
     // ── Cálculo Isolado e Estrito de Ganho por Trilhas ──
     if (nodes.gainNode) {
       // Coleta a lista completa de tracks atualizada diretamente do estado da aplicação
-      const trackList = allTracks || [];
+      const trackList = allTracks || this.lastPlayedTracks;
       const anySoloed = trackList.some((t) => t.isSoloed);
       
       // Validação atômica e blindada de silenciamento:
@@ -1172,8 +1172,8 @@ export class AudioEngine {
    * Must be called whenever isSoloed or isMuted changes on any track.
    */
   public updateSoloMuteRouting(tracks: AudioTrack[], immediate: boolean = false) {
-    if (!this.ctx) return;
     this.lastPlayedTracks = tracks;
+    if (!this.ctx) return;
     const anySoloed = tracks.some((t) => t.isSoloed);
     tracks.forEach((track) => {
       const nodes = this.trackNodesMap.get(track.id);
@@ -2557,9 +2557,12 @@ export class AudioEngine {
     const lengthInSamples = Math.ceil(durationSeconds * sampleRate);
     const offlineCtx = new OfflineAudioContext(2, lengthInSamples, sampleRate);
 
+    const anySoloed = tracks.some((t) => t.isSoloed);
+
     // Replicate track graph in Offline Context
     tracks.forEach(track => {
-      if (track.isMuted) return;
+      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
+      if (!audible) return;
 
       const trackGain = offlineCtx.createGain();
       trackGain.gain.value = track.volume;

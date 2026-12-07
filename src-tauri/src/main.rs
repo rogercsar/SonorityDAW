@@ -130,6 +130,13 @@ fn set_native_direct_monitoring(enabled: bool) {
 }
 
 #[tauri::command]
+fn set_native_input_channel(input_channel: Option<i32>) {
+    if let Ok(engine) = get_native_audio_engine().lock() {
+        engine.set_input_channel(input_channel);
+    }
+}
+
+#[tauri::command]
 fn start_native_recording(input_channel: Option<i32>) {
     if let Ok(engine) = get_native_audio_engine().lock() {
         engine.start_recording(input_channel);
@@ -218,6 +225,7 @@ async fn main() {
             trigger_native_midi_note_on,
             trigger_native_midi_note_off,
             set_native_direct_monitoring,
+            set_native_input_channel,
             start_native_recording,
             stop_native_recording,
             scan_local_directories,

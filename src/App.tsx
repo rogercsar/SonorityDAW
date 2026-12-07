@@ -398,8 +398,11 @@ export function App() {
   const [activeProjectTabId, setActiveProjectTabId] = useState(project.id);
   const [savedProjectsList, setSavedProjectsList] = useState<ProjectData[]>([]);
 
-  // Mantém o Direct Monitoring ASIO estritamente sincronizado com o botão de Monitor das faixas
-  const anyTrackMonitoring = project.tracks.some((t) => Boolean(t.isMonitoring) && !Boolean(t.isMuted));
+  // Mantém o Direct Monitoring ASIO estritamente sincronizado com o botão de Monitor e Solo das faixas
+  const anySoloedTrack = project.tracks.some((t) => Boolean(t.isSoloed));
+  const anyTrackMonitoring = project.tracks.some((t) =>
+    (anySoloedTrack ? Boolean(t.isSoloed) : !Boolean(t.isMuted)) && Boolean(t.isMonitoring)
+  );
   useEffect(() => {
     companionService.setDirectMonitoring(anyTrackMonitoring).catch(() => null);
   }, [anyTrackMonitoring]);

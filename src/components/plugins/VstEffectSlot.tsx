@@ -283,30 +283,62 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ── Top Bar do Efeito: Seletores de Plugin, Presets e Bypass ─────── */}
-      <div className="bg-zinc-950/40 border border-zinc-900 rounded-xl p-2.5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {/* Botão Power Mestre / Bypass com LED Neon */}
-          <button
-            type="button"
-            onClick={toggleEnabled}
-            className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer"
-            title={isEnabled ? 'Plugin VST Ativo (Clique para Bypass)' : 'Plugin em Bypass (Clique para Ativar)'}
-          >
-            <div
-              className={`w-2 h-2 rounded-full transition-all ${
+      {/* ── Top Bar do Efeito (Organizada e Responsiva) ────────────────────── */}
+      <div className="bg-zinc-950/50 border border-zinc-800/80 rounded-xl p-3 flex flex-col gap-3">
+        {/* Linha 1: Power + Título/Status + Gerenciar VSTs */}
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-900/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={toggleEnabled}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-all cursor-pointer flex-shrink-0 ${
                 isEnabled
-                  ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] border border-emerald-400'
-                  : 'bg-zinc-700/60 border border-zinc-600'
+                  ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
               }`}
-            />
-            <span className="text-[10px] font-mono uppercase font-bold text-zinc-400">
-              {isEnabled ? 'POWER' : 'BYPASS'}
-            </span>
-          </button>
+              title={isEnabled ? 'Plugin VST Ativo (Clique para Bypass)' : 'Plugin em Bypass (Clique para Ativar)'}
+            >
+              <div
+                className={`w-2 h-2 rounded-full transition-all ${
+                  isEnabled
+                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.7)]'
+                    : 'bg-zinc-600'
+                }`}
+              />
+              <span className="text-[10px] font-mono uppercase font-bold tracking-wider">
+                {isEnabled ? 'POWER' : 'BYPASS'}
+              </span>
+            </button>
 
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-semibold text-zinc-200 truncate">
+                {activeEffect?.name || 'Nenhum VST Selecionado'}
+              </span>
+              {activeEffect?.format && (
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 flex-shrink-0">
+                  {activeEffect.format.toUpperCase()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {onOpenScanner && (
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 transition-colors cursor-pointer flex-shrink-0"
+              title="Escanear mais plugins de efeito no computador"
+            >
+              <FolderSearch className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Gerenciar VSTs</span>
+            </button>
+          )}
+        </div>
+
+        {/* Linha 2: Seletores alinhados em grade uniforme */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {/* Seletor de Plugin VST */}
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider">
               Plugin VST Inserido
             </span>
@@ -314,7 +346,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
               <select
                 value={selectedEffectId}
                 onChange={(e) => setSelectedEffectId(e.target.value)}
-                className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-zinc-700"
+                className="w-full h-8 bg-zinc-900/70 border border-zinc-800 text-xs text-zinc-200 rounded-lg pl-2.5 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500/60 truncate"
               >
                 {effects.map((eff) => (
                   <option key={eff.id} value={eff.id} className="bg-zinc-900 text-zinc-200">
@@ -327,7 +359,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
           </div>
 
           {/* Seletor de Presets */}
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider flex items-center gap-1">
               <Bookmark className="w-2.5 h-2.5 text-zinc-400" />
               Seletor de Presets
@@ -336,7 +368,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
               <select
                 value={selectedPresetId}
                 onChange={(e) => handleSelectPreset(e.target.value)}
-                className="bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-300 rounded-lg px-2.5 py-1 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-zinc-700 font-mono"
+                className="w-full h-8 bg-zinc-900/70 border border-zinc-800 text-xs text-zinc-200 rounded-lg pl-2.5 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500/60 font-mono truncate"
               >
                 {presets.map((preset) => (
                   <option key={preset.id} value={preset.id} className="bg-zinc-900 text-zinc-200">
@@ -349,41 +381,29 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
           </div>
 
           {/* Seletor de Dispositivo MIDI de Entrada */}
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider flex items-center gap-1">
               <Piano className="w-2.5 h-2.5 text-indigo-400" />
               Canal MIDI
             </span>
-            <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1.5 rounded-xl border border-zinc-900 text-xs text-zinc-300">
-              <Piano className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="relative">
+              <Piano className="w-3.5 h-3.5 text-indigo-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={track.midiInputDeviceId || 'all'}
                 onChange={(e) => onUpdateTrack?.({ ...track, midiInputDeviceId: e.target.value })}
-                className="bg-transparent text-[11px] font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+                className="w-full h-8 bg-zinc-900/70 border border-zinc-800 text-xs font-medium text-zinc-200 rounded-lg pl-8 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500/60 truncate"
               >
-                <option value="all" className="bg-zinc-950 text-zinc-300">Todos os Dispositivos (Omni)</option>
+                <option value="all" className="bg-zinc-900 text-zinc-300">Todos os Dispositivos (Omni)</option>
                 {devices.map((dev) => (
-                  <option key={dev.id} value={dev.id} className="bg-zinc-950 text-zinc-200">
+                  <option key={dev.id} value={dev.id} className="bg-zinc-900 text-zinc-200">
                     {dev.name}
                   </option>
                 ))}
               </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
         </div>
-
-        {/* Botão de Atalho para o Scanner */}
-        {onOpenScanner && (
-          <button
-            type="button"
-            onClick={onOpenScanner}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-900/40 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800 transition-colors cursor-pointer"
-            title="Escanear mais plugins de efeito no computador"
-          >
-            <FolderSearch className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Gerenciar VSTs</span>
-          </button>
-        )}
       </div>
 
       {/* ── Painel de Controles Dinâmicos do Efeito ───────────────────────── */}
@@ -392,23 +412,23 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
           isEnabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-between pb-2 border-b border-zinc-900/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-900/60">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-              {activeEffect?.name || 'Controles de Efeito'}
+              Controles do Efeito
             </span>
             <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
-              {activeEffect?.format.toUpperCase()}
+              {controls.length} parâmetros
             </span>
           </div>
 
-          <span className="text-[10px] text-zinc-500 font-mono italic">
+          <span className="text-[10px] text-zinc-500 font-mono italic truncate max-w-full">
             {presets.find((p) => p.id === selectedPresetId)?.description || ''}
           </span>
         </div>
 
         {/* Grid de Knobs */}
-        <div className="flex flex-wrap gap-6 p-4 justify-start bg-zinc-900/10 border border-zinc-900/60 rounded-xl mt-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4 p-4 justify-items-center bg-zinc-900/10 border border-zinc-900/60 rounded-xl">
           {controls.map((c) => {
             const val = typeof paramValues[c.id] === 'number'
               ? paramValues[c.id]

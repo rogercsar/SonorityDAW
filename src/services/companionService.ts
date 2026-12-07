@@ -828,6 +828,9 @@ class CompanionService {
       input_channel: ch,
       channel: ch,
     });
+    if (this.isTauriAvailable()) {
+      window.__TAURI__!.invoke('set_native_input_channel', { inputChannel: ch }).catch(() => null);
+    }
   }
 
   /**

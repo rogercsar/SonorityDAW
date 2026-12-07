@@ -74,10 +74,48 @@ function inferTrackKey(tracks: AudioTrack[]): { key: string; scale: 'major' | 'm
   return detectKeyFromPitchClasses(pitchClassWeights);
 }
 
+function getAvailableExternalVstNames(): string[] {
+  if (typeof window === 'undefined') return [];
+  const names = new Set<string>();
+  try {
+    const rawFx = localStorage.getItem('sonority_user_vst_effects');
+    if (rawFx) {
+      const arr = JSON.parse(rawFx);
+      if (Array.isArray(arr)) arr.forEach((p: any) => p?.name && names.add(String(p.name)));
+    }
+    const rawScan = localStorage.getItem('sonority_scanned_plugins');
+    if (rawScan) {
+      const arr = JSON.parse(rawScan);
+      if (Array.isArray(arr)) arr.forEach((p: any) => p?.file_name && names.add(String(p.file_name)));
+    }
+  } catch {}
+  return Array.from(names);
+}
+
+function measureTrackRmsDb(track: AudioTrack, fallbackRmsDb: number): number {
+  let sumSq = 0;
+  let count = 0;
+  for (const clip of track.clips || []) {
+    const buf = clip.audioBuffer;
+    if (!buf) continue;
+    const ch = buf.getChannelData(0);
+    const step = Math.max(1, Math.floor(ch.length / 4000));
+    for (let i = 0; i < ch.length; i += step) {
+      const v = ch[i];
+      sumSq += v * v;
+      count++;
+    }
+  }
+  if (count === 0) return fallbackRmsDb;
+  const rms = Math.sqrt(sumSq / count);
+  return rms > 1e-5 ? Math.max(-48, 20 * Math.log10(rms)) : fallbackRmsDb;
+}
+
 export async function requestAIMixAnalysis(
   tracks: AudioTrack[],
   bpm: number
 ): Promise<AIMixRecommendation> {
+  const externalVsts = getAvailableExternalVstNames();
   // ── 1. Offline render → extract real spectral features ────────────────────
   let audioFeatures = {
     rmsDb: -18,
@@ -142,23 +180,31 @@ export async function requestAIMixAnalysis(
     const keysReverbDecay = Math.min(4.0, barSec * 0.70);
     const trackKey = track.musicalKey || detectedKey;
     const trackScale = track.musicalScale || (detectedScale === 'major' ? 'major' : 'minor');
+    const trackRmsDb = measureTrackRmsDb(track, audioFeatures.rmsDb);
+    const trackTargetThreshold = Math.min(-12, trackRmsDb - 3);
     const name = track.name.toLowerCase();
+    const tType = ((track as any).type || track.icon || 'audio').toString().toLowerCase();
     const isVocal =
+      tType === 'backs' ||
       name.includes('vox') ||
       name.includes('vocal') ||
       name.includes('voz') ||
       name.includes('lead voc');
     const isDrums =
+      tType === 'drums' ||
       name.includes('kick') ||
       name.includes('bateria') ||
       name.includes('drum') ||
       name.includes('snare');
-    const isBass = name.includes('bass') || name.includes('baixo');
+    const isBass = tType === 'bass' || name.includes('bass') || name.includes('baixo');
     const isGuitarOrKeys =
+      tType === 'guitar' ||
+      tType === 'midi' ||
       name.includes('guitar') ||
       name.includes('viol') ||
       name.includes('piano') ||
       name.includes('keys') ||
+      name.includes('teclado') ||
       name.includes('synth') ||
       name.includes('pad');
 
@@ -367,6 +413,8 @@ export async function requestAIMixAnalysis(
       notes = `Balanço harmônico geral, ganho otimizado. Threshold adaptativo ao RMS da sessão (${baseTargetThreshold.toFixed(1)} dBFS). Release de ${keysRelease.toFixed(2)}s sincronizado a ${trackBpm} BPM.`;
     }
 
+    const vstSuffix = externalVsts.length > 0 ? ` VSTs externos detectados na biblioteca: ${externalVsts.slice(0, 3).join(', ')}.` : '';
+
     return {
       trackId: track.id,
       trackName: track.name,
@@ -378,10 +426,10 @@ export async function requestAIMixAnalysis(
       recommendedPlugins,
       pluginSettings,
       eqSettings,
-      compressorSettings,
+      compressorSettings: { ...compressorSettings, threshold: Number(trackTargetThreshold.toFixed(1)) },
       autotuneSettings,
       reverbSettings,
-      notes,
+      notes: `${notes} (RMS da faixa: ${trackRmsDb.toFixed(1)} dBFS → Threshold ${trackTargetThreshold.toFixed(1)} dBFS).${vstSuffix}`,
     };
   });
 
@@ -417,7 +465,7 @@ export async function requestAIMixAnalysis(
   };
 
   return {
-    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}. Threshold adaptativo: ${baseTargetThreshold.toFixed(1)} dBFS. Release BPM-sync: ${vocalRelease.toFixed(2)}s. Master: True Peak Limiter @ -0.3dB (streaming-safe).`,
+    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}. Plugins internos (EQ, Compressor, AutoTune, Delay/Reverb, Flanger, Limiter)${externalVsts.length > 0 ? ` + ${externalVsts.length} VST(s) externo(s)` : ''} consultados. Master: True Peak Limiter @ -0.3dB (streaming-safe).`,
     trackSuggestions,
     masterSuggestions: {
       targetLufs: -14.0,
