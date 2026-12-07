@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AudioTrack } from '../../types/daw';
+import { AudioTrack, TrackPlugins } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
 import { uploadAudioToStorage } from '../../services/projectService';
 import { encodeAudioBufferToMp3 } from '../../services/mp3EncoderService';
@@ -8,6 +8,7 @@ import { useDialog } from '../../context/DialogContext';
 
 interface ExportModalProps {
   tracks: AudioTrack[];
+  masterPlugins?: TrackPlugins;
   projectName: string;
   isOpen: boolean;
   onClose: () => void;
@@ -15,6 +16,7 @@ interface ExportModalProps {
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   tracks,
+  masterPlugins,
   projectName,
   isOpen,
   onClose,
@@ -45,13 +47,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         ...tracks.flatMap((t) => t.clips.map((c) => c.startTime + c.duration))
       );
 
-      // Render audio offline
+      // Render audio offline (incluindo FX Bus e Master Bus)
       const renderedBuffer = await audioEngine.renderProjectOffline(
         tracks,
         maxTime,
         (p) => {
           setProgress(Math.round(p * 50));
-        }
+        },
+        masterPlugins
       );
 
       let finalBlob: Blob;

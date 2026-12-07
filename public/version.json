@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0",
+  "releaseDate": "2026-12-07",
+  "windowsInstallerUrl": "https://github.com/rogercsar/SonorityDAW/raw/main/public/downloads/Sonority.DAW_0.2.0_x64-setup.exe",
+  "releaseNotes": [
+    "Motor ASIO nativo com ring buffer lock-free e suporte a 4 canais físicos.",
+    "Canais de Efeitos (FX Bus / Aux Send) para processamento compartilhado.",
+    "IA de Mixagem & Masterização com análise por faixa e Reference Track Matching.",
+    "Analisador FFT no EQ, GR Meter no Compressor/Limiter e medidor LUFS no Master."
+  ]
+}

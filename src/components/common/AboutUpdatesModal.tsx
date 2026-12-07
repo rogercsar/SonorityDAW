@@ -1,7 +1,17 @@
-import React from 'react';
-import { History, Sparkles, X } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { History, Sparkles, X, RefreshCw, Download, CheckCircle2 } from 'lucide-react';
 import { version } from '../../../package.json';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/, '').split('.').map(Number);
+  const pb = b.replace(/^v/, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
 
 interface AboutUpdatesModalProps {
   isOpen: boolean;
@@ -36,6 +46,47 @@ const RELEASES = [
 
 export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, onClose }) => {
   useEscapeKey(onClose, isOpen);
+  const [checking, setChecking] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<{
+    checked: boolean;
+    hasUpdate: boolean;
+    remoteVersion?: string;
+    downloadUrl?: string;
+    error?: string;
+  }>({ checked: false, hasUpdate: false });
+
+  const handleCheckUpdates = useCallback(async () => {
+    setChecking(true);
+    try {
+      const res = await fetch('https://raw.githubusercontent.com/rogercsar/SonorityDAW/main/public/version.json', {
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error('Falha ao consultar servidor de atualizações');
+      const data = await res.json();
+      const remoteVer = String(data.version || version);
+      const hasUpdate = compareSemver(remoteVer, version) > 0;
+      setUpdateStatus({
+        checked: true,
+        hasUpdate,
+        remoteVersion: remoteVer,
+        downloadUrl: data.windowsInstallerUrl || '/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
+      });
+    } catch (err: any) {
+      setUpdateStatus({
+        checked: true,
+        hasUpdate: false,
+        error: err?.message || 'Não foi possível verificar atualizações agora.',
+      });
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      handleCheckUpdates();
+    }
+  }, [isOpen, handleCheckUpdates]);
 
   if (!isOpen) return null;
 
@@ -60,16 +111,59 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
             <h2 id="about-updates-title" className="text-lg font-bold">SonorityDAW</h2>
             <p className="mt-1 text-xs text-zinc-400">Versão {version}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar histórico de versões"
-            title="Fechar"
-            className="rounded p-1.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
-          >
-            <X size={17} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              disabled={checking}
+              className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-700 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw size={13} className={checking ? 'animate-spin' : ''} />
+              <span>{checking ? 'Verificando...' : 'Verificar agora'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar histórico de versões"
+              title="Fechar"
+              className="rounded p-1.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
+            >
+              <X size={17} />
+            </button>
+          </div>
         </header>
+
+        {updateStatus.checked && (
+          <div className={`border-b border-zinc-800 px-5 py-2.5 text-xs flex items-center justify-between ${
+            updateStatus.hasUpdate
+              ? 'bg-cyan-950/40 text-cyan-200'
+              : updateStatus.error
+              ? 'bg-amber-950/30 text-amber-300'
+              : 'bg-emerald-950/30 text-emerald-300'
+          }`}>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={14} />
+              <span>
+                {updateStatus.hasUpdate
+                  ? `Nova versão disponível: v${updateStatus.remoteVersion} (você está na v${version})`
+                  : updateStatus.error
+                  ? updateStatus.error
+                  : `Você já está na versão mais recente (v${version}).`}
+              </span>
+            </div>
+            {updateStatus.hasUpdate && updateStatus.downloadUrl && (
+              <a
+                href={updateStatus.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-cyan-500"
+              >
+                <Download size={12} />
+                <span>Baixar v{updateStatus.remoteVersion}</span>
+              </a>
+            )}
+          </div>
+        )}
 
         <div className="min-h-0 overflow-y-auto px-5 py-4">
           <ol className="space-y-5">

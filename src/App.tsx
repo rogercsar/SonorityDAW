@@ -2882,6 +2882,7 @@ export function App() {
 
           <ExportModal
             tracks={project.tracks}
+            masterPlugins={masterTrack.plugins}
             projectName={project.name}
             isOpen={isExportOpen}
             onClose={() => setIsExportOpen(false)}

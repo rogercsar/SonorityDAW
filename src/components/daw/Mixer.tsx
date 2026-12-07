@@ -347,6 +347,12 @@ export const Mixer: React.FC<MixerProps> = ({
         }
       });
 
+      const peakMax = Math.max(pkL, pkR, masterPk);
+      const lufsApprox = peakMax > 0.0005 ? (20 * Math.log10(peakMax) - 3.0) : -60;
+      document.querySelectorAll<HTMLElement>('[data-master-lufs]').forEach((el) => {
+        el.textContent = peakMax > 0.0005 ? `${lufsApprox.toFixed(1)} LUFS` : '-∞ LUFS';
+      });
+
       animId = requestAnimationFrame(updateMeters);
     };
     animId = requestAnimationFrame(updateMeters);
@@ -1105,10 +1111,11 @@ const MasterStrip: React.FC<MasterStripProps> = ({
         </div>
       </div>
 
-      {/* dB readout */}
+      {/* dB + LUFS readout */}
       {masterLinked ? (
-        <div className="flex-shrink-0 text-center font-mono text-[8.5px] font-bold pb-0.5 select-none" style={{ color: '#80aadd' }}>
-          {fmtDb(masterVolume)} dB
+        <div className="flex-shrink-0 text-center font-mono text-[8px] font-bold pb-0.5 select-none leading-tight" style={{ color: '#80aadd' }}>
+          <div>{fmtDb(masterVolume)} dB</div>
+          <div data-master-lufs="" className="text-[7px] text-cyan-400/90">-∞ LUFS</div>
         </div>
       ) : (
         <div className="flex-shrink-0 flex items-center justify-center gap-1 font-mono text-[7px] font-bold pb-0.5 select-none">

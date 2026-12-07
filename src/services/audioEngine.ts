@@ -1362,6 +1362,12 @@ export class AudioEngine {
             try {
               const source = ctx.createBufferSource();
               source.buffer = clip.audioBuffer;
+              if (typeof clip.playbackRate === 'number' && clip.playbackRate > 0) {
+                source.playbackRate.value = clip.playbackRate;
+              }
+              if (typeof clip.detune === 'number') {
+                source.detune.value = clip.detune;
+              }
 
               // Nó de ganho dedicado por clipe para Fade In e Fade Out isolado e à prova de falhas
               const clipGainNode = ctx.createGain();
@@ -2616,7 +2622,8 @@ export class AudioEngine {
   public async renderProjectOffline(
     tracks: AudioTrack[], 
     durationSeconds: number = 60,
-    onProgress?: (ratio: number) => void
+    onProgress?: (ratio: number) => void,
+    masterPlugins?: TrackPlugins
   ): Promise<AudioBuffer> {
     const sampleRate = 44100;
     const lengthInSamples = Math.ceil(durationSeconds * sampleRate);
@@ -2624,58 +2631,216 @@ export class AudioEngine {
 
     const anySoloed = tracks.some((t) => t.isSoloed);
 
-    // Replicate track graph in Offline Context
+    // Master Bus offline chain (EQ + Glue Compressor + Limiter)
+    const masterOut = offlineCtx.createGain();
+    masterOut.gain.value = this.masterVolume ?? 1.0;
+
+    if (masterPlugins) {
+      const mEqLow = offlineCtx.createBiquadFilter();
+      mEqLow.type = 'lowshelf';
+      mEqLow.frequency.value = masterPlugins.eq?.lowFreq ?? 80;
+      mEqLow.gain.value = masterPlugins.eq?.enabled ? (masterPlugins.eq.lowGain ?? 0) : 0;
+
+      const mEqMid = offlineCtx.createBiquadFilter();
+      mEqMid.type = 'peaking';
+      mEqMid.frequency.value = masterPlugins.eq?.midFreq ?? 1000;
+      mEqMid.Q.value = masterPlugins.eq?.midQ ?? 1;
+      mEqMid.gain.value = masterPlugins.eq?.enabled ? (masterPlugins.eq.midGain ?? 0) : 0;
+
+      const mEqHigh = offlineCtx.createBiquadFilter();
+      mEqHigh.type = 'highshelf';
+      mEqHigh.frequency.value = masterPlugins.eq?.highFreq ?? 10000;
+      mEqHigh.gain.value = masterPlugins.eq?.enabled ? (masterPlugins.eq.highGain ?? 0) : 0;
+
+      const mComp = offlineCtx.createDynamicsCompressor();
+      if (masterPlugins.compressor?.enabled) {
+        mComp.threshold.value = masterPlugins.compressor.threshold ?? -24;
+        mComp.ratio.value = masterPlugins.compressor.ratio ?? 4;
+        mComp.attack.value = masterPlugins.compressor.attack ?? 0.003;
+        mComp.release.value = masterPlugins.compressor.release ?? 0.25;
+      } else {
+        mComp.threshold.value = 0;
+        mComp.ratio.value = 1;
+      }
+
+      const mLimiter = offlineCtx.createDynamicsCompressor();
+      if (masterPlugins.limiter?.enabled) {
+        mLimiter.threshold.value = masterPlugins.limiter.ceiling ?? -0.3;
+        mLimiter.ratio.value = 20;
+        mLimiter.attack.value = 0.001;
+        mLimiter.release.value = masterPlugins.limiter.release ?? 0.05;
+        mLimiter.knee.value = 0;
+      } else {
+        mLimiter.threshold.value = 0;
+        mLimiter.ratio.value = 1;
+      }
+
+      masterOut.connect(mEqLow);
+      mEqLow.connect(mEqMid);
+      mEqMid.connect(mEqHigh);
+      mEqHigh.connect(mComp);
+      mComp.connect(mLimiter);
+      mLimiter.connect(offlineCtx.destination);
+    } else {
+      masterOut.connect(offlineCtx.destination);
+    }
+
+    // Build all track graphs first so FX Bus sends can link to target input nodes
+    const offlineNodesMap = new Map<string, { inputNode: GainNode; trackGain: GainNode }>();
+
     tracks.forEach(track => {
       const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
-      if (!audible) return;
+      if (!audible && track.trackRole !== 'fx-bus') return;
 
+      const inputNode = offlineCtx.createGain();
       const trackGain = offlineCtx.createGain();
-      trackGain.gain.value = track.volume;
+      trackGain.gain.value = audible ? (track.volume ?? 1) : 0;
 
       const panner = offlineCtx.createStereoPanner();
-      panner.pan.value = track.pan;
+      panner.pan.value = track.pan ?? 0;
 
       // EQ
+      const eq = track.plugins?.eq;
       const eqLow = offlineCtx.createBiquadFilter();
       eqLow.type = 'lowshelf';
-      eqLow.frequency.value = track.plugins.eq.lowFreq;
-      eqLow.gain.value = track.plugins.eq.enabled ? track.plugins.eq.lowGain : 0;
+      eqLow.frequency.value = eq?.lowFreq ?? 100;
+      eqLow.gain.value = eq?.enabled ? (eq.lowGain ?? 0) : 0;
 
       const eqMid = offlineCtx.createBiquadFilter();
       eqMid.type = 'peaking';
-      eqMid.frequency.value = track.plugins.eq.midFreq;
-      eqMid.gain.value = track.plugins.eq.enabled ? track.plugins.eq.midGain : 0;
-      eqMid.Q.value = track.plugins.eq.midQ;
+      eqMid.frequency.value = eq?.midFreq ?? 1000;
+      eqMid.gain.value = eq?.enabled ? (eq.midGain ?? 0) : 0;
+      eqMid.Q.value = eq?.midQ ?? 1;
 
       const eqHigh = offlineCtx.createBiquadFilter();
       eqHigh.type = 'highshelf';
-      eqHigh.frequency.value = track.plugins.eq.highFreq;
-      eqHigh.gain.value = track.plugins.eq.enabled ? track.plugins.eq.highGain : 0;
+      eqHigh.frequency.value = eq?.highFreq ?? 8000;
+      eqHigh.gain.value = eq?.enabled ? (eq.highGain ?? 0) : 0;
 
       // Compressor
+      const compCfg = track.plugins?.compressor;
       const comp = offlineCtx.createDynamicsCompressor();
-      if (track.plugins.compressor.enabled) {
-        comp.threshold.value = track.plugins.compressor.threshold;
-        comp.ratio.value = track.plugins.compressor.ratio;
-        comp.attack.value = track.plugins.compressor.attack;
-        comp.release.value = track.plugins.compressor.release;
+      if (compCfg?.enabled) {
+        comp.threshold.value = compCfg.threshold ?? -20;
+        comp.ratio.value = compCfg.ratio ?? 3;
+        comp.attack.value = compCfg.attack ?? 0.02;
+        comp.release.value = compCfg.release ?? 0.25;
+      } else {
+        comp.threshold.value = 0;
+        comp.ratio.value = 1;
       }
 
-      // Connect DSP chain
+      const mixBus = offlineCtx.createGain();
+      const dryGain = offlineCtx.createGain();
+      dryGain.gain.value = 1;
+
+      inputNode.connect(eqLow);
       eqLow.connect(eqMid);
       eqMid.connect(eqHigh);
       eqHigh.connect(comp);
-      comp.connect(panner);
-      panner.connect(trackGain);
-      trackGain.connect(offlineCtx.destination);
+      comp.connect(dryGain);
+      dryGain.connect(mixBus);
 
-      // Schedule clips
+      // Delay / Reverb
+      const dr = track.plugins?.delayReverb;
+      if (dr?.enabled) {
+        const dNode = offlineCtx.createDelay(2.0);
+        dNode.delayTime.value = dr.delayTime ?? 0.3;
+        const dFb = offlineCtx.createGain();
+        dFb.gain.value = Math.min(0.45, Math.max(0, dr.feedback ?? 0.25));
+        const dMix = offlineCtx.createGain();
+        dMix.gain.value = dr.mix ?? 0.2;
+        comp.connect(dNode);
+        dNode.connect(dFb);
+        dFb.connect(dNode);
+        dNode.connect(dMix);
+        dMix.connect(mixBus);
+      }
+
+      // Advanced Delay
+      const adv = track.plugins?.delay;
+      if (adv?.enabled) {
+        const aNode = offlineCtx.createDelay(2.0);
+        aNode.delayTime.value = (adv.delayMs ?? 250) / 1000;
+        const aFilter = offlineCtx.createBiquadFilter();
+        aFilter.type = 'lowpass';
+        aFilter.frequency.value = adv.cutoff ?? 4000;
+        const aFb = offlineCtx.createGain();
+        aFb.gain.value = Math.min(0.45, Math.max(0, adv.feedback ?? 0.3));
+        const aWet = offlineCtx.createGain();
+        aWet.gain.value = adv.mix ?? 0.2;
+        comp.connect(aNode);
+        aNode.connect(aFilter);
+        aFilter.connect(aFb);
+        aFb.connect(aNode);
+        aFilter.connect(aWet);
+        aWet.connect(mixBus);
+      }
+
+      // Distortion
+      const dist = track.plugins?.distortion;
+      if (dist?.enabled) {
+        const ws = offlineCtx.createWaveShaper();
+        ws.curve = this.makeDistortionCurve(dist.drive ?? 20, dist.mode ?? 'soft');
+        const tFilter = offlineCtx.createBiquadFilter();
+        tFilter.type = 'lowpass';
+        tFilter.frequency.value = dist.tone ?? 3000;
+        const wGain = offlineCtx.createGain();
+        wGain.gain.value = 0.6;
+        comp.connect(ws);
+        ws.connect(tFilter);
+        tFilter.connect(wGain);
+        wGain.connect(mixBus);
+      }
+
+      mixBus.connect(panner);
+      panner.connect(trackGain);
+      trackGain.connect(masterOut);
+      offlineNodesMap.set(track.id, { inputNode, trackGain });
+
+      // Schedule clips with Fade In / Fade Out / PlaybackRate / Detune
       track.clips.forEach(clip => {
         if (!clip.audioBuffer) return;
         const source = offlineCtx.createBufferSource();
         source.buffer = clip.audioBuffer;
-        source.connect(eqLow);
+        if (typeof clip.playbackRate === 'number' && clip.playbackRate > 0) {
+          source.playbackRate.value = clip.playbackRate;
+        }
+        if (typeof clip.detune === 'number') {
+          source.detune.value = clip.detune;
+        }
+        const clipGain = offlineCtx.createGain();
+        clipGain.gain.setValueAtTime(1.0, Math.max(0, clip.startTime));
+        if (clip.fadeIn && clip.fadeIn > 0) {
+          const fi = Math.min(clip.fadeIn, clip.duration * 0.9);
+          clipGain.gain.setValueAtTime(0.0001, clip.startTime);
+          clipGain.gain.linearRampToValueAtTime(1.0, clip.startTime + fi);
+        }
+        if (clip.fadeOut && clip.fadeOut > 0) {
+          const fo = Math.min(clip.fadeOut, clip.duration * 0.9);
+          const foStart = Math.max(clip.startTime, clip.startTime + clip.duration - fo);
+          clipGain.gain.setValueAtTime(1.0, foStart);
+          clipGain.gain.linearRampToValueAtTime(0.0001, clip.startTime + clip.duration);
+        }
+        source.connect(clipGain);
+        clipGain.connect(inputNode);
         source.start(clip.startTime, clip.offset, clip.duration);
+      });
+    });
+
+    // Connect FX Bus auxiliary sends
+    tracks.forEach((srcTrack) => {
+      if (srcTrack.trackRole === 'fx-bus' || !srcTrack.fxSends) return;
+      const srcNodes = offlineNodesMap.get(srcTrack.id);
+      if (!srcNodes) return;
+      srcTrack.fxSends.forEach((send) => {
+        if (send.amount <= 0) return;
+        const targetNodes = offlineNodesMap.get(send.targetTrackId);
+        if (!targetNodes) return;
+        const sendGain = offlineCtx.createGain();
+        sendGain.gain.value = Math.max(0, Math.min(1.5, send.amount));
+        srcNodes.trackGain.connect(sendGain);
+        sendGain.connect(targetNodes.inputNode);
       });
     });
 

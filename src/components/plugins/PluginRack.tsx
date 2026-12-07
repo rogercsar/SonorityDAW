@@ -29,7 +29,58 @@ import {
   Layers,
   Users,
   AudioLines,
+  PanelBottom,
+  Maximize2,
+  Bookmark,
 } from 'lucide-react';
+
+const CHANNEL_PRESETS: { id: string; name: string; plugins: Partial<TrackPlugins> }[] = [
+  {
+    id: 'vocal_pop',
+    name: '🎤 Voz Pop Moderna',
+    plugins: {
+      eq: { enabled: true, lowGain: -3, lowFreq: 110, midGain: 2.5, midFreq: 3200, midQ: 1.4, highGain: 3.5, highFreq: 10000 },
+      compressor: { enabled: true, threshold: -18, ratio: 4, attack: 0.01, release: 0.18, knee: 8 },
+      delayReverb: { enabled: true, delayTime: 0.25, feedback: 0.2, reverbDecay: 1.8, mix: 0.16 },
+    },
+  },
+  {
+    id: 'guitar_stereo',
+    name: '🎸 Violão / Guitarra Limpa',
+    plugins: {
+      eq: { enabled: true, lowGain: -2, lowFreq: 100, midGain: 1.5, midFreq: 2400, midQ: 1.2, highGain: 2.5, highFreq: 8000 },
+      compressor: { enabled: true, threshold: -16, ratio: 3, attack: 0.02, release: 0.25, knee: 10 },
+      delayReverb: { enabled: true, delayTime: 0.3, feedback: 0.22, reverbDecay: 2.0, mix: 0.2 },
+    },
+  },
+  {
+    id: 'bass_punch',
+    name: '🔊 Baixo Punch & Sub',
+    plugins: {
+      eq: { enabled: true, lowGain: 3.5, lowFreq: 85, midGain: -2, midFreq: 450, midQ: 1.5, highGain: 1.0, highFreq: 3500 },
+      compressor: { enabled: true, threshold: -15, ratio: 4.5, attack: 0.025, release: 0.2, knee: 6 },
+      delayReverb: { enabled: false, delayTime: 0.25, feedback: 0.1, reverbDecay: 1.0, mix: 0 },
+    },
+  },
+  {
+    id: 'keys_ambient',
+    name: '🎹 Teclado / Pad Ambiente',
+    plugins: {
+      eq: { enabled: true, lowGain: -1.5, lowFreq: 120, midGain: 0.5, midFreq: 1200, midQ: 1.0, highGain: 2.0, highFreq: 9000 },
+      delayReverb: { enabled: true, delayTime: 0.375, feedback: 0.3, reverbDecay: 2.8, mix: 0.28 },
+      flanger: { enabled: true, rate: 0.35, depth: 0.3, feedback: 0.2, mix: 0.18 },
+    },
+  },
+  {
+    id: 'fx_cathedral',
+    name: '🎛 FX Bus Cathedral (Reverb/Delay)',
+    plugins: {
+      eq: { enabled: true, lowGain: -6, lowFreq: 180, midGain: 0, midFreq: 1500, midQ: 1.0, highGain: -2, highFreq: 8500 },
+      delayReverb: { enabled: true, delayTime: 0.35, feedback: 0.35, reverbDecay: 3.2, mix: 0.85 },
+      delay: { enabled: true, delayMs: 375, feedback: 0.32, cutoff: 3800, mix: 0.45, syncToBpm: false },
+    },
+  },
+];
 
 interface PluginRackProps {
   track: AudioTrack;
@@ -166,6 +217,23 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   const [activeTab, setActiveTab] = useState<PluginTab>(track.trackRole === 'fx-bus' ? 'delay-reverb' : 'eq');
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isVstEnabled, setIsVstEnabled] = useState(true);
+  const [isDocked, setIsDocked] = useState(false);
+  const [abSlot, setAbSlot] = useState<'A' | 'B'>('A');
+  const [snapshotA, setSnapshotA] = useState<TrackPlugins>(() => JSON.parse(JSON.stringify(track.plugins)));
+  const [snapshotB, setSnapshotB] = useState<TrackPlugins>(() => JSON.parse(JSON.stringify(track.plugins)));
+
+  const handleToggleAB = (targetSlot: 'A' | 'B') => {
+    if (targetSlot === abSlot) return;
+    if (abSlot === 'A') {
+      setSnapshotA(JSON.parse(JSON.stringify(track.plugins)));
+      setAbSlot('B');
+      onUpdateTrackPlugins(track.id, JSON.parse(JSON.stringify(snapshotB)));
+    } else {
+      setSnapshotB(JSON.parse(JSON.stringify(track.plugins)));
+      setAbSlot('A');
+      onUpdateTrackPlugins(track.id, JSON.parse(JSON.stringify(snapshotA)));
+    }
+  };
 
   // Close on Escape key press (ignora se o modal de scanner estiver aberto por cima)
   useEffect(() => {
@@ -275,11 +343,19 @@ export const PluginRack: React.FC<PluginRackProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-      onClick={onClose}
+      className={
+        isDocked
+          ? 'fixed inset-x-0 bottom-0 z-50 flex items-end justify-center pointer-events-none'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-150'
+      }
+      onClick={isDocked ? undefined : onClose}
     >
       <div
-        className="w-full max-w-5xl h-[620px] max-h-[92vh] flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden text-zinc-100"
+        className={
+          isDocked
+            ? 'w-full h-[46vh] min-h-[340px] flex flex-col bg-zinc-950 border-t-2 border-indigo-500/60 shadow-2xl overflow-hidden text-zinc-100 pointer-events-auto'
+            : 'w-full max-w-5xl h-[620px] max-h-[92vh] flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden text-zinc-100'
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── Top Bar: Pista, IA Analysis & Fechar ──────────────────────────── */}
@@ -301,8 +377,51 @@ export const PluginRack: React.FC<PluginRackProps> = ({
             </div>
           </div>
 
-          {/* Right Action Buttons */}
+          {/* Right Action Buttons: Channel Presets + A/B + Dock + IA + Close */}
           <div className="flex items-center gap-2 flex-shrink-0">
+            {/* Presets de Canal */}
+            <div className="hidden md:flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1">
+              <Bookmark className="w-3 h-3 text-indigo-400" />
+              <select
+                value=""
+                onChange={(e) => {
+                  const preset = CHANNEL_PRESETS.find((p) => p.id === e.target.value);
+                  if (preset) {
+                    onUpdateTrackPlugins(track.id, { ...track.plugins, ...preset.plugins });
+                  }
+                }}
+                className="bg-transparent text-[11px] font-medium text-zinc-200 focus:outline-none cursor-pointer"
+                title="Carregar Preset de Canal"
+              >
+                <option value="" className="bg-zinc-900 text-zinc-400">Presets de Canal...</option>
+                {CHANNEL_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id} className="bg-zinc-900 text-zinc-200">{p.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Comparação A / B */}
+            <div className="flex items-center rounded-lg bg-zinc-900 border border-zinc-800 p-0.5" title="Comparação A/B instantânea de ajustes">
+              <button
+                type="button"
+                onClick={() => handleToggleAB('A')}
+                className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
+                  abSlot === 'A' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                A
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleAB('B')}
+                className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
+                  abSlot === 'B' ? 'bg-cyan-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                B
+              </button>
+            </div>
+
             {onOpenAIAnalysis && (
               <button
                 type="button"
@@ -320,6 +439,16 @@ export const PluginRack: React.FC<PluginRackProps> = ({
                 </span>
               </button>
             )}
+
+            {/* Dock / Modal Toggle */}
+            <button
+              type="button"
+              onClick={() => setIsDocked((d) => !d)}
+              className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent hover:border-zinc-800 transition-colors cursor-pointer"
+              title={isDocked ? 'Expandir como janela flutuante' : 'Acoplar na parte inferior (ver Timeline)'}
+            >
+              {isDocked ? <Maximize2 className="w-4 h-4" /> : <PanelBottom className="w-4 h-4" />}
+            </button>
 
             {/* Close button */}
             <button
@@ -606,6 +735,7 @@ export const PluginRack: React.FC<PluginRackProps> = ({
                 )}
                 {activeTab === 'eq' && (
                   <ParametricEQ
+                    trackId={track.id}
                     eq={track.plugins.eq}
                     onChange={(eq) => patch({ eq })}
                   />

@@ -37,6 +37,8 @@ export interface AudioClip {
   peaks?: number[]; // pre-calculated waveform peaks
   fadeIn?: number; // Fade In duration in seconds
   fadeOut?: number; // Fade Out duration in seconds
+  playbackRate?: number; // Taxa de reprodução (0.5 a 2.0, padrão 1.0)
+  detune?: number; // Afinação em cents (-1200 a +1200, padrão 0)
 }
 
 export interface TrackPlugins {

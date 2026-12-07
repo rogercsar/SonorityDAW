@@ -1,14 +1,62 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useEffect } from 'react';
 import { TrackPlugins } from '../../types/daw';
 import { Knob } from './common/Knob';
 import { Activity } from 'lucide-react';
+import { audioEngine } from '../../services/audioEngine';
 
 interface ParametricEQProps {
+  trackId?: string;
   eq: TrackPlugins['eq'];
   onChange: (newEq: TrackPlugins['eq']) => void;
 }
 
-export const ParametricEQ: React.FC<ParametricEQProps> = ({ eq, onChange }) => {
+export const ParametricEQ: React.FC<ParametricEQProps> = ({ trackId, eq, onChange }) => {
+  const fftCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = fftCanvasRef.current;
+    if (!canvas || !trackId) return;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+    let rafId = 0;
+    const bins = new Uint8Array(128);
+
+    const draw = () => {
+      const analyser = audioEngine.getTrackAnalyser(trackId);
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx2d.clearRect(0, 0, w, h);
+
+      if (analyser) {
+        if (bins.length !== analyser.frequencyBinCount) {
+          // Use slice if different size
+          const tmp = new Uint8Array(analyser.frequencyBinCount);
+          analyser.getByteFrequencyData(tmp);
+          const sr = analyser.context?.sampleRate || 48000;
+          ctx2d.beginPath();
+          ctx2d.moveTo(0, h);
+          for (let x = 0; x < w; x += 2) {
+            const freq = 20 * Math.pow(20000 / 20, x / w);
+            const idx = Math.min(tmp.length - 1, Math.max(0, Math.round((freq / (sr / 2)) * tmp.length)));
+            const mag = tmp[idx] / 255;
+            const y = h - mag * (h * 0.85);
+            ctx2d.lineTo(x, y);
+          }
+          ctx2d.lineTo(w, h);
+          ctx2d.closePath();
+          ctx2d.fillStyle = 'rgba(34, 211, 238, 0.14)';
+          ctx2d.fill();
+          ctx2d.strokeStyle = 'rgba(34, 211, 238, 0.42)';
+          ctx2d.lineWidth = 1;
+          ctx2d.stroke();
+        }
+      }
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [trackId]);
   // Generate SVG curve points based on EQ parameters
   const curvePath = useMemo(() => {
     const width = 360;
@@ -94,8 +142,14 @@ export const ParametricEQ: React.FC<ParametricEQProps> = ({ eq, onChange }) => {
           eq.enabled ? 'opacity-100' : 'opacity-40 select-none pointer-events-none'
         }`}
       >
-        {/* Visual EQ Response Graph */}
+        {/* Visual EQ Response Graph + Live FFT Spectrum */}
         <div className="relative w-full h-[110px] bg-zinc-900/40 rounded-xl border border-zinc-900 overflow-hidden">
+          <canvas
+            ref={fftCanvasRef}
+            width={360}
+            height={110}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          />
           {/* Frequency Grid Lines */}
           <div className="absolute inset-0 flex justify-between px-4 pointer-events-none opacity-20">
             <div className="border-r border-zinc-700 h-full text-[9px] font-mono text-zinc-500 pt-1">100Hz</div>

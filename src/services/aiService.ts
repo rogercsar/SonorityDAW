@@ -111,9 +111,17 @@ function measureTrackRmsDb(track: AudioTrack, fallbackRmsDb: number): number {
   return rms > 1e-5 ? Math.max(-48, 20 * Math.log10(rms)) : fallbackRmsDb;
 }
 
+export interface ReferenceTrackFeatures {
+  name: string;
+  rmsDb: number;
+  peakDb: number;
+  spectralBalance: { low: number; mid: number; high: number };
+}
+
 export async function requestAIMixAnalysis(
   tracks: AudioTrack[],
-  bpm: number
+  bpm: number,
+  referenceFeatures?: ReferenceTrackFeatures
 ): Promise<AIMixRecommendation> {
   const externalVsts = getAvailableExternalVstNames();
   // ── 1. Offline render → extract real spectral features ────────────────────
@@ -438,21 +446,35 @@ export async function requestAIMixAnalysis(
   // True Peak Limiter estrito em -0.3dB (previne distorção inter-sample no streaming)
   const masterRelease = Math.min(0.35, Math.max(0.12, quarterNoteSec * 0.45));
 
+  // Se houver Faixa de Referência, calcula delta espectral e de loudness para matching automático
+  const refLowDelta = referenceFeatures
+    ? Math.max(-4.5, Math.min(4.5, (referenceFeatures.spectralBalance.low - audioFeatures.spectralBalance.low) * 0.45))
+    : 0;
+  const refMidDelta = referenceFeatures
+    ? Math.max(-3.5, Math.min(3.5, (referenceFeatures.spectralBalance.mid - audioFeatures.spectralBalance.mid) * 0.4))
+    : 0;
+  const refHighDelta = referenceFeatures
+    ? Math.max(-4.0, Math.min(4.5, (referenceFeatures.spectralBalance.high - audioFeatures.spectralBalance.high) * 0.45))
+    : 0;
+  const targetLufs = referenceFeatures
+    ? Number(Math.max(-16, Math.min(-8, referenceFeatures.rmsDb + 2.5)).toFixed(1))
+    : -14.0;
+
   const masterPluginSettings: Partial<TrackPlugins> = {
     eq: {
       enabled: true,
-      lowGain: -1.0,     // High-pass cirúrgico: corta rumble sub-sônico
-      lowFreq: 30,       // 30Hz — inaudível ao ouvido humano, mas causa distorção
-      midGain: 0,
+      lowGain: Number((-1.0 + refLowDelta).toFixed(1)),
+      lowFreq: referenceFeatures ? 90 : 30,
+      midGain: Number(refMidDelta.toFixed(1)),
       midFreq: 1000,
       midQ: 1.0,
-      highGain: +1.4,    // Air shimmer no master
-      highFreq: 12500,
+      highGain: Number((1.4 + refHighDelta).toFixed(1)),
+      highFreq: referenceFeatures ? 10000 : 12500,
     },
     compressor: {
       enabled: true,
-      threshold: -12,
-      ratio: 2.0,        // Glue comp sutil (cola os elementos sem over-compress)
+      threshold: referenceFeatures ? Math.max(-18, Math.min(-9, referenceFeatures.rmsDb + 4)) : -12,
+      ratio: referenceFeatures ? 2.4 : 2.0,
       attack: 0.03,
       release: masterRelease,
       knee: 12,
@@ -465,12 +487,14 @@ export async function requestAIMixAnalysis(
   };
 
   return {
-    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}. Plugins internos (EQ, Compressor, AutoTune, Delay/Reverb, Flanger, Limiter)${externalVsts.length > 0 ? ` + ${externalVsts.length} VST(s) externo(s)` : ''} consultados. Master: True Peak Limiter @ -0.3dB (streaming-safe).`,
+    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}.${referenceFeatures ? ` Reference Matching ativo com "${referenceFeatures.name}" (Alvo: ${targetLufs} LUFS).` : ''} Plugins internos${externalVsts.length > 0 ? ` + ${externalVsts.length} VST(s) externo(s)` : ''} consultados.`,
     trackSuggestions,
     masterSuggestions: {
-      targetLufs: -14.0,
+      targetLufs,
       headroomDb: -0.3,
-      eqCurve: `High-pass cirúrgico a 30Hz → Glue Comp 2:1 (release ${(masterRelease * 1000).toFixed(0)}ms) → Air Shimmer +1.4dB a 12.5kHz → True Peak Limiter -0.3dB`,
+      eqCurve: referenceFeatures
+        ? `Reference Match ("${referenceFeatures.name}"): Low ${masterPluginSettings.eq!.lowGain >= 0 ? '+' : ''}${masterPluginSettings.eq!.lowGain}dB • Mid ${masterPluginSettings.eq!.midGain >= 0 ? '+' : ''}${masterPluginSettings.eq!.midGain}dB • High ${masterPluginSettings.eq!.highGain >= 0 ? '+' : ''}${masterPluginSettings.eq!.highGain}dB → Limiter -0.3dB`
+        : `High-pass cirúrgico a 30Hz → Glue Comp 2:1 (release ${(masterRelease * 1000).toFixed(0)}ms) → Air Shimmer +1.4dB a 12.5kHz → True Peak Limiter -0.3dB`,
       recommendedPlugins: ['eq', 'compressor', 'limiter'],
       masterPluginSettings,
     },

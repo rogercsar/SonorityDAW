@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AudioTrack, AIMixRecommendation } from '../../types/daw';
-import { requestAIMixAnalysis } from '../../services/aiService';
+import { requestAIMixAnalysis, ReferenceTrackFeatures } from '../../services/aiService';
+import { audioEngine } from '../../services/audioEngine';
 import {
   Sparkles,
   Check,
@@ -295,16 +296,32 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
   const [recommendation, setRecommendation] = useState<AIMixRecommendation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [referenceTrack, setReferenceTrack] = useState<ReferenceTrackFeatures | null>(null);
+  const refInputRef = React.useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
   const isMasterFocus = targetTrack?.id === 'master-bus';
 
+  const handleSelectReference = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const decoded = await audioEngine.getContext().decodeAudioData(arrayBuf);
+      const feats = audioEngine.extractAudioFeatures(decoded);
+      setReferenceTrack({ name: file.name, ...feats });
+    } catch {
+      setError('Não foi possível decodificar a faixa de referência (.wav/.mp3).');
+    }
+  };
+
   const handleStartAnalysis = async () => {
     setIsAnalyzing(true);
     setError(null);
     try {
-      const result = await requestAIMixAnalysis(tracks, bpm);
+      const result = await requestAIMixAnalysis(tracks, bpm, referenceTrack || undefined);
       setRecommendation(result);
       // Auto-select the targeted track or the first one
       const defaultId = targetTrack
@@ -406,13 +423,30 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
                       <b>Compressor BPM-sync</b>, <b>EQ cirúrgico</b> e <b>Ambiência sincronizada</b>.
                     </p>
                   </div>
-                  <button
-                    onClick={handleStartAnalysis}
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <input
+                      ref={refInputRef}
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={handleSelectReference}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => refInputRef.current?.click()}
+                      className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
+                      title="Carregar música de referência (.wav/.mp3) para Reference Track Matching"
+                    >
+                      {referenceTrack ? `Ref: ${referenceTrack.name.slice(0, 20)}` : 'Subir Faixa de Referência'}
+                    </button>
+                    <button
+                      onClick={handleStartAnalysis}
                     className="px-6 py-2.5 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 hover:opacity-95 shadow-lg shadow-indigo-600/25 transition-all cursor-pointer flex items-center gap-2"
                   >
                     <Sparkles className="w-4 h-4" />
                     Analisar e Selecionar Melhores Plugins
                   </button>
+                  </div>
                 </>
               )}
             </div>
