@@ -293,82 +293,97 @@ impl NativeAudioEngine {
         let sample_rate = SampleRate(settings.sample_rate);
         let buffer_size = BufferSize::Fixed(settings.buffer_size);
 
-        let out_config = StreamConfig {
-            channels: 2,
-            sample_rate,
-            buffer_size,
-        };
+        // 4. Criação do Stream de Saída em Alta Fidelidade (Float 32-bit), com fallback para BufferSize::Default (ASIO)
+        let mut built_out_stream: Option<Stream> = None;
+        let mut last_out_err = String::new();
 
-        // 4. Criação do Stream de Saída em Alta Fidelidade (Float 32-bit)
-        let voices_clone = self.active_voices.clone();
-        let direct_mon_clone = self.direct_monitoring_flag.clone();
-        let mon_ring_clone = self.input_monitor_ring.clone();
-        let out_peak_clone = self.output_peak.clone();
-        let master_vol = settings.master_volume;
+        for out_buf_try in [buffer_size, BufferSize::Default] {
+            let out_config = StreamConfig {
+                channels: 2,
+                sample_rate,
+                buffer_size: out_buf_try,
+            };
 
-        direct_mon_clone.store(settings.direct_monitoring, Ordering::SeqCst);
+            let voices_clone = self.active_voices.clone();
+            let direct_mon_clone = self.direct_monitoring_flag.clone();
+            let mon_ring_clone = self.input_monitor_ring.clone();
+            let out_peak_clone = self.output_peak.clone();
+            let master_vol = settings.master_volume;
 
-        let out_stream = out_device.build_output_stream(
-            &out_config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let num_frames = data.len() / 2;
-                let mut max_abs: f32 = 0.0;
+            direct_mon_clone.store(settings.direct_monitoring, Ordering::SeqCst);
 
-                // Renderiza vozes polifônicas ativas de instrumentos nativos / VST
-                let mut voices = match voices_clone.lock() {
-                    Ok(v) => v,
-                    Err(_) => return,
-                };
+            match out_device.build_output_stream(
+                &out_config,
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                    let num_frames = data.len() / 2;
+                    let mut max_abs: f32 = 0.0;
 
-                let mut mon_samples = Vec::new();
-                if direct_mon_clone.load(Ordering::Relaxed) {
-                    if let Ok(mut ring) = mon_ring_clone.lock() {
-                        let take_count = num_frames.min(ring.len());
-                        mon_samples.extend(ring.drain(..take_count));
+                    // Renderiza vozes polifônicas ativas de instrumentos nativos / VST
+                    let mut voices = match voices_clone.lock() {
+                        Ok(v) => v,
+                        Err(_) => return,
+                    };
+
+                    let mut mon_samples = Vec::new();
+                    if direct_mon_clone.load(Ordering::Relaxed) {
+                        if let Ok(mut ring) = mon_ring_clone.lock() {
+                            let take_count = num_frames.min(ring.len());
+                            mon_samples.extend(ring.drain(..take_count));
+                        }
                     }
+
+                    for frame_idx in 0..num_frames {
+                        let mut synth_sample = 0.0f32;
+                        for voice in voices.iter_mut() {
+                            synth_sample += voice.render_sample();
+                        }
+
+                        // Se direct monitoring estiver ativo, soma o microfone/instrumento físico direto na saída
+                        let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
+
+                        let mut mixed = (synth_sample + in_monitor) * master_vol;
+
+                        // Proteção de normalização 32-bit float anti-clipping
+                        if mixed.is_nan() || mixed.is_infinite() {
+                            mixed = 0.0;
+                        } else if mixed > 1.0 || mixed < -1.0 {
+                            mixed = mixed.tanh();
+                        }
+
+                        let abs = mixed.abs();
+                        if abs > max_abs {
+                            max_abs = abs;
+                        }
+
+                        // Grava em canais estéreo L e R
+                        data[frame_idx * 2] = mixed;
+                        data[frame_idx * 2 + 1] = mixed;
+                    }
+
+                    // Remove vozes que já silenciaram completamente
+                    voices.retain(|v| v.is_active);
+
+                    // Atualiza pico de saída em dBFS
+                    if let Ok(mut peak_lock) = out_peak_clone.lock() {
+                        *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
+                    }
+                },
+                |err| {
+                    eprintln!("[NativeAudioEngine] Erro no stream de saída: {}", err);
+                },
+                None,
+            ) {
+                Ok(s) => {
+                    built_out_stream = Some(s);
+                    break;
                 }
-
-                for frame_idx in 0..num_frames {
-                    let mut synth_sample = 0.0f32;
-                    for voice in voices.iter_mut() {
-                        synth_sample += voice.render_sample();
-                    }
-
-                    // Se direct monitoring estiver ativo, soma o microfone/instrumento físico direto na saída
-                    let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
-
-                    let mut mixed = (synth_sample + in_monitor) * master_vol;
-
-                    // Proteção de normalização 32-bit float anti-clipping
-                    if mixed.is_nan() || mixed.is_infinite() {
-                        mixed = 0.0;
-                    } else if mixed > 1.0 || mixed < -1.0 {
-                        mixed = mixed.tanh();
-                    }
-
-                    let abs = mixed.abs();
-                    if abs > max_abs {
-                        max_abs = abs;
-                    }
-
-                    // Grava em canais estéreo L e R
-                    data[frame_idx * 2] = mixed;
-                    data[frame_idx * 2 + 1] = mixed;
+                Err(e) => {
+                    last_out_err = format!("Falha ao construir stream de saída ({:?}): {}", out_config, e);
                 }
+            }
+        }
 
-                // Remove vozes que já silenciaram completamente
-                voices.retain(|v| v.is_active);
-
-                // Atualiza pico de saída em dBFS
-                if let Ok(mut peak_lock) = out_peak_clone.lock() {
-                    *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
-                }
-            },
-            |err| {
-                eprintln!("[NativeAudioEngine] Erro no stream de saída: {}", err);
-            },
-            None,
-        ).map_err(|e| format!("Falha ao construir stream de saída ({:?}): {}", out_config, e))?;
+        let out_stream = built_out_stream.ok_or(last_out_err)?;
 
         out_stream.play().map_err(|e| format!("Falha ao iniciar playback de áudio: {}", e))?;
 

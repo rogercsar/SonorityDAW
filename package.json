@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:desktop": "tsc && vite build && node -e \"const fs = require('fs'); if (fs.existsSync('dist/downloads')) fs.rmSync('dist/downloads', { recursive: true, force: true });\"",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
