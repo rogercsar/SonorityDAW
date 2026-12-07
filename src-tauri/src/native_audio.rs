@@ -137,6 +137,57 @@ pub struct SendStream(pub Stream);
 unsafe impl Send for SendStream {}
 unsafe impl Sync for SendStream {}
 
+const MONITOR_RING_CAP: usize = 8192;
+
+pub struct LockFreeMonitorRing {
+    buf: Vec<std::sync::atomic::AtomicU32>,
+    write_idx: std::sync::atomic::AtomicUsize,
+    read_idx: std::sync::atomic::AtomicUsize,
+}
+
+impl LockFreeMonitorRing {
+    pub fn new() -> Self {
+        let mut buf = Vec::with_capacity(MONITOR_RING_CAP);
+        for _ in 0..MONITOR_RING_CAP {
+            buf.push(std::sync::atomic::AtomicU32::new(0));
+        }
+        Self {
+            buf,
+            write_idx: std::sync::atomic::AtomicUsize::new(0),
+            read_idx: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    #[inline]
+    pub fn push(&self, sample: f32) {
+        let w = self.write_idx.load(Ordering::Relaxed);
+        let r = self.read_idx.load(Ordering::Acquire);
+        if w.wrapping_sub(r) >= MONITOR_RING_CAP {
+            self.read_idx.store(w.wrapping_sub(1024), Ordering::Release);
+        }
+        self.buf[w & (MONITOR_RING_CAP - 1)].store(sample.to_bits(), Ordering::Relaxed);
+        self.write_idx.store(w.wrapping_add(1), Ordering::Release);
+    }
+
+    #[inline]
+    pub fn pop(&self) -> Option<f32> {
+        let r = self.read_idx.load(Ordering::Relaxed);
+        let w = self.write_idx.load(Ordering::Acquire);
+        if r == w {
+            return None;
+        }
+        let bits = self.buf[r & (MONITOR_RING_CAP - 1)].load(Ordering::Relaxed);
+        self.read_idx.store(r.wrapping_add(1), Ordering::Release);
+        Some(f32::from_bits(bits))
+    }
+
+    #[inline]
+    pub fn clear(&self) {
+        let w = self.write_idx.load(Ordering::Acquire);
+        self.read_idx.store(w, Ordering::Release);
+    }
+}
+
 // ─── Motor de Áudio Nativo Principal ─────────────────────────────────────────────────
 
 pub struct NativeAudioEngine {
@@ -144,7 +195,7 @@ pub struct NativeAudioEngine {
     output_stream: Option<SendStream>,
     input_stream: Option<SendStream>,
     active_voices: Arc<Mutex<Vec<NativeMidiVoice>>>,
-    input_monitor_ring: Arc<Mutex<std::collections::VecDeque<f32>>>,
+    input_monitor_ring: Arc<LockFreeMonitorRing>,
     recorded_input_buffer: Arc<Mutex<Vec<f32>>>,
     direct_monitoring_flag: Arc<AtomicBool>,
     is_recording_flag: Arc<AtomicBool>,
@@ -163,7 +214,7 @@ impl NativeAudioEngine {
             output_stream: None,
             input_stream: None,
             active_voices: Arc::new(Mutex::new(Vec::with_capacity(32))),
-            input_monitor_ring: Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(2048))),
+            input_monitor_ring: Arc::new(LockFreeMonitorRing::new()),
             recorded_input_buffer: Arc::new(Mutex::new(Vec::with_capacity(48000 * 10))),
             direct_monitoring_flag: Arc::new(AtomicBool::new(false)),
             is_recording_flag: Arc::new(AtomicBool::new(false)),
@@ -181,7 +232,7 @@ impl NativeAudioEngine {
         out_config: &StreamConfig,
         voices_clone: Arc<Mutex<Vec<NativeMidiVoice>>>,
         direct_mon_clone: Arc<AtomicBool>,
-        mon_ring_clone: Arc<Mutex<std::collections::VecDeque<f32>>>,
+        mon_ring_clone: Arc<LockFreeMonitorRing>,
         out_peak_clone: Arc<Mutex<f32>>,
         master_vol: f32,
     ) -> Result<Stream, String>
@@ -189,37 +240,41 @@ impl NativeAudioEngine {
         T: SizedSample + FromSample<f32>,
     {
         let out_ch_usize = (out_config.channels as usize).max(1);
+        let mut last_mon_sample: f32 = 0.0;
         out_device
             .build_output_stream(
                 out_config,
                 move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                     let num_frames = data.len() / out_ch_usize;
                     let mut max_abs: f32 = 0.0;
+                    let direct_mon = direct_mon_clone.load(Ordering::Relaxed);
 
-                    let mut voices = match voices_clone.lock() {
-                        Ok(v) => v,
-                        Err(_) => return,
-                    };
-
-                    let mut mon_samples = Vec::with_capacity(num_frames);
-                    if direct_mon_clone.load(Ordering::Relaxed) {
-                        if let Ok(mut ring) = mon_ring_clone.try_lock() {
-                            let take_count = num_frames.min(ring.len());
-                            for _ in 0..take_count {
-                                if let Some(s) = ring.pop_front() {
-                                    mon_samples.push(s);
-                                }
-                            }
-                        }
-                    }
+                    let mut voices_opt = voices_clone.try_lock().ok();
 
                     for frame_idx in 0..num_frames {
                         let mut synth_sample = 0.0f32;
-                        for voice in voices.iter_mut() {
-                            synth_sample += voice.render_sample();
+                        if let Some(ref mut voices) = voices_opt {
+                            for voice in voices.iter_mut() {
+                                synth_sample += voice.render_sample();
+                            }
                         }
 
-                        let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
+                        let in_monitor = if direct_mon {
+                            match mon_ring_clone.pop() {
+                                Some(s) => {
+                                    last_mon_sample = s;
+                                    s
+                                }
+                                None => {
+                                    last_mon_sample *= 0.95;
+                                    last_mon_sample
+                                }
+                            }
+                        } else {
+                            last_mon_sample = 0.0;
+                            0.0
+                        };
+
                         let mut mixed = (synth_sample + in_monitor) * master_vol;
 
                         if mixed.is_nan() || mixed.is_infinite() {
@@ -241,9 +296,11 @@ impl NativeAudioEngine {
                         }
                     }
 
-                    voices.retain(|v| v.is_active);
+                    if let Some(ref mut voices) = voices_opt {
+                        voices.retain(|v| v.is_active);
+                    }
 
-                    if let Ok(mut peak_lock) = out_peak_clone.lock() {
+                    if let Ok(mut peak_lock) = out_peak_clone.try_lock() {
                         *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
                     }
                 },
@@ -258,7 +315,7 @@ impl NativeAudioEngine {
     fn build_typed_input_stream<T>(
         in_device: &cpal::Device,
         in_config: &StreamConfig,
-        in_mon_ring: Arc<Mutex<std::collections::VecDeque<f32>>>,
+        in_mon_ring: Arc<LockFreeMonitorRing>,
         direct_mon_clone: Arc<AtomicBool>,
         in_peak_clone: Arc<Mutex<f32>>,
         rec_buffer_clone: Arc<Mutex<Vec<f32>>>,
@@ -277,8 +334,13 @@ impl NativeAudioEngine {
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
                     let mut max_in_abs: f32 = 0.0;
                     let sel_ch = sel_ch_clone.load(Ordering::Relaxed);
-                    let frame_count = data.len() / ch_usize;
-                    let mut processed = Vec::with_capacity(frame_count);
+                    let direct_mon = direct_mon_clone.load(Ordering::Relaxed);
+                    let is_rec = is_rec_clone.load(Ordering::Relaxed);
+                    let mut rec_guard = if is_rec { rec_buffer_clone.try_lock().ok() } else { None };
+
+                    if !direct_mon {
+                        in_mon_ring.clear();
+                    }
 
                     for frame in data.chunks_exact(ch_usize) {
                         let raw_sample: f32 = if sel_ch >= 0 && (sel_ch as usize) < frame.len() {
@@ -308,28 +370,16 @@ impl NativeAudioEngine {
                                 max_in_abs = abs;
                             }
                         }
-                        processed.push(s);
-                    }
 
-                    if is_rec_clone.load(Ordering::Relaxed) {
-                        if let Ok(mut rec) = rec_buffer_clone.lock() {
-                            rec.extend(&processed);
+                        if direct_mon {
+                            in_mon_ring.push(s);
+                        }
+                        if let Some(ref mut rec) = rec_guard {
+                            rec.push(s);
                         }
                     }
 
-                    if let Ok(mut mon) = in_mon_ring.try_lock() {
-                        if direct_mon_clone.load(Ordering::Relaxed) {
-                            let max_cap = frame_count.saturating_mul(4).max(1024);
-                            while mon.len() + processed.len() > max_cap {
-                                mon.pop_front();
-                            }
-                            mon.extend(&processed);
-                        } else if !mon.is_empty() {
-                            mon.clear();
-                        }
-                    }
-
-                    if let Ok(mut in_p) = in_peak_clone.lock() {
+                    if let Ok(mut in_p) = in_peak_clone.try_lock() {
                         *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
                     }
                 },
