@@ -13,7 +13,7 @@
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI32, Ordering}};
 use serde::{Deserialize, Serialize};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, Host, Stream, StreamConfig, SampleRate, BufferSize, SupportedStreamConfig};
+use cpal::{BufferSize, FromSample, Host, SampleFormat, SampleRate, SizedSample, Stream, StreamConfig};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NativeDeviceInfo {
@@ -33,15 +33,24 @@ mod boolean_compat {
     pub type BoolCompat = bool;
 }
 
+fn default_sample_rate() -> u32 { 48000 }
+fn default_buffer_size() -> u32 { 128 }
+fn default_gain() -> f32 { 1.0 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NativeAudioSettings {
     pub output_device_name: Option<String>,
     pub input_device_name: Option<String>,
     pub host_api: Option<String>, // "ASIO" | "WASAPI" | "CoreAudio"
+    #[serde(default = "default_sample_rate")]
     pub sample_rate: u32,         // 44100, 48000, 96000
+    #[serde(default = "default_buffer_size")]
     pub buffer_size: u32,         // 64, 128, 256, 512
     pub direct_monitoring: bool,  // Roteia entrada física direto na saída
+    #[serde(default = "default_gain")]
     pub input_gain: f32,          // 0.0 a 2.0
+    #[serde(default = "default_gain")]
     pub master_volume: f32,       // 0.0 a 1.5
 }
 
@@ -167,6 +176,161 @@ impl NativeAudioEngine {
         }
     }
 
+    fn build_typed_output_stream<T>(
+        out_device: &cpal::Device,
+        out_config: &StreamConfig,
+        voices_clone: Arc<Mutex<Vec<NativeMidiVoice>>>,
+        direct_mon_clone: Arc<AtomicBool>,
+        mon_ring_clone: Arc<Mutex<Vec<f32>>>,
+        out_peak_clone: Arc<Mutex<f32>>,
+        master_vol: f32,
+    ) -> Result<Stream, String>
+    where
+        T: SizedSample + FromSample<f32>,
+    {
+        let out_ch_usize = (out_config.channels as usize).max(1);
+        out_device
+            .build_output_stream(
+                out_config,
+                move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                    let num_frames = data.len() / out_ch_usize;
+                    let mut max_abs: f32 = 0.0;
+
+                    let mut voices = match voices_clone.lock() {
+                        Ok(v) => v,
+                        Err(_) => return,
+                    };
+
+                    let mut mon_samples = Vec::new();
+                    if direct_mon_clone.load(Ordering::Relaxed) {
+                        if let Ok(mut ring) = mon_ring_clone.lock() {
+                            let take_count = num_frames.min(ring.len());
+                            mon_samples.extend(ring.drain(..take_count));
+                        }
+                    }
+
+                    for frame_idx in 0..num_frames {
+                        let mut synth_sample = 0.0f32;
+                        for voice in voices.iter_mut() {
+                            synth_sample += voice.render_sample();
+                        }
+
+                        let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
+                        let mut mixed = (synth_sample + in_monitor) * master_vol;
+
+                        if mixed.is_nan() || mixed.is_infinite() {
+                            mixed = 0.0;
+                        } else if mixed > 1.0 || mixed < -1.0 {
+                            mixed = mixed.tanh();
+                        }
+
+                        let abs = mixed.abs();
+                        if abs > max_abs {
+                            max_abs = abs;
+                        }
+
+                        let base = frame_idx * out_ch_usize;
+                        let s_out = T::from_sample(mixed);
+                        let s_zero = T::from_sample(0.0f32);
+                        for c in 0..out_ch_usize {
+                            data[base + c] = if c < 2 { s_out } else { s_zero };
+                        }
+                    }
+
+                    voices.retain(|v| v.is_active);
+
+                    if let Ok(mut peak_lock) = out_peak_clone.lock() {
+                        *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
+                    }
+                },
+                |err| {
+                    eprintln!("[NativeAudioEngine] Erro no stream de saída: {}", err);
+                },
+                None,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn build_typed_input_stream<T>(
+        in_device: &cpal::Device,
+        in_config: &StreamConfig,
+        in_mon_ring: Arc<Mutex<Vec<f32>>>,
+        in_peak_clone: Arc<Mutex<f32>>,
+        rec_buffer_clone: Arc<Mutex<Vec<f32>>>,
+        is_rec_clone: Arc<AtomicBool>,
+        sel_ch_clone: Arc<AtomicI32>,
+        input_gain: f32,
+    ) -> Result<Stream, String>
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let ch_usize = (in_config.channels as usize).max(1);
+        in_device
+            .build_input_stream(
+                in_config,
+                move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    let mut max_in_abs: f32 = 0.0;
+                    let sel_ch = sel_ch_clone.load(Ordering::Relaxed);
+                    let frame_count = data.len() / ch_usize;
+                    let mut processed = Vec::with_capacity(frame_count);
+
+                    for frame in data.chunks_exact(ch_usize) {
+                        let raw_sample: f32 = if sel_ch >= 0 && (sel_ch as usize) < frame.len() {
+                            frame[sel_ch as usize].to_sample::<f32>()
+                        } else if frame.len() >= 2 {
+                            (frame[0].to_sample::<f32>() + frame[1].to_sample::<f32>()) * 0.5
+                        } else {
+                            frame[0].to_sample::<f32>()
+                        };
+
+                        let mut s = raw_sample * input_gain;
+                        if s.is_nan() || s.is_infinite() {
+                            s = 0.0;
+                        } else if s > 1.0 || s < -1.0 {
+                            s = s.tanh();
+                        }
+                        if sel_ch < 0 && frame.len() > 2 {
+                            for ch_v in frame {
+                                let a = (ch_v.to_sample::<f32>() * input_gain).abs();
+                                if a > max_in_abs && !a.is_nan() {
+                                    max_in_abs = a;
+                                }
+                            }
+                        } else {
+                            let abs = s.abs();
+                            if abs > max_in_abs {
+                                max_in_abs = abs;
+                            }
+                        }
+                        processed.push(s);
+                    }
+
+                    if is_rec_clone.load(Ordering::Relaxed) {
+                        if let Ok(mut rec) = rec_buffer_clone.lock() {
+                            rec.extend(&processed);
+                        }
+                    }
+
+                    if let Ok(mut mon) = in_mon_ring.lock() {
+                        if mon.len() > 4096 {
+                            mon.clear();
+                        }
+                        mon.extend(&processed);
+                    }
+
+                    if let Ok(mut in_p) = in_peak_clone.lock() {
+                        *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
+                    }
+                },
+                |err| {
+                    eprintln!("[NativeAudioEngine] Erro no stream de entrada: {}", err);
+                },
+                None,
+            )
+            .map_err(|e| e.to_string())
+    }
+
     /// Lista todos os dispositivos de áudio físicos disponíveis (ASIO, WASAPI, CoreAudio, ALSA)
     pub fn get_available_devices() -> Vec<NativeDeviceInfo> {
         let mut list = Vec::new();
@@ -289,98 +453,104 @@ impl NativeAudioEngine {
 
         let out_device_name = out_device.name().unwrap_or_else(|_| "Saída Principal".to_string());
 
-        // 3. Configura Tamanho de Bloco Ultra-Baixo (128 ou 256) e Sample Rate
-        let sample_rate = SampleRate(settings.sample_rate);
-        let buffer_size = BufferSize::Fixed(settings.buffer_size);
+        // 3. Configura Tamanho de Bloco Ultra-Baixo (128 ou 256) e Sample Rate (com fallback para config padrão do driver ASIO)
+        let default_out_cfg = out_device.default_output_config().ok();
+        let default_out_sr = default_out_cfg.as_ref().map(|c| c.sample_rate()).unwrap_or(SampleRate(settings.sample_rate));
+        let default_out_ch = default_out_cfg.as_ref().map(|c| c.channels()).unwrap_or(2).clamp(1, 8);
+        let max_out_ch = out_device
+            .supported_output_configs()
+            .ok()
+            .and_then(|cfgs| cfgs.map(|c| c.channels()).max())
+            .unwrap_or(default_out_ch)
+            .clamp(1, 8);
 
-        // 4. Criação do Stream de Saída em Alta Fidelidade (Float 32-bit), com fallback para BufferSize::Default (ASIO)
+        let mut candidate_out_channels = vec![2u16];
+        if !candidate_out_channels.contains(&default_out_ch) { candidate_out_channels.push(default_out_ch); }
+        if !candidate_out_channels.contains(&max_out_ch) { candidate_out_channels.push(max_out_ch); }
+
+        let mut candidate_srs = vec![SampleRate(settings.sample_rate)];
+        if !candidate_srs.contains(&default_out_sr) { candidate_srs.push(default_out_sr); }
+        for fallback_sr in [SampleRate(48000), SampleRate(44100)] {
+            if !candidate_srs.contains(&fallback_sr) { candidate_srs.push(fallback_sr); }
+        }
+
+        let out_sample_format = default_out_cfg
+            .as_ref()
+            .map(|c| c.sample_format())
+            .unwrap_or(SampleFormat::F32);
+
+        let mut candidate_out_formats = vec![out_sample_format];
+        for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
+            if !candidate_out_formats.contains(&fmt) {
+                candidate_out_formats.push(fmt);
+            }
+        }
+
+        let buffer_size = BufferSize::Fixed(settings.buffer_size);
+        let mut active_sample_rate = SampleRate(settings.sample_rate);
+
+        // 4. Criação do Stream de Saída em Alta Fidelidade (F32 / I32 / I16 para ASIO e WASAPI)
         let mut built_out_stream: Option<Stream> = None;
         let mut last_out_err = String::new();
 
-        for out_buf_try in [buffer_size, BufferSize::Default] {
-            let out_config = StreamConfig {
-                channels: 2,
-                sample_rate,
-                buffer_size: out_buf_try,
-            };
+        'out_loop: for &out_fmt in &candidate_out_formats {
+          for &out_ch in &candidate_out_channels {
+            for &sr_try in &candidate_srs {
+              for out_buf_try in [buffer_size, BufferSize::Default] {
+                let out_config = StreamConfig {
+                    channels: out_ch,
+                    sample_rate: sr_try,
+                    buffer_size: out_buf_try,
+                };
+                self.direct_monitoring_flag.store(settings.direct_monitoring, Ordering::SeqCst);
 
-            let voices_clone = self.active_voices.clone();
-            let direct_mon_clone = self.direct_monitoring_flag.clone();
-            let mon_ring_clone = self.input_monitor_ring.clone();
-            let out_peak_clone = self.output_peak.clone();
-            let master_vol = settings.master_volume;
+                let res = match out_fmt {
+                    SampleFormat::I32 => Self::build_typed_output_stream::<i32>(
+                        &out_device,
+                        &out_config,
+                        self.active_voices.clone(),
+                        self.direct_monitoring_flag.clone(),
+                        self.input_monitor_ring.clone(),
+                        self.output_peak.clone(),
+                        settings.master_volume,
+                    ),
+                    SampleFormat::I16 => Self::build_typed_output_stream::<i16>(
+                        &out_device,
+                        &out_config,
+                        self.active_voices.clone(),
+                        self.direct_monitoring_flag.clone(),
+                        self.input_monitor_ring.clone(),
+                        self.output_peak.clone(),
+                        settings.master_volume,
+                    ),
+                    _ => Self::build_typed_output_stream::<f32>(
+                        &out_device,
+                        &out_config,
+                        self.active_voices.clone(),
+                        self.direct_monitoring_flag.clone(),
+                        self.input_monitor_ring.clone(),
+                        self.output_peak.clone(),
+                        settings.master_volume,
+                    ),
+                };
 
-            direct_mon_clone.store(settings.direct_monitoring, Ordering::SeqCst);
-
-            match out_device.build_output_stream(
-                &out_config,
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    let num_frames = data.len() / 2;
-                    let mut max_abs: f32 = 0.0;
-
-                    // Renderiza vozes polifônicas ativas de instrumentos nativos / VST
-                    let mut voices = match voices_clone.lock() {
-                        Ok(v) => v,
-                        Err(_) => return,
-                    };
-
-                    let mut mon_samples = Vec::new();
-                    if direct_mon_clone.load(Ordering::Relaxed) {
-                        if let Ok(mut ring) = mon_ring_clone.lock() {
-                            let take_count = num_frames.min(ring.len());
-                            mon_samples.extend(ring.drain(..take_count));
-                        }
+                match res {
+                    Ok(s) => {
+                        active_sample_rate = sr_try;
+                        built_out_stream = Some(s);
+                        println!(
+                            "[NativeAudioEngine] Saída iniciada: '{}' ({}ch @ {}Hz, {:?})",
+                            out_device_name, out_ch, sr_try.0, out_fmt
+                        );
+                        break 'out_loop;
                     }
-
-                    for frame_idx in 0..num_frames {
-                        let mut synth_sample = 0.0f32;
-                        for voice in voices.iter_mut() {
-                            synth_sample += voice.render_sample();
-                        }
-
-                        // Se direct monitoring estiver ativo, soma o microfone/instrumento físico direto na saída
-                        let in_monitor = if frame_idx < mon_samples.len() { mon_samples[frame_idx] } else { 0.0 };
-
-                        let mut mixed = (synth_sample + in_monitor) * master_vol;
-
-                        // Proteção de normalização 32-bit float anti-clipping
-                        if mixed.is_nan() || mixed.is_infinite() {
-                            mixed = 0.0;
-                        } else if mixed > 1.0 || mixed < -1.0 {
-                            mixed = mixed.tanh();
-                        }
-
-                        let abs = mixed.abs();
-                        if abs > max_abs {
-                            max_abs = abs;
-                        }
-
-                        // Grava em canais estéreo L e R
-                        data[frame_idx * 2] = mixed;
-                        data[frame_idx * 2 + 1] = mixed;
+                    Err(e) => {
+                        last_out_err = format!("Falha ao construir stream de saída ({:?}, {:?}): {}", out_config, out_fmt, e);
                     }
-
-                    // Remove vozes que já silenciaram completamente
-                    voices.retain(|v| v.is_active);
-
-                    // Atualiza pico de saída em dBFS
-                    if let Ok(mut peak_lock) = out_peak_clone.lock() {
-                        *peak_lock = if max_abs > 1e-6 { 20.0 * max_abs.log10() } else { -96.0 };
-                    }
-                },
-                |err| {
-                    eprintln!("[NativeAudioEngine] Erro no stream de saída: {}", err);
-                },
-                None,
-            ) {
-                Ok(s) => {
-                    built_out_stream = Some(s);
-                    break;
                 }
-                Err(e) => {
-                    last_out_err = format!("Falha ao construir stream de saída ({:?}): {}", out_config, e);
-                }
+              }
             }
+          }
         }
 
         let out_stream = built_out_stream.ok_or(last_out_err)?;
@@ -402,6 +572,18 @@ impl NativeAudioEngine {
         if let Some(in_device) = in_device_res {
             active_in_str = in_device.name().unwrap_or_else(|_| "Entrada Principal".to_string());
 
+            let default_in_cfg = in_device.default_input_config().ok();
+            let in_sample_format = default_in_cfg
+                .as_ref()
+                .map(|c| c.sample_format())
+                .unwrap_or(SampleFormat::F32);
+            let mut candidate_in_formats = vec![in_sample_format];
+            for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
+                if !candidate_in_formats.contains(&fmt) {
+                    candidate_in_formats.push(fmt);
+                }
+            }
+
             let max_supported_ch = in_device
                 .supported_input_configs()
                 .ok()
@@ -413,89 +595,57 @@ impl NativeAudioEngine {
             if !candidate_channels.contains(&2) { candidate_channels.push(2); }
             if !candidate_channels.contains(&1) { candidate_channels.push(1); }
 
-            'in_loop: for ch_count in candidate_channels {
-              for buf_try in [buffer_size, BufferSize::Default] {
-                let in_config = StreamConfig {
-                    channels: ch_count,
-                    sample_rate,
-                    buffer_size: buf_try,
-                };
+            'in_loop: for &in_fmt in &candidate_in_formats {
+              for &ch_count in &candidate_channels {
+                for buf_try in [buffer_size, BufferSize::Default] {
+                  let in_config = StreamConfig {
+                      channels: ch_count,
+                      sample_rate: active_sample_rate,
+                      buffer_size: buf_try,
+                  };
 
-                let in_mon_ring = self.input_monitor_ring.clone();
-                let in_peak_clone = self.input_peak.clone();
-                let rec_buffer_clone = self.recorded_input_buffer.clone();
-                let is_rec_clone = self.is_recording_flag.clone();
-                let sel_ch_clone = self.selected_input_channel.clone();
-                let input_gain = settings.input_gain;
-                let ch_usize = ch_count as usize;
+                  let res = match in_fmt {
+                      SampleFormat::I32 => Self::build_typed_input_stream::<i32>(
+                          &in_device,
+                          &in_config,
+                          self.input_monitor_ring.clone(),
+                          self.input_peak.clone(),
+                          self.recorded_input_buffer.clone(),
+                          self.is_recording_flag.clone(),
+                          self.selected_input_channel.clone(),
+                          settings.input_gain,
+                      ),
+                      SampleFormat::I16 => Self::build_typed_input_stream::<i16>(
+                          &in_device,
+                          &in_config,
+                          self.input_monitor_ring.clone(),
+                          self.input_peak.clone(),
+                          self.recorded_input_buffer.clone(),
+                          self.is_recording_flag.clone(),
+                          self.selected_input_channel.clone(),
+                          settings.input_gain,
+                      ),
+                      _ => Self::build_typed_input_stream::<f32>(
+                          &in_device,
+                          &in_config,
+                          self.input_monitor_ring.clone(),
+                          self.input_peak.clone(),
+                          self.recorded_input_buffer.clone(),
+                          self.is_recording_flag.clone(),
+                          self.selected_input_channel.clone(),
+                          settings.input_gain,
+                      ),
+                  };
 
-                if let Ok(in_stream) = in_device.build_input_stream(
-                    &in_config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        let mut max_in_abs: f32 = 0.0;
-                        let sel_ch = sel_ch_clone.load(Ordering::Relaxed);
-                        let frame_count = data.len() / ch_usize.max(1);
-                        let mut processed = Vec::with_capacity(frame_count);
-
-                        for frame in data.chunks_exact(ch_usize.max(1)) {
-                            let raw_sample = if sel_ch >= 0 && (sel_ch as usize) < frame.len() {
-                                frame[sel_ch as usize]
-                            } else if frame.len() >= 2 {
-                                (frame[0] + frame[1]) * 0.5
-                            } else {
-                                frame[0]
-                            };
-
-                            let mut s = raw_sample * input_gain;
-                            if s.is_nan() || s.is_infinite() {
-                                s = 0.0;
-                            } else if s > 1.0 || s < -1.0 {
-                                s = s.tanh();
-                            }
-                            if sel_ch < 0 && frame.len() > 2 {
-                                for &ch_v in frame {
-                                    let a = (ch_v * input_gain).abs();
-                                    if a > max_in_abs && !a.is_nan() {
-                                        max_in_abs = a;
-                                    }
-                                }
-                            } else {
-                                let abs = s.abs();
-                                if abs > max_in_abs {
-                                    max_in_abs = abs;
-                                }
-                            }
-                            processed.push(s);
-                        }
-
-                        // Se estiver gravando, alimenta o buffer mono de gravação no canal selecionado
-                        if is_rec_clone.load(Ordering::Relaxed) {
-                            if let Ok(mut rec) = rec_buffer_clone.lock() {
-                                rec.extend(&processed);
-                            }
-                        }
-
-                        // Alimenta o buffer de monitoramento direto em tempo real
-                        if let Ok(mut mon) = in_mon_ring.lock() {
-                            if mon.len() > 4096 {
-                                mon.clear();
-                            }
-                            mon.extend(&processed);
-                        }
-
-                        if let Ok(mut in_p) = in_peak_clone.lock() {
-                            *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
-                        }
-                    },
-                    |err| {
-                        eprintln!("[NativeAudioEngine] Erro no stream de entrada: {}", err);
-                    },
-                    None,
-                ) {
-                    let _ = in_stream.play();
-                    self.input_stream = Some(SendStream(in_stream));
-                    println!("[NativeAudioEngine] Entrada iniciada: '{}' ({} canais físicos)", active_in_str, ch_count);
-                    break 'in_loop;
+                  if let Ok(in_stream) = res {
+                      let _ = in_stream.play();
+                      self.input_stream = Some(SendStream(in_stream));
+                      println!(
+                          "[NativeAudioEngine] Entrada iniciada: '{}' ({} canais físicos @ {}Hz, {:?})",
+                          active_in_str, ch_count, active_sample_rate.0, in_fmt
+                      );
+                      break 'in_loop;
+                  }
                 }
               }
             }
