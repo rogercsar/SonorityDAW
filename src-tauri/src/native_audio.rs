@@ -495,14 +495,23 @@ impl NativeAudioEngine {
 
         let host_name = host.id().name().to_string();
 
-        // 2. Dispositivo de Saída (prioriza driver ASIO de hardware dedicado como UMC ASIO antes do ASIO4ALL)
+        // 2. Dispositivo de Saída (ignora ASIO4ALL/FlexASIO se houver driver ASIO dedicado de hardware como UMC ASIO)
         let out_device = if let Some(ref dev_name) = settings.output_device_name {
-            host.output_devices()
-                .ok()
-                .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false)))
-                .or_else(|| Self::find_preferred_hardware_device(&host, false, Some(dev_name)))
-                .or_else(|| host.default_output_device())
-                .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
+            let nl = dev_name.to_lowercase();
+            let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
+            if is_generic {
+                Self::find_preferred_hardware_device(&host, false, None)
+                    .or_else(|| host.output_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))))
+                    .or_else(|| host.default_output_device())
+                    .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
+            } else {
+                host.output_devices()
+                    .ok()
+                    .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false)))
+                    .or_else(|| Self::find_preferred_hardware_device(&host, false, Some(dev_name)))
+                    .or_else(|| host.default_output_device())
+                    .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
+            }
         } else {
             Self::find_preferred_hardware_device(&host, false, None)
                 .or_else(|| host.default_output_device())
@@ -617,11 +626,19 @@ impl NativeAudioEngine {
 
         // 5. Stream de Entrada de Áudio (Microfone / Placa de som dedicada)
         let in_device_res = if let Some(ref in_name) = settings.input_device_name {
-            host.input_devices()
-                .ok()
-                .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
-                .or_else(|| Self::find_preferred_hardware_device(&host, true, Some(in_name)))
-                .or_else(|| host.default_input_device())
+            let nl = in_name.to_lowercase();
+            let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
+            if is_generic {
+                Self::find_preferred_hardware_device(&host, true, None)
+                    .or_else(|| host.input_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false))))
+                    .or_else(|| host.default_input_device())
+            } else {
+                host.input_devices()
+                    .ok()
+                    .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
+                    .or_else(|| Self::find_preferred_hardware_device(&host, true, Some(in_name)))
+                    .or_else(|| host.default_input_device())
+            }
         } else {
             Self::find_preferred_hardware_device(&host, true, None)
                 .or_else(|| host.default_input_device())

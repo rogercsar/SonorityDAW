@@ -245,8 +245,14 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         devs.find((d) => isPreferredHardware(d) && d.max_input_channels > 0) ||
         devs.find((d) => d.is_default_input) ||
         devs[0];
-      setSelectedNativeOut((prev) => prev || defaultOut?.name || '');
-      setSelectedNativeIn((prev) => prev || defaultIn?.name || '');
+      const hwAsio = devs.find((d) => isPreferredHardware(d) && d.max_input_channels >= 4);
+      const isGenericName = (val?: string) => {
+        if (!val) return true;
+        const l = val.toLowerCase();
+        return l.includes('asio4all') || l.includes('flexasio');
+      };
+      setSelectedNativeOut((prev) => (hwAsio && isGenericName(prev) ? hwAsio.name : prev || defaultOut?.name || ''));
+      setSelectedNativeIn((prev) => (hwAsio && isGenericName(prev) ? hwAsio.name : prev || defaultIn?.name || ''));
     });
 
     // 3. Obtém status atual do motor nativo apenas como fallback caso não haja preferências salvas

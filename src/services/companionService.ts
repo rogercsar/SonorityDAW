@@ -592,16 +592,6 @@ class CompanionService {
 
     if (this.daemonAvailable) {
       try {
-        this.sendWsMessage({
-          type: 'configure_driver',
-          host_api: settings.host_api,
-          output_device_name: settings.output_device_name,
-          input_device_name: settings.input_device_name,
-          sample_rate: settings.sample_rate,
-          buffer_size: settings.buffer_size,
-          direct_monitoring: settings.direct_monitoring,
-        });
-
         const res = await fetch(`${LOCAL_BRIDGE_URL}/api/native/start`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -613,7 +603,16 @@ class CompanionService {
           return status;
         }
       } catch {
-        // fallback
+        // fallback via WebSocket
+        this.sendWsMessage({
+          type: 'configure_driver',
+          host_api: settings.host_api,
+          output_device_name: settings.output_device_name,
+          input_device_name: settings.input_device_name,
+          sample_rate: settings.sample_rate,
+          buffer_size: settings.buffer_size,
+          direct_monitoring: settings.direct_monitoring,
+        });
       }
     }
 
