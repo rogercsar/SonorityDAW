@@ -154,98 +154,128 @@ async fn handle_connection(stream: TcpStream) {
         let _ = write.send(Message::Text(json)).await;
     }
 
-    // 2. Loop de leitura de comandos enviados pela DAW
-    while let Some(msg) = read.next().await {
-        match msg {
-            Ok(Message::Text(text)) => {
-                if let Ok(cmd) = serde_json::from_str::<WebDawMessage>(&text) {
-                    let maybe_reply_json = {
-                        let mut engine = get_native_audio_engine().lock().unwrap();
-                        match cmd {
-                            WebDawMessage::NoteOn { note, velocity, .. } => {
-                                engine.trigger_midi_note_on(note, velocity);
-                                None
-                            }
-                            WebDawMessage::NoteOff { note, .. } => {
-                                engine.trigger_midi_note_off(note);
-                                None
-                            }
-                            WebDawMessage::PitchBend { .. } => {
-                                // Aplicado na afinação dos osciladores nativos
-                                None
-                            }
-                            WebDawMessage::Panic => {
-                                engine.panic();
-                                None
-                            }
-                            WebDawMessage::SetDirectMonitoring { enabled } => {
-                                engine.set_direct_monitoring(enabled);
-                                None
-                            }
-                            WebDawMessage::ConfigureDriver {
-                                host_api,
-                                output_device_name,
-                                input_device_name,
-                                sample_rate,
-                                buffer_size,
-                                direct_monitoring,
-                            } => {
-                                let settings = NativeAudioSettings {
-                                    host_api,
-                                    output_device_name,
-                                    input_device_name,
-                                    sample_rate: sample_rate.unwrap_or(48000),
-                                    buffer_size: buffer_size.unwrap_or(128),
-                                    direct_monitoring: direct_monitoring.unwrap_or(false),
-                                    input_gain: 1.0,
-                                    master_volume: 1.0,
-                                };
-                                let _ = engine.start(settings);
-                                None
-                            }
-                            WebDawMessage::GetStatus => {
-                                let status = engine.get_status();
-                                let resp = NativeDaemonMessage::Status {
-                                    is_running: status.is_running,
-                                    active_host: status.active_host,
-                                    active_output_device: status.active_output_device,
-                                    active_input_device: status.active_input_device,
-                                    sample_rate: status.sample_rate,
-                                    buffer_size: status.buffer_size,
-                                    latency_ms: status.latency_ms,
-                                    output_peak_db: status.output_peak_db,
-                                    input_peak_db: status.input_peak_db,
-                                    direct_monitoring: status.direct_monitoring,
-                                };
-                                serde_json::to_string(&resp).ok()
-                            }
-                            WebDawMessage::SetInputChannel { input_channel, channel } => {
-                                engine.set_input_channel(input_channel.or(channel));
-                                None
-                            }
-                            WebDawMessage::StartRecording { input_channel, channel } => {
-                                engine.start_recording(input_channel.or(channel));
-                                None
-                            }
-                            WebDawMessage::StopRecording => {
-                                let recorded_samples = engine.stop_recording();
-                                let resp = NativeDaemonMessage::RecordingFinished {
-                                    samples_count: recorded_samples.len(),
-                                    audio_data: recorded_samples,
-                                };
-                                serde_json::to_string(&resp).ok()
-                            }
-                        }
-                    };
+    // 2. Loop concorrente: recebe comandos da DAW e envia telemetria Meter (~30fps)
+    let mut meter_interval = tokio::time::interval(std::time::Duration::from_millis(33));
+    meter_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-                    if let Some(json) = maybe_reply_json {
-                        let _ = write.send(Message::Text(json)).await;
+    loop {
+        tokio::select! {
+            _ = meter_interval.tick() => {
+                let meter_json = {
+                    if let Ok(engine) = get_native_audio_engine().try_lock() {
+                        let status = engine.get_status();
+                        if status.is_running {
+                            let resp = NativeDaemonMessage::Meter {
+                                output_peak_db: status.output_peak_db,
+                                input_peak_db: status.input_peak_db,
+                            };
+                            serde_json::to_string(&resp).ok()
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(json) = meter_json {
+                    if write.send(Message::Text(json)).await.is_err() {
+                        break;
                     }
                 }
             }
-            Ok(Message::Close(_)) => break,
-            Err(_) => break,
-            _ => {}
+            maybe_msg = read.next() => {
+                let Some(msg) = maybe_msg else { break; };
+                match msg {
+                    Ok(Message::Text(text)) => {
+                        if let Ok(cmd) = serde_json::from_str::<WebDawMessage>(&text) {
+                            let maybe_reply_json = {
+                                let mut engine = get_native_audio_engine().lock().unwrap();
+                                match cmd {
+                                    WebDawMessage::NoteOn { note, velocity, .. } => {
+                                        engine.trigger_midi_note_on(note, velocity);
+                                        None
+                                    }
+                                    WebDawMessage::NoteOff { note, .. } => {
+                                        engine.trigger_midi_note_off(note);
+                                        None
+                                    }
+                                    WebDawMessage::PitchBend { .. } => None,
+                                    WebDawMessage::Panic => {
+                                        engine.panic();
+                                        None
+                                    }
+                                    WebDawMessage::SetDirectMonitoring { enabled } => {
+                                        engine.set_direct_monitoring(enabled);
+                                        None
+                                    }
+                                    WebDawMessage::ConfigureDriver {
+                                        host_api,
+                                        output_device_name,
+                                        input_device_name,
+                                        sample_rate,
+                                        buffer_size,
+                                        direct_monitoring,
+                                    } => {
+                                        let settings = NativeAudioSettings {
+                                            host_api,
+                                            output_device_name,
+                                            input_device_name,
+                                            sample_rate: sample_rate.unwrap_or(48000),
+                                            buffer_size: buffer_size.unwrap_or(128),
+                                            direct_monitoring: direct_monitoring.unwrap_or(false),
+                                            input_gain: 1.0,
+                                            master_volume: 1.0,
+                                        };
+                                        let _ = engine.start(settings);
+                                        None
+                                    }
+                                    WebDawMessage::GetStatus => {
+                                        let status = engine.get_status();
+                                        let resp = NativeDaemonMessage::Status {
+                                            is_running: status.is_running,
+                                            active_host: status.active_host,
+                                            active_output_device: status.active_output_device,
+                                            active_input_device: status.active_input_device,
+                                            sample_rate: status.sample_rate,
+                                            buffer_size: status.buffer_size,
+                                            latency_ms: status.latency_ms,
+                                            output_peak_db: status.output_peak_db,
+                                            input_peak_db: status.input_peak_db,
+                                            direct_monitoring: status.direct_monitoring,
+                                        };
+                                        serde_json::to_string(&resp).ok()
+                                    }
+                                    WebDawMessage::SetInputChannel { input_channel, channel } => {
+                                        engine.set_input_channel(input_channel.or(channel));
+                                        None
+                                    }
+                                    WebDawMessage::StartRecording { input_channel, channel } => {
+                                        engine.start_recording(input_channel.or(channel));
+                                        None
+                                    }
+                                    WebDawMessage::StopRecording => {
+                                        let recorded_samples = engine.stop_recording();
+                                        let resp = NativeDaemonMessage::RecordingFinished {
+                                            samples_count: recorded_samples.len(),
+                                            audio_data: recorded_samples,
+                                        };
+                                        serde_json::to_string(&resp).ok()
+                                    }
+                                }
+                            };
+
+                            if let Some(json) = maybe_reply_json {
+                                if write.send(Message::Text(json)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Ok(Message::Close(_)) => break,
+                    Err(_) => break,
+                    _ => {}
+                }
+            }
         }
     }
 
