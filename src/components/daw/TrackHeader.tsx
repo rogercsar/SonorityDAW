@@ -383,9 +383,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     };
   }, [refreshDevices]);
 
-  // Monitoramento de microfone/interface física apenas quando a faixa estiver armada (REC) ou com Monitor ativo
+  // Monitoramento de microfone/interface física apenas quando a faixa não for FX Bus e estiver armada (REC) ou com Monitor ativo
   useEffect(() => {
-    const isListening = Boolean(track.isArmed || track.isMonitoring);
+    const isListening = track.trackRole !== 'fx-bus' && Boolean(track.isArmed || track.isMonitoring);
 
     if (!isListening) {
       audioEngine.setTrackInputMonitor(track.id, null);
@@ -731,41 +731,43 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
               height: 24,
             }}
           >
-            {/* Record Arm Button ◎ */}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                audioEngine.resumeContext().catch(() => {});
-                onUpdateTrack({ ...track, isArmed: !track.isArmed });
-              }}
-              title={track.isArmed ? 'Gravação Armada (Clique para desarmar)' : 'Armar Gravação'}
-              className="flex items-center justify-center rounded-full cursor-pointer transition-all flex-shrink-0"
-              style={{
-                width: 16,
-                height: 16,
-                background: track.isArmed ? '#dc2626' : '#222328',
-                border: `1.5px solid ${track.isArmed ? '#ef4444' : '#52525b'}`,
-                boxShadow: track.isArmed ? '0 0 6px rgba(220,38,38,0.7)' : 'none',
-              }}
-            >
-              <div
-                className="rounded-full flex items-center justify-center"
+            {/* Record Arm Button ◎ (omitido em Canais de Efeitos FX Bus) */}
+            {track.trackRole !== 'fx-bus' && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  audioEngine.resumeContext().catch(() => {});
+                  onUpdateTrack({ ...track, isArmed: !track.isArmed });
+                }}
+                title={track.isArmed ? 'Gravação Armada (Clique para desarmar)' : 'Armar Gravação'}
+                className="flex items-center justify-center rounded-full cursor-pointer transition-all flex-shrink-0"
                 style={{
-                  width: 9,
-                  height: 9,
-                  border: `1.5px solid ${track.isArmed ? '#ffffff' : '#888888'}`,
+                  width: 16,
+                  height: 16,
+                  background: track.isArmed ? '#dc2626' : '#222328',
+                  border: `1.5px solid ${track.isArmed ? '#ef4444' : '#52525b'}`,
+                  boxShadow: track.isArmed ? '0 0 6px rgba(220,38,38,0.7)' : 'none',
                 }}
               >
                 <div
-                  className="rounded-full"
+                  className="rounded-full flex items-center justify-center"
                   style={{
-                    width: 3.5,
-                    height: 3.5,
-                    background: track.isArmed ? '#ffffff' : '#888888',
+                    width: 9,
+                    height: 9,
+                    border: `1.5px solid ${track.isArmed ? '#ffffff' : '#888888'}`,
                   }}
-                />
-              </div>
-            </button>
+                >
+                  <div
+                    className="rounded-full"
+                    style={{
+                      width: 3.5,
+                      height: 3.5,
+                      background: track.isArmed ? '#ffffff' : '#888888',
+                    }}
+                  />
+                </div>
+              </button>
+            )}
 
 
 
@@ -906,9 +908,26 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
           </div>
         </div>
 
-        {/* ROW 2: Audio Input Selector + Input Monitor */}
+        {/* ROW 2: Audio Input Selector + Input Monitor (oculto em FX Bus) */}
         <div className="flex items-center gap-1.5 flex-shrink-0 min-w-0 relative z-30 pointer-events-auto" style={{ height: 18 }}>
-          <div className="flex-1 min-w-0 flex items-center gap-1">
+          {track.trackRole === 'fx-bus' ? (
+            <div
+              className="flex-1 min-w-0 flex items-center justify-between px-2 rounded-xs"
+              style={{
+                height: 18,
+                background: '#0d261f',
+                border: '1px solid #10b98155',
+              }}
+            >
+              <span className="text-[8px] font-mono font-bold uppercase tracking-wider text-emerald-300 truncate">
+                FX BUS · Retorno Auxiliar (Sem entrada física)
+              </span>
+              <span className="text-[7.5px] font-mono text-emerald-400/80 flex-shrink-0 ml-1">
+                AUX
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1 min-w-0 flex items-center gap-1">
               <div
                 className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
                 style={{
@@ -1059,6 +1078,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 <Volume2 className={`w-2.5 h-2.5 ${track.isMonitoring ? 'text-white' : 'text-zinc-400'}`} />
               </button>
           </div>
+          )}
         </div>
 
         {showSoundProperties && createPortal(

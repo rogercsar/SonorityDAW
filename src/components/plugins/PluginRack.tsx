@@ -376,55 +376,61 @@ export const PluginRack: React.FC<PluginRackProps> = ({
             );
           }
 
-          if (!isFxBus && !isMaster && fxBuses.length > 0 && onUpdateTrack) {
+          if (!isFxBus && !isMaster && onUpdateTrack) {
+            const primarySend = track.fxSends?.find((s) => fxBuses.some((b) => b.id === s.targetTrackId) && s.amount > 0);
             return (
-              <div className="px-5 py-2 border-b border-zinc-800/80 bg-zinc-900/40 flex flex-wrap items-center gap-2 flex-shrink-0">
-                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-zinc-400 flex items-center gap-1.5 mr-1">
+              <div className="px-5 py-2 border-b border-zinc-800/80 bg-zinc-900/40 flex flex-wrap items-center gap-2.5 flex-shrink-0">
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-zinc-400 flex items-center gap-1.5">
                   <Sparkles className="w-3 h-3 text-emerald-400" />
-                  Enviar para FX Bus:
+                  Canal de Efeitos (FX Bus):
                 </span>
-                {fxBuses.map((bus) => {
-                  const sendEntry = track.fxSends?.find((s) => s.targetTrackId === bus.id);
-                  const isLinked = Boolean(sendEntry && sendEntry.amount > 0);
-                  return (
-                    <div key={bus.id} className="flex items-center gap-1.5 bg-zinc-950/70 border border-zinc-800 rounded-md px-2 py-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const existing = track.fxSends || [];
-                          const nextSends = isLinked
-                            ? existing.filter((s) => s.targetTrackId !== bus.id)
-                            : [...existing.filter((s) => s.targetTrackId !== bus.id), { targetTrackId: bus.id, amount: 0.5 }];
-                          onUpdateTrack({ ...track, fxSends: nextSends });
-                        }}
-                        className={`text-[11px] font-medium cursor-pointer flex items-center gap-1.5 ${
-                          isLinked ? 'text-emerald-300' : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bus.color }} />
-                        <span>{bus.name}</span>
-                      </button>
-                      {isLinked && (
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={Math.round((sendEntry?.amount ?? 0.5) * 100)}
-                          onChange={(e) => {
-                            const amt = Number(e.target.value) / 100;
-                            const existing = track.fxSends || [];
-                            const nextSends = existing.map((s) =>
-                              s.targetTrackId === bus.id ? { ...s, amount: amt } : s
-                            );
-                            onUpdateTrack({ ...track, fxSends: nextSends });
-                          }}
-                          className="w-16 h-1 accent-emerald-500 cursor-pointer"
-                          title={`Nível de envio para ${bus.name}: ${Math.round((sendEntry?.amount ?? 0.5) * 100)}%`}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                <select
+                  value={primarySend?.targetTrackId || ''}
+                  onChange={(e) => {
+                    const chosenId = e.target.value;
+                    if (!chosenId) {
+                      onUpdateTrack({ ...track, fxSends: [] });
+                    } else {
+                      const existing = (track.fxSends || []).filter((s) => s.targetTrackId !== chosenId);
+                      onUpdateTrack({
+                        ...track,
+                        fxSends: [{ targetTrackId: chosenId, amount: primarySend?.amount ?? 0.5 }, ...existing],
+                      });
+                    }
+                  }}
+                  className="bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 rounded-md px-2.5 py-1 cursor-pointer focus:outline-none focus:border-emerald-500/60"
+                >
+                  <option value="">
+                    {fxBuses.length === 0 ? 'Nenhum Canal de Efeitos criado (crie em + Nova Faixa)' : 'Nenhum (Somente efeitos deste canal)'}
+                  </option>
+                  {fxBuses.map((bus) => (
+                    <option key={bus.id} value={bus.id}>
+                      {bus.name}
+                    </option>
+                  ))}
+                </select>
+                {primarySend && (
+                  <div className="flex items-center gap-2 bg-zinc-950/70 border border-zinc-800 rounded-md px-2.5 py-1">
+                    <span className="text-[10px] font-mono text-zinc-400">Envio:</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((primarySend.amount ?? 0.5) * 100)}
+                      onChange={(e) => {
+                        const amt = Number(e.target.value) / 100;
+                        const nextSends = (track.fxSends || []).map((s) =>
+                          s.targetTrackId === primarySend.targetTrackId ? { ...s, amount: amt } : s
+                        );
+                        onUpdateTrack({ ...track, fxSends: nextSends });
+                      }}
+                      className="w-20 h-1 accent-emerald-500 cursor-pointer"
+                    />
+                    <span className="text-[10px] font-mono font-bold text-emerald-300 w-8 text-right">
+                      {Math.round((primarySend.amount ?? 0.5) * 100)}%
+                    </span>
+                  </div>
+                )}
               </div>
             );
           }
