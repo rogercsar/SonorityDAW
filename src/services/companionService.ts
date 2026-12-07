@@ -37,6 +37,7 @@ class CompanionService {
   private pendingInputChannel: number | null = null;
   private pendingDirectMonitoring: boolean | null = null;
   private recordingResolve: ((data: number[]) => void) | null = null;
+  private recordingChannelsResolve: ((result: { mono: number[]; channels: number[][] }) => void) | null = null;
 
   private isTauriAvailable(): boolean {
     return typeof window !== 'undefined' && !!window.__TAURI__?.invoke;
@@ -467,6 +468,13 @@ class CompanionService {
               this.recordingResolve(msg.audio_data || []);
               this.recordingResolve = null;
             }
+            if (this.recordingChannelsResolve) {
+              this.recordingChannelsResolve({
+                mono: msg.audio_data || [],
+                channels: Array.isArray(msg.channels) ? msg.channels : [],
+              });
+              this.recordingChannelsResolve = null;
+            }
           }
           this.wsSubscribers.forEach((cb) => {
             try {
@@ -873,6 +881,35 @@ class CompanionService {
       });
     }
     return [];
+  }
+
+  /**
+   * Conclui a gravação física e retorna todos os canais gravados separadamente
+   */
+  async stopNativeRecordingMultichannel(): Promise<{ mono: number[]; channels: number[][] }> {
+    if (this.isTauriAvailable()) {
+      try {
+        const channels = await window.__TAURI__!.invoke<number[][]>('stop_native_recording_multichannel');
+        return { mono: channels[0] || [], channels: Array.isArray(channels) ? channels : [] };
+      } catch (err) {
+        console.warn('Erro ao finalizar gravação nativa multicanal:', err);
+        const mono = await this.stopNativeRecording();
+        return { mono, channels: [] };
+      }
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return new Promise<{ mono: number[]; channels: number[][] }>((resolve) => {
+        this.recordingChannelsResolve = resolve;
+        this.sendWsMessage({ type: 'stop_recording' });
+        setTimeout(() => {
+          if (this.recordingChannelsResolve) {
+            this.recordingChannelsResolve({ mono: [], channels: [] });
+            this.recordingChannelsResolve = null;
+          }
+        }, 4000);
+      });
+    }
+    return { mono: [], channels: [] };
   }
 
   /**

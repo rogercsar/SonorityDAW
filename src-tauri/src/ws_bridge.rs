@@ -83,6 +83,7 @@ pub enum NativeDaemonMessage {
         latency_ms: f32,
         output_peak_db: f32,
         input_peak_db: f32,
+        channel_peaks: Vec<f32>,
         direct_monitoring: bool,
     },
 
@@ -90,12 +91,15 @@ pub enum NativeDaemonMessage {
     Meter {
         output_peak_db: f32,
         input_peak_db: f32,
+        channel_peaks: Vec<f32>,
     },
 
     #[serde(rename = "recording_finished")]
     RecordingFinished {
         samples_count: usize,
         audio_data: Vec<f32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        channels: Option<Vec<Vec<f32>>>,
     },
 
     #[serde(rename = "error")]
@@ -146,6 +150,7 @@ async fn handle_connection(stream: TcpStream) {
             latency_ms: status.latency_ms,
             output_peak_db: status.output_peak_db,
             input_peak_db: status.input_peak_db,
+            channel_peaks: status.channel_peaks,
             direct_monitoring: status.direct_monitoring,
         };
         serde_json::to_string(&msg).ok()
@@ -168,6 +173,7 @@ async fn handle_connection(stream: TcpStream) {
                             let resp = NativeDaemonMessage::Meter {
                                 output_peak_db: status.output_peak_db,
                                 input_peak_db: status.input_peak_db,
+                                channel_peaks: status.channel_peaks,
                             };
                             serde_json::to_string(&resp).ok()
                         } else {
@@ -241,6 +247,7 @@ async fn handle_connection(stream: TcpStream) {
                                             latency_ms: status.latency_ms,
                                             output_peak_db: status.output_peak_db,
                                             input_peak_db: status.input_peak_db,
+                                            channel_peaks: status.channel_peaks,
                                             direct_monitoring: status.direct_monitoring,
                                         };
                                         serde_json::to_string(&resp).ok()
@@ -254,10 +261,12 @@ async fn handle_connection(stream: TcpStream) {
                                         None
                                     }
                                     WebDawMessage::StopRecording => {
-                                        let recorded_samples = engine.stop_recording();
+                                        let channels_data = engine.stop_recording_multichannel();
+                                        let recorded_samples = channels_data.first().cloned().unwrap_or_default();
                                         let resp = NativeDaemonMessage::RecordingFinished {
                                             samples_count: recorded_samples.len(),
                                             audio_data: recorded_samples,
+                                            channels: Some(channels_data),
                                         };
                                         serde_json::to_string(&resp).ok()
                                     }

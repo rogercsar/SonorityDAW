@@ -158,9 +158,11 @@ export interface NativeWsMessage {
   latency_ms?: number;
   output_peak_db?: number;
   input_peak_db?: number;
+  channel_peaks?: number[];
   direct_monitoring?: boolean;
   samples_count?: number;
   audio_data?: number[];
+  channels?: number[][];
   message?: string;
 }
 

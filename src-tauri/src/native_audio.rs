@@ -80,6 +80,7 @@ pub struct NativeEngineStatus {
     pub latency_ms: f32,
     pub output_peak_db: f32,
     pub input_peak_db: f32,
+    pub channel_peaks: Vec<f32>,
     pub direct_monitoring: bool,
 }
 
@@ -197,11 +198,13 @@ pub struct NativeAudioEngine {
     active_voices: Arc<Mutex<Vec<NativeMidiVoice>>>,
     input_monitor_ring: Arc<LockFreeMonitorRing>,
     recorded_input_buffer: Arc<Mutex<Vec<f32>>>,
+    recorded_channel_buffers: Arc<Mutex<Vec<Vec<f32>>>>,
     direct_monitoring_flag: Arc<AtomicBool>,
     is_recording_flag: Arc<AtomicBool>,
     selected_input_channel: Arc<AtomicI32>,
     output_peak: Arc<Mutex<f32>>,
     input_peak: Arc<Mutex<f32>>,
+    channel_peaks: Arc<Mutex<[f32; 8]>>,
     active_host_name: String,
     active_out_name: String,
     active_in_name: String,
@@ -216,11 +219,13 @@ impl NativeAudioEngine {
             active_voices: Arc::new(Mutex::new(Vec::with_capacity(32))),
             input_monitor_ring: Arc::new(LockFreeMonitorRing::new()),
             recorded_input_buffer: Arc::new(Mutex::new(Vec::with_capacity(48000 * 10))),
+            recorded_channel_buffers: Arc::new(Mutex::new(vec![Vec::with_capacity(48000 * 10); 8])),
             direct_monitoring_flag: Arc::new(AtomicBool::new(false)),
             is_recording_flag: Arc::new(AtomicBool::new(false)),
             selected_input_channel: Arc::new(AtomicI32::new(-1)),
             output_peak: Arc::new(Mutex::new(-96.0)),
             input_peak: Arc::new(Mutex::new(-96.0)),
+            channel_peaks: Arc::new(Mutex::new([-96.0; 8])),
             active_host_name: "Inativo".to_string(),
             active_out_name: "Nenhum".to_string(),
             active_in_name: "Nenhum".to_string(),
@@ -318,7 +323,9 @@ impl NativeAudioEngine {
         in_mon_ring: Arc<LockFreeMonitorRing>,
         direct_mon_clone: Arc<AtomicBool>,
         in_peak_clone: Arc<Mutex<f32>>,
+        ch_peaks_clone: Arc<Mutex<[f32; 8]>>,
         rec_buffer_clone: Arc<Mutex<Vec<f32>>>,
+        rec_channels_clone: Arc<Mutex<Vec<Vec<f32>>>>,
         is_rec_clone: Arc<AtomicBool>,
         sel_ch_clone: Arc<AtomicI32>,
         input_gain: f32,
@@ -333,16 +340,36 @@ impl NativeAudioEngine {
                 in_config,
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
                     let mut max_in_abs: f32 = 0.0;
+                    let mut ch_max_abs = [0.0f32; 8];
                     let sel_ch = sel_ch_clone.load(Ordering::Relaxed);
                     let direct_mon = direct_mon_clone.load(Ordering::Relaxed);
                     let is_rec = is_rec_clone.load(Ordering::Relaxed);
                     let mut rec_guard = if is_rec { rec_buffer_clone.try_lock().ok() } else { None };
+                    let mut rec_ch_guard = if is_rec { rec_channels_clone.try_lock().ok() } else { None };
 
                     if !direct_mon {
                         in_mon_ring.clear();
                     }
 
                     for frame in data.chunks_exact(ch_usize) {
+                        for (c_idx, ch_v) in frame.iter().take(8).enumerate() {
+                            let mut cs = ch_v.to_sample::<f32>() * input_gain;
+                            if cs.is_nan() || cs.is_infinite() {
+                                cs = 0.0;
+                            } else {
+                                cs = cs.clamp(-1.0, 1.0);
+                            }
+                            let a = cs.abs();
+                            if a > ch_max_abs[c_idx] {
+                                ch_max_abs[c_idx] = a;
+                            }
+                            if let Some(ref mut rec_chs) = rec_ch_guard {
+                                if c_idx < rec_chs.len() {
+                                    rec_chs[c_idx].push(cs);
+                                }
+                            }
+                        }
+
                         let raw_sample: f32 = if sel_ch >= 0 && (sel_ch as usize) < frame.len() {
                             frame[sel_ch as usize].to_sample::<f32>()
                         } else if frame.len() >= 2 {
@@ -381,6 +408,11 @@ impl NativeAudioEngine {
 
                     if let Ok(mut in_p) = in_peak_clone.try_lock() {
                         *in_p = if max_in_abs > 1e-6 { 20.0 * max_in_abs.log10() } else { -96.0 };
+                    }
+                    if let Ok(mut ch_p) = ch_peaks_clone.try_lock() {
+                        for c_idx in 0..8 {
+                            ch_p[c_idx] = if ch_max_abs[c_idx] > 1e-6 { 20.0 * ch_max_abs[c_idx].log10() } else { -96.0 };
+                        }
                     }
                 },
                 |err| {
@@ -809,7 +841,9 @@ impl NativeAudioEngine {
                           self.input_monitor_ring.clone(),
                           self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
+                          self.channel_peaks.clone(),
                           self.recorded_input_buffer.clone(),
+                          self.recorded_channel_buffers.clone(),
                           self.is_recording_flag.clone(),
                           self.selected_input_channel.clone(),
                           settings.input_gain,
@@ -820,7 +854,9 @@ impl NativeAudioEngine {
                           self.input_monitor_ring.clone(),
                           self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
+                          self.channel_peaks.clone(),
                           self.recorded_input_buffer.clone(),
+                          self.recorded_channel_buffers.clone(),
                           self.is_recording_flag.clone(),
                           self.selected_input_channel.clone(),
                           settings.input_gain,
@@ -831,7 +867,9 @@ impl NativeAudioEngine {
                           self.input_monitor_ring.clone(),
                           self.direct_monitoring_flag.clone(),
                           self.input_peak.clone(),
+                          self.channel_peaks.clone(),
                           self.recorded_input_buffer.clone(),
+                          self.recorded_channel_buffers.clone(),
                           self.is_recording_flag.clone(),
                           self.selected_input_channel.clone(),
                           settings.input_gain,
@@ -918,6 +956,11 @@ impl NativeAudioEngine {
         if let Ok(mut rec) = self.recorded_input_buffer.lock() {
             rec.clear();
         }
+        if let Ok(mut rec_chs) = self.recorded_channel_buffers.lock() {
+            for ch in rec_chs.iter_mut() {
+                ch.clear();
+            }
+        }
         self.is_recording_flag.store(true, Ordering::SeqCst);
     }
 
@@ -927,6 +970,23 @@ impl NativeAudioEngine {
         if let Ok(mut rec) = self.recorded_input_buffer.lock() {
             let data = rec.clone();
             rec.clear();
+            data
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Finaliza gravação multicanal e retorna buffers individuais por canal físico (0..7)
+    pub fn stop_recording_multichannel(&self) -> Vec<Vec<f32>> {
+        self.is_recording_flag.store(false, Ordering::SeqCst);
+        if let Ok(mut rec) = self.recorded_input_buffer.lock() {
+            rec.clear();
+        }
+        if let Ok(mut rec_chs) = self.recorded_channel_buffers.lock() {
+            let data = rec_chs.clone();
+            for ch in rec_chs.iter_mut() {
+                ch.clear();
+            }
             data
         } else {
             Vec::new()
@@ -943,6 +1003,7 @@ impl NativeAudioEngine {
 
         let out_p = self.output_peak.lock().map(|p| *p).unwrap_or(-96.0);
         let in_p = self.input_peak.lock().map(|p| *p).unwrap_or(-96.0);
+        let ch_p = self.channel_peaks.lock().map(|p| p.to_vec()).unwrap_or_else(|_| vec![-96.0; 8]);
 
         NativeEngineStatus {
             is_running,
@@ -954,6 +1015,7 @@ impl NativeAudioEngine {
             latency_ms,
             output_peak_db: out_p,
             input_peak_db: in_p,
+            channel_peaks: ch_p,
             direct_monitoring: self.direct_monitoring_flag.load(Ordering::Relaxed),
         }
     }

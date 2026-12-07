@@ -152,6 +152,15 @@ fn stop_native_recording() -> Vec<f32> {
     }
 }
 
+#[tauri::command]
+fn stop_native_recording_multichannel() -> Vec<Vec<f32>> {
+    if let Ok(engine) = get_native_audio_engine().lock() {
+        engine.stop_recording_multichannel()
+    } else {
+        Vec::new()
+    }
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -228,6 +237,7 @@ async fn main() {
             set_native_input_channel,
             start_native_recording,
             stop_native_recording,
+            stop_native_recording_multichannel,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

@@ -410,7 +410,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     const unsubNative = companionService.onNativeWsMessage((msg) => {
       if (isCancelled) return;
       if (msg.type === 'meter' || msg.type === 'status') {
-        const db = typeof msg.input_peak_db === 'number' ? msg.input_peak_db : -96;
+        let db = typeof msg.input_peak_db === 'number' ? msg.input_peak_db : -96;
+        if (Array.isArray(msg.channel_peaks) && msg.channel_peaks.length > 0) {
+          if (typeof track.inputChannel === 'number') {
+            db = typeof msg.channel_peaks[track.inputChannel] === 'number'
+              ? msg.channel_peaks[track.inputChannel]
+              : db;
+          } else {
+            db = Math.max(msg.channel_peaks[0] ?? -96, msg.channel_peaks[1] ?? -96);
+          }
+        }
         nativePeak = db > -75 ? Math.min(1, Math.pow(10, db / 20)) : 0;
         if (msg.is_running || db > -95) {
           audioEngine.setTrackLivePeak(track.id, nativePeak);

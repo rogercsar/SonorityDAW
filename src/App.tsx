@@ -1097,6 +1097,7 @@ export function App() {
   // ─── Transport & Recording Control ───────────────────────────────────────────
   const isRecordingRef = useRef(isRecording);
   const recordingTrackIdRef = useRef<string | null>(null);
+  const recordingTrackIdsRef = useRef<string[]>([]);
   useEffect(() => {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
@@ -1112,108 +1113,149 @@ export function App() {
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
-      const nativeSamplesPromise = companionService.stopNativeRecording().catch(() => [] as number[]);
+      const nativeRecPromise = companionService
+        .stopNativeRecordingMultichannel()
+        .catch(() => ({ mono: [] as number[], channels: [] as number[][] }));
       const webRec = await audioEngine.stopRecording();
-      const nativeSamples = await nativeSamplesPromise;
+      const nativeRec = await nativeRecPromise;
+      const nativeSamples = nativeRec.mono || [];
+      const nativeChannels = nativeRec.channels || [];
 
       let { blob, buffer } = webRec;
-      if (nativeSamples && nativeSamples.length > 0) {
-        // Verifica se a gravação Web Audio veio em silêncio (ex.: ASIO nativo detém o hardware)
-        let webPeak = 0;
-        const ch0 = buffer.getChannelData(0);
-        const step = Math.max(1, Math.floor(ch0.length / 2000));
-        for (let i = 0; i < ch0.length; i += step) {
-          const v = Math.abs(ch0[i]);
-          if (v > webPeak) webPeak = v;
-        }
-        if (webPeak < 0.0005 || companionService.isNativeRunning()) {
-          const nativeStatus = companionService.getCurrentNativeStatus();
-          const sr = nativeStatus?.sample_rate || buffer.sampleRate || 48000;
-          const ctx = audioEngine.getContext();
-          const durMono = nativeSamples.length / sr;
-          const durStereo = nativeSamples.length / 2 / sr;
-          const isInterleavedStereo =
-            nativeSamples.length >= 2 &&
-            nativeSamples.length % 2 === 0 &&
-            Math.abs(durStereo - buffer.duration) < Math.abs(durMono - buffer.duration);
+      let webPeak = 0;
+      const ch0 = buffer.getChannelData(0);
+      const step = Math.max(1, Math.floor(ch0.length / 2000));
+      for (let i = 0; i < ch0.length; i += step) {
+        const v = Math.abs(ch0[i]);
+        if (v > webPeak) webPeak = v;
+      }
+      const useNativeAudio = webPeak < 0.0005 || companionService.isNativeRunning();
+      const nativeStatus = companionService.getCurrentNativeStatus();
+      const sr = nativeStatus?.sample_rate || buffer.sampleRate || 48000;
+      const ctx = audioEngine.getContext();
 
-          const frameCount = isInterleavedStereo ? nativeSamples.length / 2 : nativeSamples.length;
-          if (frameCount > 0) {
-            const nativeBuffer = ctx.createBuffer(2, frameCount, sr);
-            const left = nativeBuffer.getChannelData(0);
-            const right = nativeBuffer.getChannelData(1);
-            if (isInterleavedStereo) {
-              for (let i = 0; i < frameCount; i++) {
-                left[i] = nativeSamples[i * 2];
-                right[i] = nativeSamples[i * 2 + 1];
-              }
-            } else {
-              for (let i = 0; i < frameCount; i++) {
-                const s = nativeSamples[i];
-                left[i] = s;
-                right[i] = s;
-              }
+      if (useNativeAudio && nativeSamples.length > 0 && nativeChannels.length === 0) {
+        const durMono = nativeSamples.length / sr;
+        const durStereo = nativeSamples.length / 2 / sr;
+        const isInterleavedStereo =
+          nativeSamples.length >= 2 &&
+          nativeSamples.length % 2 === 0 &&
+          Math.abs(durStereo - buffer.duration) < Math.abs(durMono - buffer.duration);
+
+        const frameCount = isInterleavedStereo ? nativeSamples.length / 2 : nativeSamples.length;
+        if (frameCount > 0) {
+          const nativeBuffer = ctx.createBuffer(2, frameCount, sr);
+          const left = nativeBuffer.getChannelData(0);
+          const right = nativeBuffer.getChannelData(1);
+          if (isInterleavedStereo) {
+            for (let i = 0; i < frameCount; i++) {
+              left[i] = nativeSamples[i * 2];
+              right[i] = nativeSamples[i * 2 + 1];
             }
-            buffer = nativeBuffer;
-            blob = audioEngine.audioBufferToWavBlob(nativeBuffer);
-            console.info('[Recording] Áudio nativo salvo:', {
-              sr,
-              frameCount,
-              isInterleavedStereo,
-              webDuration: Number(buffer.duration.toFixed(3)),
-              nativeDuration: Number((frameCount / sr).toFixed(3)),
-            });
+          } else {
+            for (let i = 0; i < frameCount; i++) {
+              const s = nativeSamples[i];
+              left[i] = s;
+              right[i] = s;
+            }
           }
+          buffer = nativeBuffer;
+          blob = audioEngine.audioBufferToWavBlob(nativeBuffer);
+          console.info('[Recording] Áudio nativo salvo:', {
+            sr,
+            frameCount,
+            isInterleavedStereo,
+            webDuration: Number(buffer.duration.toFixed(3)),
+            nativeDuration: Number((frameCount / sr).toFixed(3)),
+          });
         }
       }
+
       setIsRecording(false);
       isRecordingRef.current = false;
       setRecordingStartTime(null);
       recordingStartTimeRef.current = null;
       const recordedTrackId = recordingTrackIdRef.current;
+      const recordedTrackIds = [...recordingTrackIdsRef.current];
       recordingTrackIdRef.current = null;
-      if (recordedTrackId || project.tracks.length > 0) {
-        const peaks = audioEngine.extractPeaks(buffer);
-        const clipId = `clip-rec-${Date.now()}`;
-        const audioUrl = blob?.size
-          ? await storeProjectAudio(blob, `${clipId}.wav`, project.id)
-          : undefined;
+      recordingTrackIdsRef.current = [];
+
+      const targetIds = recordedTrackIds.length > 0
+        ? recordedTrackIds
+        : (recordedTrackId
+          ? [recordedTrackId]
+          : project.tracks.filter((t) => t.isArmed && t.trackRole !== 'fx-bus').map((t) => t.id));
+      const resolvedTrackIds = targetIds.length > 0
+        ? targetIds
+        : (project.tracks[0] ? [project.tracks[0].id] : []);
+
+      if (resolvedTrackIds.length > 0) {
         const now = new Date();
         const timeTag = `${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}${now.getSeconds().toString().padStart(2, '0')}`;
-        setProject((prev) => {
-          const targetTrack = prev.tracks.find((t) => t.id === recordedTrackId) ||
-            prev.tracks.find((t) => t.isArmed) || prev.tracks[0];
-          if (!targetTrack) return prev;
+        const baseTs = Date.now();
+        const clipsByTrack = new Map<string, AudioClip>();
 
-          const takeIndex = ((targetTrack.takes?.length || 0) + 1).toString().padStart(2, '0');
+        for (let idx = 0; idx < resolvedTrackIds.length; idx++) {
+          const trackId = resolvedTrackIds[idx];
+          const trackObj = project.tracks.find((t) => t.id === trackId);
+          let trackBuffer = buffer;
+          let trackBlob = blob;
+
+          if (useNativeAudio && nativeChannels.length > 0) {
+            const chIdx = typeof trackObj?.inputChannel === 'number' && trackObj.inputChannel >= 0
+              ? trackObj.inputChannel
+              : 0;
+            const chSamples = nativeChannels[chIdx] || nativeChannels[0] || [];
+            if (chSamples.length > 0) {
+              const monoBuf = ctx.createBuffer(2, chSamples.length, sr);
+              const l = monoBuf.getChannelData(0);
+              const r = monoBuf.getChannelData(1);
+              for (let i = 0; i < chSamples.length; i++) {
+                const s = chSamples[i];
+                l[i] = s;
+                r[i] = s;
+              }
+              trackBuffer = monoBuf;
+              trackBlob = audioEngine.audioBufferToWavBlob(monoBuf);
+            }
+          }
+
+          const peaks = audioEngine.extractPeaks(trackBuffer);
+          const clipId = `clip-rec-${baseTs}-${idx}`;
+          const audioUrl = trackBlob?.size
+            ? await storeProjectAudio(trackBlob, `${clipId}.wav`, project.id)
+            : undefined;
+          const takeIndex = ((trackObj?.takes?.length || 0) + 1).toString().padStart(2, '0');
           const clipTitle = `audio_take_${takeIndex}_${timeTag}.wav`;
-          const newClip: AudioClip = {
+          clipsByTrack.set(trackId, {
             id: clipId,
-            trackId: targetTrack.id,
+            trackId,
             name: clipTitle.toLowerCase(),
             startTime: recStart,
-            duration: buffer.duration,
+            duration: trackBuffer.duration,
             offset: 0,
-            audioBuffer: buffer,
+            audioBuffer: trackBuffer,
             audioUrl: audioUrl || undefined,
             peaks,
-          };
-          const recEnd = recStart + buffer.duration;
-          const overlappingClips = targetTrack.clips.filter((clip) =>
-            clip.startTime < recEnd && clip.startTime + clip.duration > recStart
-          );
-          const updatedTakes = [...(targetTrack.takes || [])];
-          if (overlappingClips.length > 0) updatedTakes.push(overlappingClips);
-          const nonOverlapping = targetTrack.clips.filter((clip) => !overlappingClips.includes(clip));
-          const updatedClips = [...nonOverlapping, newClip].sort((a, b) => a.startTime - b.startTime);
+          });
+        }
 
-          return {
-            ...prev,
-            tracks: prev.tracks.map((track) => track.id === targetTrack.id
-              ? { ...track, clips: updatedClips, takes: updatedTakes }
-              : track),
-          };
-        });
+        setProject((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((track) => {
+            const newClip = clipsByTrack.get(track.id);
+            if (!newClip) return track;
+            const recEnd = recStart + newClip.duration;
+            const overlappingClips = track.clips.filter((clip) =>
+              clip.startTime < recEnd && clip.startTime + clip.duration > recStart
+            );
+            const updatedTakes = [...(track.takes || [])];
+            if (overlappingClips.length > 0) updatedTakes.push(overlappingClips);
+            const nonOverlapping = track.clips.filter((clip) => !overlappingClips.includes(clip));
+            const updatedClips = [...nonOverlapping, newClip].sort((a, b) => a.startTime - b.startTime);
+            return { ...track, clips: updatedClips, takes: updatedTakes };
+          }),
+        }));
       }
     } catch (err: any) {
       console.error(`Erro ao salvar gravação: ${err.message || err}`);
@@ -1297,8 +1339,9 @@ export function App() {
   // ─── Recording Core Logic ─────────────────────────────────────────────────────
   const startActualRecording = useCallback(async () => {
     try {
-      // Usa apenas a pista explicitamente armada pelo usuário (botão REC vermelho)
-      let armedTrack = project.tracks.find(t => t.isArmed);
+      // Captura todas as pistas armadas pelo usuário (botão REC vermelho)
+      const armedTracks = project.tracks.filter(t => t.isArmed && t.trackRole !== 'fx-bus');
+      const armedTrack = armedTracks[0];
       if (!armedTrack) {
         showAlert(
           'Nenhuma pista armada para gravação',
@@ -1314,6 +1357,7 @@ export function App() {
 
       const isInstrumentTrack = false;
       recordingTrackIdRef.current = armedTrack?.id || null;
+      recordingTrackIdsRef.current = armedTracks.map(t => t.id);
 
       const recResult = await audioEngine.startRecording(
         armedTrack?.inputDeviceId,
