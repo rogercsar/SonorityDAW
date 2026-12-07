@@ -432,9 +432,18 @@ impl NativeAudioEngine {
                             } else if s > 1.0 || s < -1.0 {
                                 s = s.tanh();
                             }
-                            let abs = s.abs();
-                            if abs > max_in_abs {
-                                max_in_abs = abs;
+                            if sel_ch < 0 && frame.len() > 2 {
+                                for &ch_v in frame {
+                                    let a = (ch_v * input_gain).abs();
+                                    if a > max_in_abs && !a.is_nan() {
+                                        max_in_abs = a;
+                                    }
+                                }
+                            } else {
+                                let abs = s.abs();
+                                if abs > max_in_abs {
+                                    max_in_abs = abs;
+                                }
                             }
                             processed.push(s);
                         }

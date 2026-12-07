@@ -62,8 +62,8 @@ class CompanionService {
       return this.lastConnectionResult;
     }
 
-    // No navegador padrão, inicia em modo Web Companion sem disparar fetch em porta fechada
-    if (!forceCheck && !this.daemonAvailable) {
+    // Se já testou e não encontrou, evita polling repetido a menos que forceCheck seja true
+    if (!forceCheck && this.daemonTested && !this.daemonAvailable) {
       const result = {
         connected: false,
         mode: 'simulation' as const,
@@ -104,7 +104,7 @@ class CompanionService {
     this.daemonTested = true;
     this.daemonAvailable = false;
     const fallbackResult = {
-      connected: true,
+      connected: false,
       mode: 'simulation' as const,
       message: 'Modo Web Companion Ativo (Seletor Local de Pastas & Emulação)',
     };

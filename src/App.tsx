@@ -260,9 +260,9 @@ export function App() {
 
   // Inicializa o link WebSocket com o Companion App e restaura preferências nativas salvas
   useEffect(() => {
-    companionService.initWebSocket();
-    companionService.checkConnection().then((conn) => {
-      if (!conn?.connected) return;
+    companionService.initWebSocket(true);
+    companionService.checkConnection(true).then((conn) => {
+      if (!conn?.connected || conn.mode === 'simulation') return;
       try {
         const raw = localStorage.getItem('sonority_native_audio_settings');
         if (!raw) return;

@@ -192,10 +192,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     if (!isOpen) return;
 
     // 0. Verifica conexão com o Companion App
-    companionService.checkConnection().then((conn) => {
+    companionService.checkConnection(true).then((conn) => {
       setCompanionConn(conn);
-      if (conn?.connected) {
+      if (conn?.connected && conn.mode !== 'simulation') {
         setActiveTab('native');
+        companionService.initWebSocket(true).catch(() => false);
       }
     });
 
