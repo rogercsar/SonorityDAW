@@ -275,11 +275,12 @@ impl NativeAudioEngine {
 
         let host_name = host.id().name().to_string();
 
-        // 2. Dispositivo de Saída
+        // 2. Dispositivo de Saída (com fallback para o dispositivo padrão do host caso o nome salvo seja de outro host)
         let out_device = if let Some(ref dev_name) = settings.output_device_name {
             host.output_devices()
-                .map_err(|e| e.to_string())?
-                .find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))
+                .ok()
+                .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false)))
+                .or_else(|| host.default_output_device())
                 .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
         } else {
             host.default_output_device()
@@ -373,7 +374,10 @@ impl NativeAudioEngine {
 
         // 5. Stream de Entrada de Áudio (Microfone / Placa de som dedicada)
         let in_device_res = if let Some(ref in_name) = settings.input_device_name {
-            host.input_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
+            host.input_devices()
+                .ok()
+                .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
+                .or_else(|| host.default_input_device())
         } else {
             host.default_input_device()
         };
@@ -394,11 +398,12 @@ impl NativeAudioEngine {
             if !candidate_channels.contains(&2) { candidate_channels.push(2); }
             if !candidate_channels.contains(&1) { candidate_channels.push(1); }
 
-            for ch_count in candidate_channels {
+            'in_loop: for ch_count in candidate_channels {
+              for buf_try in [buffer_size, BufferSize::Default] {
                 let in_config = StreamConfig {
                     channels: ch_count,
                     sample_rate,
-                    buffer_size,
+                    buffer_size: buf_try,
                 };
 
                 let in_mon_ring = self.input_monitor_ring.clone();
@@ -475,8 +480,9 @@ impl NativeAudioEngine {
                     let _ = in_stream.play();
                     self.input_stream = Some(SendStream(in_stream));
                     println!("[NativeAudioEngine] Entrada iniciada: '{}' ({} canais físicos)", active_in_str, ch_count);
-                    break;
+                    break 'in_loop;
                 }
+              }
             }
         }
 
