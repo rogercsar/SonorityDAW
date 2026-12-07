@@ -48,6 +48,8 @@ jobs:
 
       - name: Update public downloads
         shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/sonority-target
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').package.version")
           BUNDLE_ROOT="${CARGO_TARGET_DIR}/release/bundle"
