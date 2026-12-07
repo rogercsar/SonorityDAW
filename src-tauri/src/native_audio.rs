@@ -333,55 +333,52 @@ impl NativeAudioEngine {
 
     fn find_preferred_hardware_device(
         host: &Host,
-        is_input: bool,
+        _is_input: bool,
         hint: Option<&str>,
     ) -> Option<cpal::Device> {
-        let devices: Vec<cpal::Device> = if is_input {
-            host.input_devices().ok()?.collect()
-        } else {
-            host.output_devices().ok()?.collect()
-        };
-        if devices.is_empty() {
-            return None;
-        }
         let hint_lower = hint.unwrap_or("").to_lowercase();
         let is_generic_wrapper = |n: &str| {
             let nl = n.to_lowercase();
             nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack")
         };
-
-        // 1. Se o hint mencionar Behringer/UMC/Focusrite/etc., casa com o driver ASIO correspondente
         let brand_kws = [
             "umc", "behringer", "scarlett", "focusrite", "presonus",
             "steinberg", "audient", "motu", "arturia", "m-audio", "volt",
         ];
-        for kw in brand_kws {
-            if hint_lower.contains(kw) {
-                if let Some(d) = devices.iter().find(|d| {
-                    d.name().map(|n| n.to_lowercase().contains(kw)).unwrap_or(false)
-                }) {
-                    return Some(d.clone());
+
+        // Importante no ASIO: iterar lazily sem .collect() para não manter múltiplos drivers carregados ao mesmo tempo
+        if hint_lower.is_empty() == false {
+            if let Ok(devices) = host.devices() {
+                for d in devices {
+                    if let Ok(n) = d.name() {
+                        let nl = n.to_lowercase();
+                        if !is_generic_wrapper(&n) && brand_kws.iter().any(|kw| hint_lower.contains(kw) && nl.contains(kw)) {
+                            return Some(d);
+                        }
+                    }
                 }
             }
         }
 
-        // 2. Prioriza qualquer driver ASIO de hardware dedicado (não-ASIO4ALL/FlexASIO/JACK)
-        if let Some(d) = devices.iter().find(|d| {
-            d.name()
-                .map(|n| {
+        if let Ok(devices) = host.devices() {
+            for d in devices {
+                if let Ok(n) = d.name() {
                     let nl = n.to_lowercase();
-                    !is_generic_wrapper(&n) && brand_kws.iter().any(|kw| nl.contains(kw))
-                })
-                .unwrap_or(false)
-        }) {
-            return Some(d.clone());
+                    if !is_generic_wrapper(&n) && brand_kws.iter().any(|kw| nl.contains(kw)) {
+                        return Some(d);
+                    }
+                }
+            }
         }
 
-        // 3. Qualquer dispositivo não-wrapper
-        if let Some(d) = devices.iter().find(|d| {
-            d.name().map(|n| !is_generic_wrapper(&n)).unwrap_or(false)
-        }) {
-            return Some(d.clone());
+        if let Ok(devices) = host.devices() {
+            for d in devices {
+                if let Ok(n) = d.name() {
+                    if !is_generic_wrapper(&n) {
+                        return Some(d);
+                    }
+                }
+            }
         }
 
         None
@@ -411,6 +408,7 @@ impl NativeAudioEngine {
         let default_in = host.default_input_device().and_then(|d| d.name().ok());
         let default_out = host.default_output_device().and_then(|d| d.name().ok());
 
+        let mut host_list: Vec<NativeDeviceInfo> = Vec::new();
         if let Ok(devices) = host.devices() {
             for dev in devices {
                 if let Ok(name) = dev.name() {
@@ -445,7 +443,7 @@ impl NativeAudioEngine {
                     let is_def_in = default_in.as_ref().map(|d| d == &name).unwrap_or(false);
                     let is_def_out = default_out.as_ref().map(|d| d == &name).unwrap_or(false);
 
-                    list.push(NativeDeviceInfo {
+                    host_list.push(NativeDeviceInfo {
                         id: format!("{}:{}", host_name, name),
                         name: name.clone(),
                         host_api: host_name.to_string(),
@@ -460,12 +458,23 @@ impl NativeAudioEngine {
                 }
             }
         }
+
+        let has_dedicated_hw_asio = host_name == "ASIO"
+            && host_list.iter().any(|d| {
+                let nl = d.name.to_lowercase();
+                !nl.contains("asio4all") && !nl.contains("flexasio") && !nl.contains("jack")
+            });
+        if has_dedicated_hw_asio {
+            host_list.retain(|d| {
+                let nl = d.name.to_lowercase();
+                !nl.contains("asio4all") && !nl.contains("flexasio") && !nl.contains("jack")
+            });
+        }
+        list.extend(host_list);
     }
 
     /// Inicializa os streams de áudio de ultra-baixa latência (ASIO / WASAPI / CoreAudio)
     pub fn start(&mut self, settings: NativeAudioSettings) -> Result<NativeEngineStatus, String> {
-        self.stop();
-
         // 1. Seleciona o Host de Áudio (ASIO preferencial no Windows, CoreAudio no Mac)
         let host = if let Some(ref api_name) = settings.host_api {
             if api_name.to_uppercase() == "ASIO" {
@@ -495,17 +504,17 @@ impl NativeAudioEngine {
 
         let host_name = host.id().name().to_string();
 
-        // 2. Dispositivo de Saída (ignora ASIO4ALL/FlexASIO se houver driver ASIO dedicado de hardware como UMC ASIO)
+        // 2. Dispositivo de Saída (usa host.devices() para não carregar DLLs de ASIO4ALL/JACK durante a busca)
         let out_device = if let Some(ref dev_name) = settings.output_device_name {
             let nl = dev_name.to_lowercase();
             let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
             if is_generic {
                 Self::find_preferred_hardware_device(&host, false, None)
-                    .or_else(|| host.output_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))))
+                    .or_else(|| host.devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false))))
                     .or_else(|| host.default_output_device())
                     .ok_or_else(|| format!("Dispositivo de saída '{}' não encontrado.", dev_name))?
             } else {
-                host.output_devices()
+                host.devices()
                     .ok()
                     .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == dev_name).unwrap_or(false)))
                     .or_else(|| Self::find_preferred_hardware_device(&host, false, Some(dev_name)))
@@ -519,6 +528,19 @@ impl NativeAudioEngine {
         };
 
         let out_device_name = out_device.name().unwrap_or_else(|_| "Saída Principal".to_string());
+
+        // Se o mesmo driver já está rodando, evita reinicializar o ASIO desnecessariamente
+        if self.output_stream.is_some()
+            && self.active_host_name == host_name
+            && self.active_out_name == out_device_name
+            && self.settings.sample_rate == settings.sample_rate
+            && self.settings.buffer_size == settings.buffer_size
+        {
+            self.direct_monitoring_flag.store(settings.direct_monitoring, Ordering::SeqCst);
+            return Ok(self.get_status());
+        }
+
+        self.stop();
 
         // 3. Configura Tamanho de Bloco Ultra-Baixo (128 ou 256) e Sample Rate (com fallback para config padrão do driver ASIO)
         let default_out_cfg = out_device.default_output_config().ok();
@@ -630,10 +652,10 @@ impl NativeAudioEngine {
             let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
             if is_generic {
                 Self::find_preferred_hardware_device(&host, true, None)
-                    .or_else(|| host.input_devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false))))
+                    .or_else(|| host.devices().ok().and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false))))
                     .or_else(|| host.default_input_device())
             } else {
-                host.input_devices()
+                host.devices()
                     .ok()
                     .and_then(|mut devs| devs.find(|d| d.name().map(|n| &n == in_name).unwrap_or(false)))
                     .or_else(|| Self::find_preferred_hardware_device(&host, true, Some(in_name)))
