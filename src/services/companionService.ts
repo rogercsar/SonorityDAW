@@ -758,6 +758,18 @@ class CompanionService {
   }
 
   /**
+   * Seleciona o canal físico ativo (0=In 1, 1=In 2, 2=In 3, 3=In 4, -1=Estéreo) para monitoramento e gravação
+   */
+  setNativeInputChannel(inputChannel?: number): void {
+    const ch = typeof inputChannel === 'number' ? inputChannel : -1;
+    this.sendWsMessage({
+      type: 'set_input_channel',
+      input_channel: ch,
+      channel: ch,
+    });
+  }
+
+  /**
    * Inicia gravação física de microfone/instrumentos direto na placa de som
    */
   async startNativeRecording(inputChannel?: number): Promise<void> {

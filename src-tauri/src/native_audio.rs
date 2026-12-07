@@ -705,6 +705,11 @@ impl NativeAudioEngine {
         self.direct_monitoring_flag.store(enabled, Ordering::SeqCst);
     }
 
+    /// Seleciona o canal físico ativo (0, 1, 2, 3 ou -1 para estéreo) para monitoramento e gravação
+    pub fn set_input_channel(&self, input_channel: Option<i32>) {
+        self.selected_input_channel.store(input_channel.unwrap_or(-1), Ordering::SeqCst);
+    }
+
     /// Inicia gravação física de microfones da placa no canal físico solicitado (0, 1, 2, 3...)
     pub fn start_recording(&self, input_channel: Option<i32>) {
         self.selected_input_channel.store(input_channel.unwrap_or(-1), Ordering::SeqCst);

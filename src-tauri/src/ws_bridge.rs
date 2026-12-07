@@ -49,6 +49,14 @@ pub enum WebDawMessage {
     #[serde(rename = "get_status")]
     GetStatus,
 
+    #[serde(rename = "set_input_channel")]
+    SetInputChannel {
+        #[serde(default)]
+        input_channel: Option<i32>,
+        #[serde(default)]
+        channel: Option<i32>,
+    },
+
     #[serde(rename = "start_recording")]
     StartRecording {
         #[serde(default)]
@@ -210,6 +218,10 @@ async fn handle_connection(stream: TcpStream) {
                                     direct_monitoring: status.direct_monitoring,
                                 };
                                 serde_json::to_string(&resp).ok()
+                            }
+                            WebDawMessage::SetInputChannel { input_channel, channel } => {
+                                engine.set_input_channel(input_channel.or(channel));
+                                None
                             }
                             WebDawMessage::StartRecording { input_channel, channel } => {
                                 engine.start_recording(input_channel.or(channel));

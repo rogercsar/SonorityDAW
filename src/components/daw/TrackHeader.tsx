@@ -406,6 +406,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     let diagTimer: number | null = null;
     let isCancelled = false;
     let nativePeak = 0;
+    companionService.setNativeInputChannel(track.inputChannel);
     const unsubNative = companionService.onNativeWsMessage((msg) => {
       if (isCancelled) return;
       if (msg.type === 'meter' || msg.type === 'status') {
@@ -507,7 +508,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                   })
               );
               const devKey = effectiveInputDeviceId || 'default';
-              if (maxAbs === 0 && nativePeak === 0 && fallbackAttemptedRef.current !== devKey) {
+              const chUnavailableInWdm =
+                typeof track.inputChannel === 'number' &&
+                hwInput &&
+                track.inputChannel >= hwInput.channelCount;
+              if (
+                maxAbs === 0 &&
+                nativePeak === 0 &&
+                !chUnavailableInWdm &&
+                !companionService.isNativeRunning() &&
+                fallbackAttemptedRef.current !== devKey
+              ) {
                 fallbackAttemptedRef.current = devKey;
                 console.warn('[TrackHeader] rawPeak=0 detectado; tentando reabrir com resampler padrão do navegador...');
                 audioEngine
