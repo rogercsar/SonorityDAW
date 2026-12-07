@@ -58,7 +58,7 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
   const handleCheckUpdates = useCallback(async () => {
     setChecking(true);
     try {
-      const res = await fetch('https://raw.githubusercontent.com/rogercsar/SonorityDAW/main/public/version.json', {
+      const res = await fetch('https://sonoritydaw.netlify.app/version.json', {
         cache: 'no-store',
       });
       if (!res.ok) throw new Error('Falha ao consultar servidor de atualizações');
@@ -69,7 +69,7 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
         checked: true,
         hasUpdate,
         remoteVersion: remoteVer,
-        downloadUrl: data.windowsInstallerUrl || '/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
+        downloadUrl: data.windowsInstallerUrl || 'https://sonoritydaw.netlify.app/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
       });
     } catch (err: any) {
       setUpdateStatus({
