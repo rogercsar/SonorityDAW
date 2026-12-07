@@ -644,9 +644,7 @@ impl NativeAudioEngine {
 
         let out_stream = built_out_stream.ok_or(last_out_err)?;
 
-        out_stream.play().map_err(|e| format!("Falha ao iniciar playback de áudio: {}", e))?;
-
-        // 5. Stream de Entrada de Áudio (Microfone / Placa de som dedicada)
+        // 5. Stream de Entrada de Áudio (construído ANTES de chamar play() na saída para não travar buffers ASIO)
         let in_device_res = if let Some(ref in_name) = settings.input_device_name {
             let nl = in_name.to_lowercase();
             let is_generic = nl.contains("asio4all") || nl.contains("flexasio") || nl.contains("jack");
@@ -750,6 +748,7 @@ impl NativeAudioEngine {
             }
         }
 
+        out_stream.play().map_err(|e| format!("Falha ao iniciar playback de áudio: {}", e))?;
         self.output_stream = Some(SendStream(out_stream));
         self.settings = settings;
         self.active_host_name = host_name;
