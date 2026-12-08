@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { AudioTrack } from '../../types/daw';
+import { AudioTrack, ProjectLayoutSettings } from '../../types/daw';
 import { audioEngine } from '../../services/audioEngine';
 import {
   Sliders,
@@ -42,6 +42,9 @@ interface MixerProps {
   onSkipToEnd?: () => void;
   showTransportControls?: boolean;
   compactTransportControls?: boolean;
+  projectId?: string;
+  layoutSettings?: ProjectLayoutSettings;
+  onUpdateLayoutSettings?: (patch: Partial<ProjectLayoutSettings>) => void;
 }
 
 // ── Palette REAPER-like ──────────────────────────────────────────────────────
@@ -155,18 +158,51 @@ export const Mixer: React.FC<MixerProps> = ({
   onSkipToEnd,
   showTransportControls = !masterOnly,
   compactTransportControls = false,
+  projectId,
+  layoutSettings,
+  onUpdateLayoutSettings,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(false);
-  const [mixerHeight, setMixerHeight] = useState(260);
+  const [isCollapsed, setIsCollapsed] = useState(() => layoutSettings?.isMixerCollapsed ?? false);
+  const [mixerHeight, setMixerHeight] = useState(() => layoutSettings?.mixerHeight ?? 260);
   const [masterPeak, setMasterPeak] = useState<number>(0);
 
   // Master L/R split state
   const [masterLinked, setMasterLinked] = useState(true);
   const [masterL, setMasterL] = useState(masterVolume);
   const [masterR, setMasterR] = useState(masterVolume);
-  const [masterPan, setMasterPan] = useState(audioEngine.getMasterPan());
-  const [isMasterMuted, setIsMasterMuted] = useState(audioEngine.getIsMasterMuted());
+  const [masterPan, setMasterPan] = useState(() => layoutSettings?.masterPan ?? audioEngine.getMasterPan());
+  const [isMasterMuted, setIsMasterMuted] = useState(() => layoutSettings?.isMasterMuted ?? audioEngine.getIsMasterMuted());
   const [isMasterSoloed, setIsMasterSoloed] = useState(audioEngine.getIsMasterSoloed());
+
+  const lastHydratedMixerProjectRef = useRef<string | undefined>(projectId);
+  const skipNextMixerSyncRef = useRef(true);
+
+  useEffect(() => {
+    if (projectId === lastHydratedMixerProjectRef.current) return;
+    lastHydratedMixerProjectRef.current = projectId;
+    skipNextMixerSyncRef.current = true;
+    setIsCollapsed(layoutSettings?.isMixerCollapsed ?? false);
+    setMixerHeight(layoutSettings?.mixerHeight ?? 260);
+    setMasterPan(layoutSettings?.masterPan ?? audioEngine.getMasterPan());
+    setIsMasterMuted(layoutSettings?.isMasterMuted ?? audioEngine.getIsMasterMuted());
+  }, [projectId, layoutSettings]);
+
+  useEffect(() => {
+    if (!onUpdateLayoutSettings) return;
+    if (skipNextMixerSyncRef.current) {
+      skipNextMixerSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      onUpdateLayoutSettings({
+        mixerHeight,
+        isMixerCollapsed: isCollapsed,
+        masterPan,
+        isMasterMuted,
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [mixerHeight, isCollapsed, masterPan, isMasterMuted, onUpdateLayoutSettings]);
 
   const isResizingRef = useRef(false);
   const startYRef = useRef(0);

@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { AudioTrack, AudioClip, TrackGroup, TimelineMarker, VideoTrackData } from '../../types/daw';
+import { AudioTrack, AudioClip, TrackGroup, TimelineMarker, VideoTrackData, ProjectLayoutSettings } from '../../types/daw';
 import { TrackHeader } from './TrackHeader';
 import { WaveformViewer } from './WaveformViewer';
 import { LiveRecordingClip } from './LiveRecordingClip';
@@ -135,6 +135,8 @@ interface TimelineProps {
   onOpenCompanionScanner?: () => void;
   layoutMode?: LayoutMode;
   onChangeLayout?: (mode: LayoutMode) => void;
+  layoutSettings?: ProjectLayoutSettings;
+  onUpdateLayoutSettings?: (patch: Partial<ProjectLayoutSettings>) => void;
   // ── Video Sync Props ──
   videoTrack?: VideoTrackData;
   videoTracks?: VideoTrackData[];
@@ -227,6 +229,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onOpenCompanionScanner,
   layoutMode = 'standard',
   onChangeLayout,
+  layoutSettings,
+  onUpdateLayoutSettings,
   videoTrack,
   videoTracks,
   onUpdateVideoTrack,
@@ -434,10 +438,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${ms.toString().padStart(2, '0')}`;
   };
   // Zoom & Height State
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(40); // Zoom factor (8–350)
-  const [defaultTrackHeight, setDefaultTrackHeight] = useState(84); // Altura vertical padrão da faixa (68–180px)
-  const [trackHeights, setTrackHeights] = useState<Record<string, number>>({}); // Alturas individuais por faixa
-  const [trackHeaderWidth, setTrackHeaderWidth] = useState(290); // Largura da coluna de faixas (180–480px)
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(() => layoutSettings?.pixelsPerSecond ?? 40); // Zoom factor (8–350)
+  const [defaultTrackHeight, setDefaultTrackHeight] = useState(() => layoutSettings?.defaultTrackHeight ?? 84); // Altura vertical padrão da faixa (68–180px)
+  const [trackHeights, setTrackHeights] = useState<Record<string, number>>(() => layoutSettings?.trackHeights ?? {}); // Alturas individuais por faixa
+  const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => layoutSettings?.trackHeaderWidth ?? 290); // Largura da coluna de faixas (180–480px)
 
   // Metronome Mute & Solo state
   const [isMetronomeMuted, setIsMetronomeMuted] = useState(audioEngine.getIsMetronomeMuted());
@@ -448,7 +452,40 @@ export const Timeline: React.FC<TimelineProps> = ({
   }, [trackHeights, defaultTrackHeight]);
 
   // Track Groups state & visual ordering
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => layoutSettings?.collapsedGroups ?? {});
+
+  // Hidrata dimensões e zoom ao trocar/abrir projeto e persiste alterações no projeto (com debounce para arrastes suaves)
+  const lastHydratedLayoutProjectIdRef = useRef<string | undefined>(projectId);
+  const skipNextLayoutSyncRef = useRef(true);
+
+  useEffect(() => {
+    if (projectId === lastHydratedLayoutProjectIdRef.current) return;
+    lastHydratedLayoutProjectIdRef.current = projectId;
+    skipNextLayoutSyncRef.current = true;
+    setPixelsPerSecond(layoutSettings?.pixelsPerSecond ?? 40);
+    setDefaultTrackHeight(layoutSettings?.defaultTrackHeight ?? 84);
+    setTrackHeights(layoutSettings?.trackHeights ?? {});
+    setTrackHeaderWidth(layoutSettings?.trackHeaderWidth ?? 290);
+    setCollapsedGroups(layoutSettings?.collapsedGroups ?? {});
+  }, [projectId, layoutSettings]);
+
+  useEffect(() => {
+    if (!onUpdateLayoutSettings) return;
+    if (skipNextLayoutSyncRef.current) {
+      skipNextLayoutSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      onUpdateLayoutSettings({
+        pixelsPerSecond,
+        defaultTrackHeight,
+        trackHeights,
+        trackHeaderWidth,
+        collapsedGroups,
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [pixelsPerSecond, defaultTrackHeight, trackHeights, trackHeaderWidth, collapsedGroups, onUpdateLayoutSettings]);
 
   const toggleGroupCollapse = useCallback((groupId: string) => {
     setCollapsedGroups((prev) => ({

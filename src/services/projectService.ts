@@ -271,8 +271,9 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
       duration: project.duration,
       projectMode: project.projectMode,
       masterPlugins: project.masterPlugins,
+      layoutSettings: project.layoutSettings,
       markers: (project.markers || []).map((m) => ({ id: m.id, name: m.name, time: m.time, color: m.color })),
-      trackGroups: (project.trackGroups || []).map((g) => ({ id: g.id, name: g.name, color: g.color })),
+      trackGroups: (project.trackGroups || []).map((g) => ({ id: g.id, name: g.name, color: g.color, collapsed: g.collapsed })),
       tracks: (project.tracks || []).map((t) => ({
         id: t.id,
         name: t.name,

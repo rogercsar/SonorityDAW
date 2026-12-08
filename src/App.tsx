@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
-import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, VideoTrackData } from './types/daw';
+import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, VideoTrackData, ProjectLayoutSettings } from './types/daw';
 import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from './utils/pluginDefaults';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
@@ -565,6 +565,17 @@ export function App() {
     }
     const currentFp = getProjectFingerprint(nextProject);
     setHasUnsavedChanges(currentFp !== savedFingerprintsMapRef.current[nextProject.id]);
+    const nextLayout = (nextProject.layoutSettings?.layoutMode as LayoutMode) || 'standard';
+    const nextMixerOpen = nextProject.layoutSettings?.isMixerOpen ?? true;
+    const nextMasterVol = typeof nextProject.layoutSettings?.masterVolume === 'number' ? nextProject.layoutSettings.masterVolume : 1.0;
+    const nextMasterPan = typeof nextProject.layoutSettings?.masterPan === 'number' ? nextProject.layoutSettings.masterPan : 0;
+    const nextMasterMuted = Boolean(nextProject.layoutSettings?.isMasterMuted);
+    setLayoutMode(nextLayout);
+    setIsMixerOpen(nextMixerOpen);
+    setMasterVolume(nextMasterVol);
+    audioEngine.setMasterVolume(nextMasterVol);
+    audioEngine.setMasterPan(nextMasterPan);
+    audioEngine.setMasterMute(nextMasterMuted);
     setActiveProjectTabId(nextProject.id);
     setProject(nextProject);
     setSelectedTrackId(nextProject.tracks[0]?.id || null);
@@ -724,7 +735,9 @@ export function App() {
   const [computerOctave, setComputerOctave] = useState<number>(4);
   const activeComputerNotesRef = useRef<Map<string, number>>(new Map());
   const [aiTargetTrack, setAiTargetTrack] = useState<AudioTrack | null>(null);
-  const [masterVolume, setMasterVolume] = useState(1.0);
+  const [masterVolume, setMasterVolume] = useState<number>(() =>
+    typeof project.layoutSettings?.masterVolume === 'number' ? project.layoutSettings.masterVolume : 1.0
+  );
 
   // ─── Master Bus virtual track (for Master FX chain) ──────────────────────────
   const [masterTrack, setMasterTrack] = useState<AudioTrack>(() => ({
@@ -807,12 +820,43 @@ export function App() {
   const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isMixerOpen, setIsMixerOpen] = useState(true);
+  const [isMixerOpen, setIsMixerOpen] = useState<boolean>(() => project.layoutSettings?.isMixerOpen ?? true);
   const [isMedusaRouterOpen, setIsMedusaRouterOpen] = useState(false);
   const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
   const [isAboutUpdatesOpen, setIsAboutUpdatesOpen] = useState(false);
   const [isGridVisible, setIsGridVisible] = useState(true);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('standard');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
+    (project.layoutSettings?.layoutMode as LayoutMode) || 'standard'
+  );
+
+  const handleUpdateLayoutSettings = useCallback((patch: Partial<ProjectLayoutSettings>) => {
+    setProject((prev) => ({
+      ...prev,
+      layoutSettings: {
+        ...(prev.layoutSettings || {}),
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const handleChangeLayoutMode = useCallback((mode: LayoutMode) => {
+    setLayoutMode(mode);
+    handleUpdateLayoutSettings({ layoutMode: mode });
+  }, [handleUpdateLayoutSettings]);
+
+  const handleToggleMixerOpen = useCallback(() => {
+    setIsMixerOpen((prev) => {
+      const next = !prev;
+      handleUpdateLayoutSettings({ isMixerOpen: next });
+      return next;
+    });
+  }, [handleUpdateLayoutSettings]);
+
+  const handleUpdateMasterVolume = useCallback((v: number) => {
+    setMasterVolume(v);
+    audioEngine.setMasterVolume(v);
+    handleUpdateLayoutSettings({ masterVolume: v });
+  }, [handleUpdateLayoutSettings]);
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>(() => {
     const isDesktopEnv = isDesktopApp();
     const storedUser = typeof window !== 'undefined' ? localStorage.getItem('sonority_user') : null;
@@ -2649,9 +2693,9 @@ export function App() {
           onOpenVideoSync={() => window.dispatchEvent(new Event('sonority:open-video-monitor'))}
           midiDeviceCount={midiDevices.length}
           layoutMode={layoutMode}
-          onChangeLayout={setLayoutMode}
+          onChangeLayout={handleChangeLayoutMode}
           isMixerOpen={isMixerOpen}
-          onToggleMixer={() => setIsMixerOpen((v) => !v)}
+          onToggleMixer={handleToggleMixerOpen}
           onPlayPause={() => {
             if (isPlaying) handleStop();
             else handlePlay();
@@ -2724,7 +2768,9 @@ export function App() {
             onGoHome={() => navigateTo('dashboard')}
             onOpenCompanionScanner={() => setIsCompanionScannerOpen(true)}
             layoutMode={layoutMode}
-            onChangeLayout={setLayoutMode}
+            onChangeLayout={handleChangeLayoutMode}
+            layoutSettings={project.layoutSettings}
+            onUpdateLayoutSettings={handleUpdateLayoutSettings}
             tracks={project.tracks}
             markers={project.markers}
             onUpdateMarkers={(markers) => setProject((prev) => ({ ...prev, markers }))}
@@ -2796,9 +2842,12 @@ export function App() {
                 <div className="h-full w-[260px] flex-shrink-0 border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_-1px_0_0_rgba(255,255,255,0.05)] overflow-hidden flex flex-col ring-1 ring-inset ring-white/5">
                   <div className="flex-1 min-h-0 overflow-hidden bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.12),transparent_42%)]">
                     <Mixer
+                      projectId={project.id}
+                      layoutSettings={project.layoutSettings}
+                      onUpdateLayoutSettings={handleUpdateLayoutSettings}
                       tracks={project.tracks}
                       masterVolume={masterVolume}
-                      onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+                      onUpdateMasterVolume={handleUpdateMasterVolume}
                       selectedTrackId={selectedTrackId}
                       onSelectTrack={handleSelectTrack}
                       onUpdateTrack={handleUpdateTrack}
@@ -2825,9 +2874,12 @@ export function App() {
                 <div className={`h-full flex-shrink-0 border-l border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.96),rgba(9,9,11,0.98))] shadow-[inset_1px_0_0_rgba(255,255,255,0.05)] overflow-hidden ring-1 ring-inset ring-white/5 ${layoutMode === 'vertical-console' ? 'w-[300px]' : 'w-[200px]'}`}>
                   <div className="h-full w-full min-h-0 overflow-hidden">
                     <Mixer
+                      projectId={project.id}
+                      layoutSettings={project.layoutSettings}
+                      onUpdateLayoutSettings={handleUpdateLayoutSettings}
                       tracks={project.tracks}
                       masterVolume={masterVolume}
-                      onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+                      onUpdateMasterVolume={handleUpdateMasterVolume}
                       selectedTrackId={selectedTrackId}
                       onSelectTrack={handleSelectTrack}
                       onUpdateTrack={handleUpdateTrack}
@@ -2855,9 +2907,12 @@ export function App() {
           {/* BOTTOM MIXER — standard layout only */}
           {layoutMode === 'standard' && isMixerOpen && (
             <Mixer
+              projectId={project.id}
+              layoutSettings={project.layoutSettings}
+              onUpdateLayoutSettings={handleUpdateLayoutSettings}
               tracks={project.tracks}
               masterVolume={masterVolume}
-              onUpdateMasterVolume={(v) => { setMasterVolume(v); audioEngine.setMasterVolume(v); }}
+              onUpdateMasterVolume={handleUpdateMasterVolume}
               selectedTrackId={selectedTrackId}
               onSelectTrack={handleSelectTrack}
               onUpdateTrack={handleUpdateTrack}

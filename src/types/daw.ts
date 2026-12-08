@@ -190,6 +190,21 @@ export interface VideoTrackData {
   thumbnailUrl?: string;
 }
 
+export interface ProjectLayoutSettings {
+  pixelsPerSecond?: number;
+  defaultTrackHeight?: number;
+  trackHeights?: Record<string, number>;
+  trackHeaderWidth?: number;
+  collapsedGroups?: Record<string, boolean>;
+  mixerHeight?: number;
+  isMixerOpen?: boolean;
+  isMixerCollapsed?: boolean;
+  layoutMode?: 'standard' | 'vertical-console' | 'split-wings' | 'focus' | string;
+  masterVolume?: number;
+  masterPan?: number;
+  isMasterMuted?: boolean;
+}
+
 export interface ProjectData {
   id: string;
   userId?: string;
@@ -206,6 +221,7 @@ export interface ProjectData {
   videoTrack?: VideoTrackData; // Trilha de sincronização de vídeo (Legada / Primeira)
   videoTracks?: VideoTrackData[]; // Múltiplas trilhas/canais de vídeo
   masterPlugins?: TrackPlugins; // Cadeia de plugins do Master Bus (EQ, Compressor, Limiter, etc.)
+  layoutSettings?: ProjectLayoutSettings; // Dimensões das faixas, zoom, mixer e modo de layout salvos
 }
 
 export type VSSubTrackType = 'click' | 'guide' | 'drums' | 'bass' | 'keys' | 'guitar' | 'vocals' | 'other';
