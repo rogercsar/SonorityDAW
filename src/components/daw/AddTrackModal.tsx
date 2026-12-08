@@ -256,7 +256,7 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-zinc-950 border border-zinc-900 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl shadow-black/80 flex flex-col max-h-[92vh]">
+      <div className="bg-zinc-950 border border-zinc-800/90 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl shadow-black/80 flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-6 py-4 bg-zinc-950/40 border-b border-zinc-900/60 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -323,16 +323,20 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="p-5 space-y-4 overflow-y-auto flex-1">
           {modalMode === 'track' ? (
             /* ─── Track Mode Form ─── */
             <>
-              {/* Type Selector Grid */}
+              {/* Type Selector Grid (6 cards = 3 balanced rows in 2 cols) */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-zinc-300">
-                  Tipo de Instrumento / Canal
-                </label>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Tipo de Instrumento / Canal
+                  </label>
+                  <span className="text-[10px] text-zinc-500">Selecione o perfil de entrada</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {TRACK_TYPES.map((t) => {
                     const IconComponent = t.icon;
                     const isSelected = selectedType === t.id;
@@ -341,14 +345,14 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                         key={t.id}
                         type="button"
                         onClick={() => handleSelectType(t)}
-                        className={`bg-zinc-900/20 border rounded-xl p-3 flex items-start gap-3 transition-all text-left cursor-pointer ${
+                        className={`bg-zinc-900/30 border rounded-xl p-2.5 flex items-start gap-2.5 transition-all text-left cursor-pointer ${
                           isSelected
-                            ? 'shadow-xs'
-                            : 'border-zinc-900 hover:border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                            ? 'shadow-sm'
+                            : 'border-zinc-800/80 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200'
                         }`}
                         style={{
                           borderColor: isSelected ? t.defaultColor : undefined,
-                          backgroundColor: isSelected ? `${t.defaultColor}10` : undefined,
+                          backgroundColor: isSelected ? `${t.defaultColor}12` : undefined,
                         }}
                       >
                         <div
@@ -358,145 +362,166 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                           <IconComponent className="w-4 h-4" style={{ color: t.defaultColor }} />
                         </div>
                         <div className="flex flex-col min-w-0">
-                          <span className="text-xs font-bold text-zinc-100">{t.title}</span>
-                          <span className="text-[10px] text-zinc-400 leading-tight mt-0.5">
+                          <span className="text-xs font-bold text-zinc-100 leading-snug">{t.title}</span>
+                          <span className="text-[10px] text-zinc-400 leading-tight mt-0.5 line-clamp-2">
                             {t.desc}
                           </span>
                         </div>
                       </button>
                     );
                   })}
-                </div>
 
-                {/* Quick Action: Video Sync Track */}
-                {onOpenImportVideo && (
-                  <div className="pt-1.5">
+                  {/* Quick Action: Video Sync Track (completes 6th grid cell symmetrically) */}
+                  {onOpenImportVideo && (
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onOpenImportVideo();
                       }}
-                      className="w-full bg-red-950/25 hover:bg-red-950/45 border border-red-500/30 hover:border-red-500/60 rounded-xl p-2.5 flex items-center justify-between text-left transition-all cursor-pointer group shadow-xs"
+                      className="bg-red-950/20 hover:bg-red-950/40 border border-red-500/30 hover:border-red-500/60 rounded-xl p-2.5 flex items-start gap-2.5 text-left transition-all cursor-pointer group shadow-xs"
                     >
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-red-500/20 flex items-center justify-center shrink-0 text-red-400 group-hover:bg-red-500 group-hover:text-white transition-colors">
-                          <Film className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="text-xs font-bold text-zinc-100 group-hover:text-white flex items-center gap-1.5">
-                            Trilha de Vídeo Sincronizado (VS / YouTube / Local)
-                            <span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-red-900/80 text-red-300 border border-red-700/50">Novo</span>
-                          </div>
-                          <div className="text-[10px] text-zinc-400 group-hover:text-zinc-300">
-                            Vincule um arquivo .mp4 local ou link do YouTube com Master Clock
-                          </div>
-                        </div>
+                      <div className="w-7 h-7 rounded-lg bg-red-500/20 flex items-center justify-center shrink-0 mt-0.5 text-red-400 group-hover:bg-red-500 group-hover:text-white transition-colors">
+                        <Film className="w-4 h-4" />
                       </div>
-                      <Plus className="w-4 h-4 text-red-400 group-hover:scale-110 transition-transform mr-1" />
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <div className="text-xs font-bold text-zinc-100 group-hover:text-white flex items-center gap-1.5 leading-snug">
+                          <span className="truncate">Vídeo Sincronizado</span>
+                          <span className="text-[9px] uppercase font-mono px-1 rounded bg-red-900/80 text-red-300 border border-red-700/50 shrink-0">Novo</span>
+                        </div>
+                        <span className="text-[10px] text-zinc-400 group-hover:text-zinc-300 leading-tight mt-0.5 line-clamp-2">
+                          Vincule .mp4 local ou YouTube com Master Clock
+                        </span>
+                      </div>
                     </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Name Field */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">
-                  Nome da Faixa
-                </label>
-                <input
-                  type="text"
-                  value={trackName}
-                  onChange={(e) => setTrackName(e.target.value)}
-                  required
-                  placeholder="Ex: Áudio Vocal, Sintetizador Principal..."
-                  className="w-full bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500 font-medium"
-                />
-              </div>
-
-              {/* Quantity / Multiple Tracks Field */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                    Quantidade de Faixas
-                  </label>
-                  <span className="text-[10px] text-zinc-400 font-mono">
-                    {trackCount === 1 ? '1 faixa individual' : `${trackCount} faixas simultâneas`}
-                  </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center bg-zinc-900/60 border border-zinc-800 rounded-lg overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setTrackCount((prev) => Math.max(1, prev - 1))}
-                      className="w-8 h-8 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
-                    >
-                      -
-                    </button>
+              </div>
+
+              {/* Organized 2-Column Track Configuration Card */}
+              <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/25 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* Left: Name & Group */}
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-zinc-300 block">
+                      Nome da Faixa
+                    </label>
                     <input
-                      type="number"
-                      min={1}
-                      max={32}
-                      value={trackCount}
-                      onChange={(e) => setTrackCount(Math.max(1, Math.min(32, parseInt(e.target.value) || 1)))}
-                      className="w-12 h-8 text-center text-xs font-bold text-zinc-100 bg-transparent focus:outline-none"
+                      type="text"
+                      value={trackName}
+                      onChange={(e) => setTrackName(e.target.value)}
+                      required
+                      placeholder="Ex: Áudio Vocal, Sintetizador Principal..."
+                      className="w-full h-8 bg-zinc-950/70 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2.5 focus:outline-none focus:border-indigo-500 font-medium"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setTrackCount((prev) => Math.min(32, prev + 1))}
-                      className="w-8 h-8 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                        <Folder className="w-3.5 h-3.5 text-violet-400" />
+                        Agrupar em Pasta
+                      </label>
+                      <span className="text-[10px] text-zinc-500">Opcional</span>
+                    </div>
+
+                    <select
+                      value={targetGroupOption}
+                      onChange={(e) => setTargetGroupOption(e.target.value)}
+                      className="w-full h-8 bg-zinc-950/70 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2 focus:outline-none focus:border-indigo-500 font-medium cursor-pointer"
                     >
-                      +
-                    </button>
-                  </div>
-                  {/* Quick count presets */}
-                  <div className="flex items-center gap-1">
-                    {[1, 2, 4, 8, 16].map((cnt) => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() => setTrackCount(cnt)}
-                        className={`px-2 py-1 text-[11px] font-mono rounded-md border transition-all cursor-pointer ${
-                          trackCount === cnt
-                            ? 'bg-indigo-600 border-indigo-500 text-white font-bold shadow-xs'
-                            : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {cnt}x
-                      </button>
-                    ))}
+                      <option value="none" className="bg-zinc-950">Nenhum Grupo (Raiz)</option>
+                      {existingGroups.map((g) => (
+                        <option key={g.id} value={g.id} className="bg-zinc-950">
+                          📁 {g.name}
+                        </option>
+                      ))}
+                      <option value="new" className="bg-zinc-950">➕ Criar Novo Grupo...</option>
+                    </select>
                   </div>
                 </div>
-              </div>
 
-              {/* Group Assignment Dropdown */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <Folder className="w-3.5 h-3.5 text-violet-400" />
-                    Agrupar em Pasta / Grupo
-                  </label>
-                  <span className="text-[10px] text-zinc-500 font-medium">Opcional</span>
+                {/* Right: Quantity & Color */}
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                        Quantidade
+                      </label>
+                      <span className="text-[10px] text-zinc-400 font-mono">
+                        {trackCount === 1 ? '1 faixa' : `${trackCount} faixas`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center bg-zinc-950/70 border border-zinc-800 rounded-lg overflow-hidden h-8">
+                        <button
+                          type="button"
+                          onClick={() => setTrackCount((prev) => Math.max(1, prev - 1))}
+                          className="w-7 h-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={32}
+                          value={trackCount}
+                          onChange={(e) => setTrackCount(Math.max(1, Math.min(32, parseInt(e.target.value) || 1)))}
+                          className="w-9 h-full text-center text-xs font-bold text-zinc-100 bg-transparent focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setTrackCount((prev) => Math.min(32, prev + 1))}
+                          className="w-7 h-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors text-sm font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 4, 8, 16].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => setTrackCount(cnt)}
+                            className={`px-1.5 h-8 text-[11px] font-mono rounded-md border transition-all cursor-pointer ${
+                              trackCount === cnt
+                                ? 'bg-indigo-600 border-indigo-500 text-white font-bold shadow-xs'
+                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {cnt}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-zinc-300 block">
+                      Cor do Canal
+                    </label>
+                    <div className="flex items-center gap-2 h-8">
+                      {COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setSelectedColor(c)}
+                          className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
+                            selectedColor === c
+                              ? 'scale-110 ring-2 ring-indigo-500 ring-offset-2 ring-offset-zinc-950'
+                              : 'hover:scale-110 opacity-80 hover:opacity-100'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <select
-                  value={targetGroupOption}
-                  onChange={(e) => setTargetGroupOption(e.target.value)}
-                  className="w-full bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 focus:outline-none focus:border-indigo-500 font-medium cursor-pointer"
-                >
-                  <option value="none" className="bg-zinc-950">Nenhum Grupo (Faixa Avulsa / Raiz)</option>
-                  {existingGroups.map((g) => (
-                    <option key={g.id} value={g.id} className="bg-zinc-950">
-                      📁 {g.name}
-                    </option>
-                  ))}
-                  <option value="new" className="bg-zinc-950">➕ Criar Novo Grupo para esta Faixa...</option>
-                </select>
-
-                {/* Inline New Group Input when "new" selected */}
+                {/* Inline New Group Input spans full width when "new" selected */}
                 {targetGroupOption === 'new' && (
-                  <div className="p-3 mt-2 rounded-xl bg-violet-950/20 border border-violet-800/40 space-y-2.5 animate-in fade-in">
+                  <div className="sm:col-span-2 p-3 rounded-xl bg-violet-950/20 border border-violet-800/40 grid grid-cols-1 sm:grid-cols-2 gap-3 animate-in fade-in">
                     <div>
                       <label className="text-[10px] font-semibold text-violet-300 block mb-1">
                         Nome do Novo Grupo
@@ -507,14 +532,14 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                         onChange={(e) => setInlineNewGroupName(e.target.value)}
                         placeholder="Ex: Vozes, Bateria, Metais, Guitarras..."
                         required={targetGroupOption === 'new'}
-                        className="w-full bg-zinc-900/40 border border-zinc-800 text-xs text-zinc-200 rounded-lg p-2 focus:outline-none focus:border-violet-500 font-medium"
+                        className="w-full h-8 bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2.5 focus:outline-none focus:border-violet-500 font-medium"
                       />
                     </div>
                     <div>
                       <label className="text-[10px] font-semibold text-violet-300 block mb-1">
                         Cor do Grupo
                       </label>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 h-8">
                         {GROUP_COLORS.map((c) => (
                           <button
                             key={c}
@@ -532,28 +557,6 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
-
-              {/* Color Picker */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">
-                  Cor do Canal
-                </label>
-                <div className="flex items-center gap-2">
-                  {COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setSelectedColor(c)}
-                      className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
-                        selectedColor === c
-                          ? 'scale-110 ring-2 ring-indigo-500 ring-offset-2 ring-offset-zinc-950'
-                          : 'hover:scale-110 opacity-80 hover:opacity-100'
-                      }`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                </div>
               </div>
             </>
           ) : (
@@ -737,8 +740,9 @@ export const AddTrackModal: React.FC<AddTrackModalProps> = ({
             </>
           )}
 
-          {/* Footer Actions */}
-          <div className="pt-3 flex items-center justify-end gap-3 border-t border-zinc-900">
+          </div>
+          {/* Fixed Footer Actions */}
+          <div className="px-5 py-3.5 flex items-center justify-end gap-3 border-t border-zinc-900 bg-zinc-950/90 shrink-0">
             <button
               type="button"
               onClick={onClose}
