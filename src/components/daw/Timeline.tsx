@@ -1827,6 +1827,15 @@ export const Timeline: React.FC<TimelineProps> = ({
       // (para poder arrastar múltiplos); senão, seleciona só este
       if (selectedClipIdsRef.current.has(clip.id)) {
         nextSelectedIds = new Set(selectedClipIdsRef.current);
+      } else if (selectedTrackIdsRef.current.has(trackId) && selectedTrackIdsRef.current.size > 1) {
+        nextSelectedIds = new Set<string>();
+        for (const t of tracksRef.current) {
+          if (selectedTrackIdsRef.current.has(t.id)) {
+            for (const c of t.clips) {
+              nextSelectedIds.add(c.id);
+            }
+          }
+        }
       } else {
         nextSelectedIds = new Set([clip.id]);
       }
