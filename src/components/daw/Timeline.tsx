@@ -1062,11 +1062,9 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const handleTrackPointerDown = (e: React.PointerEvent, trackId: string) => {
     if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
     dragSrcIdRef.current = trackId;
-    const target = e.currentTarget as HTMLElement;
-    try {
-      target.setPointerCapture(e.pointerId);
-    } catch { }
 
     const onPointerMove = (moveEv: PointerEvent) => {
       const el = document.elementFromPoint(moveEv.clientX, moveEv.clientY);
@@ -1079,31 +1077,31 @@ export const Timeline: React.FC<TimelineProps> = ({
       }
     };
 
-    const onPointerUp = (upEv: PointerEvent) => {
-      target.removeEventListener('pointermove', onPointerMove);
-      target.removeEventListener('pointerup', onPointerUp);
-      try {
-        target.releasePointerCapture(upEv.pointerId);
-      } catch { }
+    const finishPointerDrag = (upEv?: PointerEvent) => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', finishPointerDrag);
+      window.removeEventListener('pointercancel', cancelPointerDrag);
 
-      const el = document.elementFromPoint(upEv.clientX, upEv.clientY);
-      const row = el?.closest('[data-track-id]');
-      const dropTargetId = row?.getAttribute('data-track-id');
-      const srcId = dragSrcIdRef.current;
-      if (srcId && dropTargetId && srcId !== dropTargetId) {
-        const ids = tracks.map((t) => t.id);
-        const movingIds = selectedTrackIdsRef.current.has(srcId) && selectedTrackIdsRef.current.size > 1
-          ? ids.filter((id) => selectedTrackIdsRef.current.has(id))
-          : [srcId];
-        if (!movingIds.includes(dropTargetId)) {
-          const remainingIds = ids.filter((id) => !movingIds.includes(id));
-          const targetIndex = remainingIds.indexOf(dropTargetId);
-          if (targetIndex !== -1) {
-            const isMovingDown = ids.indexOf(srcId) < ids.indexOf(dropTargetId);
-            const insertIndex = isMovingDown ? targetIndex + 1 : targetIndex;
-            const reordered = [...remainingIds];
-            reordered.splice(insertIndex, 0, ...movingIds);
-            onReorderTracks(reordered);
+      if (upEv) {
+        const el = document.elementFromPoint(upEv.clientX, upEv.clientY);
+        const row = el?.closest('[data-track-id]');
+        const dropTargetId = row?.getAttribute('data-track-id');
+        const srcId = dragSrcIdRef.current;
+        if (srcId && dropTargetId && srcId !== dropTargetId) {
+          const ids = tracksRef.current.map((t) => t.id);
+          const movingIds = selectedTrackIdsRef.current.has(srcId) && selectedTrackIdsRef.current.size > 1
+            ? ids.filter((id) => selectedTrackIdsRef.current.has(id))
+            : [srcId];
+          if (!movingIds.includes(dropTargetId)) {
+            const remainingIds = ids.filter((id) => !movingIds.includes(id));
+            const targetIndex = remainingIds.indexOf(dropTargetId);
+            if (targetIndex !== -1) {
+              const isMovingDown = ids.indexOf(srcId) < ids.indexOf(dropTargetId);
+              const insertIndex = isMovingDown ? targetIndex + 1 : targetIndex;
+              const reordered = [...remainingIds];
+              reordered.splice(insertIndex, 0, ...movingIds);
+              onReorderTracks(reordered);
+            }
           }
         }
       }
@@ -1111,8 +1109,11 @@ export const Timeline: React.FC<TimelineProps> = ({
       dragSrcIdRef.current = null;
     };
 
-    target.addEventListener('pointermove', onPointerMove);
-    target.addEventListener('pointerup', onPointerUp);
+    const cancelPointerDrag = () => finishPointerDrag();
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', finishPointerDrag);
+    window.addEventListener('pointercancel', cancelPointerDrag);
   };
 
   // Track Group Edit & Delete State
