@@ -118,7 +118,7 @@ interface TimelineProps {
 
   // ── Unified Studio Top Bar Props ──
   projectName?: string;
-  projectTabs?: { id: string; name: string }[];
+  projectTabs?: { id: string; name: string; hasUnsavedChanges?: boolean }[];
   activeProjectTabId?: string;
   onSelectProjectTab?: (id: string) => void;
   onCloseProjectTab?: (id: string) => void;
@@ -2748,12 +2748,15 @@ export const Timeline: React.FC<TimelineProps> = ({
               <div key={tab.id} className={`daw-project-tab group flex h-full max-w-[220px] min-w-[96px] items-center border-r ${isActive ? 'is-active' : ''}`}>
                 <button
                   type="button"
-                  title={tab.name}
+                  title={tab.hasUnsavedChanges ? `${tab.name} * (alterações não salvas)` : tab.name}
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => onSelectProjectTab?.(tab.id)}
                   className="min-w-0 flex-1 truncate px-3 text-left text-[12px]"
                 >
                   {tab.name}
+                  {tab.hasUnsavedChanges && (
+                    <span className="text-amber-400 font-bold" aria-label="Alterações não salvas"> *</span>
+                  )}
                 </button>
                 {projectTabs.length > 1 && (
                   <button

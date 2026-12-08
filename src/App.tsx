@@ -2698,7 +2698,14 @@ export function App() {
           <Timeline
             projectId={project.id}
             projectName={project.name}
-            projectTabs={openProjectTabs}
+            projectTabs={openProjectTabs.map((tab) => ({
+              id: tab.id,
+              name: tab.id === project.id ? project.name : tab.name,
+              hasUnsavedChanges: tab.id === project.id
+                ? hasUnsavedChanges
+                : (savedFingerprintsMapRef.current[tab.id] !== undefined &&
+                   getProjectFingerprint(tab) !== savedFingerprintsMapRef.current[tab.id]),
+            }))}
             activeProjectTabId={activeProjectTabId}
             onSelectProjectTab={(id) => {
               const selectedTab = openProjectTabs.find((tab) => tab.id === id);
