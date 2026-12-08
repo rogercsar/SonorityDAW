@@ -30,6 +30,13 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
     recStartRef.current = recordingStartTime;
   }, [recordingStartTime]);
 
+  const trackIdRef = useRef(track.id);
+  useEffect(() => {
+    trackIdRef.current = track.id;
+  }, [track.id]);
+
+  const nativePeaksRef = useRef<number[]>([]);
+
   useEffect(() => {
     let animId: number;
     const waveBuffer = new Uint8Array(256);
@@ -91,6 +98,7 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           ctx.stroke();
 
           // Analyser instantâneo para medidor VU e vibração da agulha
+          // Combina WebAudio analyser + pico nativo ASIO por pista (track.id)
           const analyser = audioEngine.getRecordingAnalyser();
           let instantLevel = 0;
           if (analyser) {
@@ -102,6 +110,10 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
             }
             instantLevel = Math.min(1, sum * 1.8);
           }
+          const nativeInstant = audioEngine.getTrackLivePeak(trackIdRef.current);
+          if (nativeInstant > instantLevel) {
+            instantLevel = Math.min(1, nativeInstant);
+          }
 
           if (meterRef.current) {
             meterRef.current.style.transform = `scaleY(${Math.max(0.08, instantLevel)})`;
@@ -111,13 +123,23 @@ export const LiveRecordingClip: React.FC<LiveRecordingClipProps> = ({
           // Desenho simétrico com linhas verticais finas de 1.5px e espaçamento de 1px
           const peaks = audioEngine.getLiveRecordingPeaks();
           const peakInterval = AudioEngine.RECORDING_PEAK_INTERVAL;
+          const bucketIdx = Math.max(0, Math.floor(elapsed / peakInterval));
+          const nativePeaks = nativePeaksRef.current;
+          while (nativePeaks.length <= bucketIdx) {
+            nativePeaks.push(0);
+          }
+          if (nativeInstant > (nativePeaks[bucketIdx] || 0)) {
+            nativePeaks[bucketIdx] = nativeInstant;
+          }
+
           const pps = ppsRef.current;
           const barWidth = 1.5;
+          const totalBuckets = Math.max(peaks.length, nativePeaks.length);
 
           ctx.fillStyle = track.color || '#f43f5e';
 
-          for (let i = 0; i < peaks.length; i++) {
-            const peak = Math.max(0.03, peaks[i]);
+          for (let i = 0; i < totalBuckets; i++) {
+            const peak = Math.max(0.03, peaks[i] || 0, nativePeaks[i] || 0);
             const peakTimeSec = i * peakInterval;
             const barX = Math.round(peakTimeSec * pps);
 

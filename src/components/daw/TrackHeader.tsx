@@ -710,14 +710,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
         {/* Reorder drag handle */}
         <div
-          draggable
           onClick={(e) => e.stopPropagation()}
-          onDragStart={(e) => {
-            e.stopPropagation();
-            if (onDragStart) onDragStart(e, track.id);
-          }}
           onPointerDown={(e) => {
             e.stopPropagation();
+            e.preventDefault();
             if (onPointerReorderStart) onPointerReorderStart(e, track.id);
           }}
           className="p-0.5 rounded cursor-grab active:cursor-grabbing text-zinc-500 hover:text-white transition-colors touch-none"
