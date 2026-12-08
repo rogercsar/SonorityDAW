@@ -56,6 +56,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const [isInspecting, setIsInspecting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccessId, setSyncSuccessId] = useState<string | null>(null);
+  const [dawLoadedToast, setDawLoadedToast] = useState<string | null>(null);
   const [filterFormat, setFilterFormat] = useState<'all' | 'vst2' | 'vst3' | 'soundfont' | 'sample_pack'>('all');
 
   // Inicializa conexão (força ping real ao Companion) e depois carrega caminhos padrão e cache local
@@ -345,14 +346,15 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         });
 
         onSelectInstrument?.(inspection);
-        onClose();
+        setActiveInspection((prev) => prev || inspection);
+        setDawLoadedToast(`"${inspection.name}" carregado na DAW! Você pode ativar outros plugins ou fechar esta janela.`);
       } catch (err) {
         console.error('Erro ao ativar na DAW:', err);
       } finally {
         setIsSyncing(false);
       }
     },
-    [onSelectInstrument, onClose]
+    [onSelectInstrument]
   );
 
   // Ativação rápida diretamente a partir do item da lista
@@ -795,9 +797,24 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
                       title="Sincronizar e carregar imediatamente no Rack da DAW"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>Usar na DAW</span>
+                      <span>{syncSuccessId === activeInspection.file_path ? 'Carregado na DAW ✓' : 'Usar na DAW'}</span>
                     </button>
                   </div>
+                  {dawLoadedToast && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-700/50 bg-emerald-950/50 px-3 py-1.5 text-[11px] text-emerald-300">
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                        <span>{dawLoadedToast}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDawLoadedToast(null)}
+                        className="text-emerald-400/80 hover:text-emerald-200 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* ui_schema JSON Gerado & Lista de Controles Dinâmicos */}
