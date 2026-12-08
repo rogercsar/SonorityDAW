@@ -1046,8 +1046,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     const remainingIds = ids.filter((id) => !movingIds.includes(id));
     const targetIndex = remainingIds.indexOf(dropTargetId);
     if (targetIndex === -1) return;
+    const isMovingDown = ids.indexOf(srcId) < ids.indexOf(dropTargetId);
+    const insertIndex = isMovingDown ? targetIndex + 1 : targetIndex;
     const reordered = [...remainingIds];
-    reordered.splice(targetIndex, 0, ...movingIds);
+    reordered.splice(insertIndex, 0, ...movingIds);
     onReorderTracks(reordered);
     setDragOverTrackId(null);
     dragSrcIdRef.current = null;
@@ -1097,8 +1099,10 @@ export const Timeline: React.FC<TimelineProps> = ({
           const remainingIds = ids.filter((id) => !movingIds.includes(id));
           const targetIndex = remainingIds.indexOf(dropTargetId);
           if (targetIndex !== -1) {
+            const isMovingDown = ids.indexOf(srcId) < ids.indexOf(dropTargetId);
+            const insertIndex = isMovingDown ? targetIndex + 1 : targetIndex;
             const reordered = [...remainingIds];
-            reordered.splice(targetIndex, 0, ...movingIds);
+            reordered.splice(insertIndex, 0, ...movingIds);
             onReorderTracks(reordered);
           }
         }
@@ -1876,187 +1880,10 @@ export const Timeline: React.FC<TimelineProps> = ({
     [tracks, onUpdateTrack]
   );
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    // Lê o estado de drag do ref (sempre atualizado, sem closure stale)
-    const drag = draggingClipRef.current;
-    if (!drag) return;
-    const deltaX = e.clientX - drag.startX;
-    if (Math.abs(deltaX) > 2) {
-      drag.hasMoved = true;
-    }
-    const deltaTime = deltaX / pixelsPerSecond;
-
-    const isMultiDrag = drag.initialPositions && Object.keys(drag.initialPositions).length > 1;
-
-    if (isMultiDrag && drag.initialPositions) {
-      // ── MULTI-CLIP DRAG: move todos os clipes selecionados pelo mesmo delta ──
-      const positions = drag.initialPositions;
-
-      // Calcula o deslocamento alvo para o clipe âncora e aplica snap nele
-      const anchorInitial = positions[drag.clipId]?.startTime ?? drag.initialStartTime;
-      let anchorTargetTime = Math.max(0, anchorInitial + deltaTime);
-
-      const track = tracks.find((t) => t.id === drag.trackId);
-      const currentClip = track?.clips.find((c) => c.id === drag.clipId);
-      const clipDuration = currentClip ? currentClip.duration : 0;
-
-      // Snap magnético aplicado apenas no clipe âncora
-      if (isSnapEnabled && clipDuration > 0 && track) {
-        const snapThresholdSec = 14 / pixelsPerSecond;
-        let closestSnapTime: number | null = null;
-        let minDiff = snapThresholdSec;
-        let guideLabel: string | null = null;
-        let guideX: number | null = null;
-
-        const selectedIdsSet = new Set(Object.keys(positions));
-        const otherClips = track.clips.filter((c) => !selectedIdsSet.has(c.id));
-        for (const other of otherClips) {
-          const otherEnd = other.startTime + other.duration;
-          const diffA = Math.abs(anchorTargetTime - otherEnd);
-          if (diffA < minDiff) { minDiff = diffA; closestSnapTime = otherEnd; guideLabel = `Colado a "${other.name}"`; guideX = otherEnd * pixelsPerSecond; }
-          const diffB = Math.abs(anchorTargetTime + clipDuration - other.startTime);
-          if (diffB < minDiff) { minDiff = diffB; closestSnapTime = Math.max(0, other.startTime - clipDuration); guideLabel = `Colado a "${other.name}"`; guideX = other.startTime * pixelsPerSecond; }
-          const diffC = Math.abs(anchorTargetTime - other.startTime);
-          if (diffC < minDiff) { minDiff = diffC; closestSnapTime = other.startTime; guideLabel = `Alinhado com "${other.name}"`; guideX = other.startTime * pixelsPerSecond; }
-        }
-        if (Math.abs(anchorTargetTime - currentTime) < minDiff) { minDiff = Math.abs(anchorTargetTime - currentTime); closestSnapTime = currentTime; guideLabel = 'Marcador'; guideX = currentTime * pixelsPerSecond; }
-        const nearestBar = Math.round(anchorTargetTime / secondsPerBar) * secondsPerBar;
-        if (Math.abs(anchorTargetTime - nearestBar) < minDiff) { closestSnapTime = nearestBar; guideLabel = `Compasso ${Math.round(nearestBar / secondsPerBar) + 1}`; guideX = nearestBar * pixelsPerSecond; }
-        if (closestSnapTime !== null) { anchorTargetTime = Number(closestSnapTime.toFixed(3)); setSnapGuideX(guideX); setSnapLabel(guideLabel); }
-        else { setSnapGuideX(null); setSnapLabel(null); }
-      } else {
-        setSnapGuideX(null);
-        setSnapLabel(null);
-      }
-
-      // Delta real após snap (pode diferir do deltaTime bruto)
-      const snappedDelta = anchorTargetTime - anchorInitial;
-
-      // Garante que nenhum clipe vai abaixo de 0
-      const minInitial = Math.min(...Object.values(positions).map((p) => p.startTime));
-      const effectiveDelta = minInitial + snappedDelta < 0 ? -minInitial : snappedDelta;
-
-      // Aplica o delta a cada faixa que tem clipes selecionados
-      const trackUpdatesMap = new Map<string, AudioClip[]>();
-      for (const track of tracks) {
-        const hasSelected = track.clips.some((c) => positions[c.id]);
-        if (hasSelected) {
-          const updatedClips = track.clips.map((c) => {
-            const pos = positions[c.id];
-            if (pos) {
-              return { ...c, startTime: Math.max(0, Number((pos.startTime + effectiveDelta).toFixed(3))) };
-            }
-            return c;
-          });
-          trackUpdatesMap.set(track.id, updatedClips);
-        }
-      }
-
-      if (onUpdateTracks) {
-        const updatedTracks = tracks.map((t) =>
-          trackUpdatesMap.has(t.id) ? { ...t, clips: trackUpdatesMap.get(t.id)! } : t
-        );
-        onUpdateTracks(updatedTracks);
-      } else {
-        for (const [tId, clips] of trackUpdatesMap) {
-          const t = tracks.find((tr) => tr.id === tId);
-          if (t) onUpdateTrack({ ...t, clips });
-        }
-      }
-      return;
-    }
-
-    // ── SINGLE CLIP DRAG (comportamento original) ──
-    let targetStartTime = Math.max(0, drag.initialStartTime + deltaTime);
-
-    const track = tracks.find((t) => t.id === drag.trackId);
-    if (!track) return;
-    const currentClip = track.clips.find((c) => c.id === drag.clipId);
-    const clipDuration = currentClip ? currentClip.duration : 0;
-
-    // Magnetic Anchors Logic
-    if (isSnapEnabled && clipDuration > 0) {
-      const snapThresholdSec = 14 / pixelsPerSecond; // ~14px tolerance
-      let closestSnapTime: number | null = null;
-      let minDiff = snapThresholdSec;
-      let guideLabel: string | null = null;
-      let guideX: number | null = null;
-
-      // 1. Anchors to other clips on the same track (snap to start or end)
-      const otherClips = track.clips.filter((c) => c.id !== draggingClip.clipId);
-      for (const other of otherClips) {
-        const otherStart = other.startTime;
-        const otherEnd = other.startTime + other.duration;
-
-        // Anchor A: Colar início deste bloco no fim do bloco anterior (Snap Start to Other End)
-        const diffStartToOtherEnd = Math.abs(targetStartTime - otherEnd);
-        if (diffStartToOtherEnd < minDiff) {
-          minDiff = diffStartToOtherEnd;
-          closestSnapTime = otherEnd;
-          guideLabel = `Colado a "${other.name}"`;
-          guideX = otherEnd * pixelsPerSecond;
-        }
-
-        // Anchor B: Colar fim deste bloco no início do próximo bloco (Snap End to Other Start)
-        const diffEndToOtherStart = Math.abs(targetStartTime + clipDuration - otherStart);
-        if (diffEndToOtherStart < minDiff) {
-          minDiff = diffEndToOtherStart;
-          closestSnapTime = Math.max(0, otherStart - clipDuration);
-          guideLabel = `Colado a "${other.name}"`;
-          guideX = otherStart * pixelsPerSecond;
-        }
-
-        // Anchor C: Alinhar início com início
-        const diffStartToStart = Math.abs(targetStartTime - otherStart);
-        if (diffStartToStart < minDiff) {
-          minDiff = diffStartToStart;
-          closestSnapTime = otherStart;
-          guideLabel = `Alinhado com "${other.name}"`;
-          guideX = otherStart * pixelsPerSecond;
-        }
-      }
-
-      // 2. Playhead anchor
-      if (Math.abs(targetStartTime - currentTime) < minDiff) {
-        minDiff = Math.abs(targetStartTime - currentTime);
-        closestSnapTime = currentTime;
-        guideLabel = 'Marcador';
-        guideX = currentTime * pixelsPerSecond;
-      }
-      if (Math.abs(targetStartTime + clipDuration - currentTime) < minDiff) {
-        minDiff = Math.abs(targetStartTime + clipDuration - currentTime);
-        closestSnapTime = Math.max(0, currentTime - clipDuration);
-        guideLabel = 'Marcador';
-        guideX = currentTime * pixelsPerSecond;
-      }
-
-      // 3. Bar beat anchor
-      const nearestBar = Math.round(targetStartTime / secondsPerBar) * secondsPerBar;
-      if (Math.abs(targetStartTime - nearestBar) < minDiff) {
-        minDiff = Math.abs(targetStartTime - nearestBar);
-        closestSnapTime = nearestBar;
-        guideLabel = `Compasso ${Math.round(nearestBar / secondsPerBar) + 1}`;
-        guideX = nearestBar * pixelsPerSecond;
-      }
-
-      if (closestSnapTime !== null) {
-        targetStartTime = Number(closestSnapTime.toFixed(3));
-        setSnapGuideX(guideX);
-        setSnapLabel(guideLabel);
-      } else {
-        setSnapGuideX(null);
-        setSnapLabel(null);
-      }
-    } else {
-      setSnapGuideX(null);
-      setSnapLabel(null);
-    }
-
-    const newStartTime = Math.max(0, Number(targetStartTime.toFixed(3)));
-    const updatedClips = track.clips.map((c) =>
-      c.id === drag.clipId ? { ...c, startTime: newStartTime } : c
-    );
-    onUpdateTrack({ ...track, clips: updatedClips });
+  const handleMouseMove = (_e: React.MouseEvent) => {
+    // O arraste de clipes (simples e múltiplo) é tratado exclusivamente em handleGlobalWindowMouseMove
+    // para evitar conflito de closures e garantir suporte consistente a scrollDiff + auto-scroll.
+    return;
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
