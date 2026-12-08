@@ -1,5 +1,5 @@
 import React from 'react';
-import { Music, Mic2, Zap, Cloud, Sliders, Cpu, User, Download } from 'lucide-react';
+import { Music, Mic2, User, LogOut } from 'lucide-react';
 
 interface DashboardPageProps {
   user: any;
@@ -11,6 +11,12 @@ interface DashboardPageProps {
 
 export function DashboardPage({ user, onSelectMode, onLogout, onGoHome, onOpenProfile }: DashboardPageProps) {
   const displayName = user?.user_metadata?.name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Músico';
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part: string) => part[0]?.toUpperCase() || '')
+    .join('') || 'M';
 
   return (
     <div className="dashboard-bg min-h-screen w-full flex flex-col">
@@ -25,37 +31,37 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome, onOpenPr
           </span>
         </button>
 
-        <div className="flex items-center gap-2.5 sm:gap-4">
-          <a
-            href="/downloads/Sonority.DAW_0.2.0_x64-setup.exe"
-            download="Sonority.DAW_0.2.0_x64-setup.exe"
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 transition-colors shadow-sm"
-            title="Baixar instalador desktop para Windows (4.4 MB)"
-          >
-            <Download size={13} className="text-indigo-400" />
-            <span className="font-semibold">Baixar Desktop</span>
-          </a>
+        <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 backdrop-blur-md">
+          <div className="flex items-center gap-2.5 pr-1">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center text-[11px] font-bold text-white shadow-sm">
+              {initials}
+            </div>
+            <div className="hidden sm:flex flex-col leading-tight">
+              <span className="text-[10px] uppercase tracking-wider text-neutral-400">Produtor</span>
+              <span className="text-xs font-semibold text-white max-w-[140px] truncate">{displayName}</span>
+            </div>
+          </div>
+
+          <div className="h-5 w-px bg-white/10 hidden sm:block" />
 
           {onOpenProfile && (
             <button
               onClick={onOpenProfile}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-white/20 text-neutral-200 hover:bg-white/10 transition-colors"
+              className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg text-neutral-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               title="Acessar Painel do Produtor e Downloads"
             >
               <User size={13} className="text-indigo-400" />
-              <span>Meu Perfil</span>
+              <span className="font-medium">Meu Perfil</span>
             </button>
           )}
 
-          <span className="text-sm text-neutral-400 hidden lg:inline">
-            Olá, <span className="text-white font-medium">{displayName}</span>
-          </span>
-
           <button
             onClick={onLogout}
-            className="text-xs px-3 py-1.5 rounded-lg border border-white/20 text-neutral-300 hover:bg-white/10 transition-colors"
+            className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+            title="Sair da conta"
           >
-            Sair
+            <LogOut size={13} />
+            <span>Sair</span>
           </button>
         </div>
       </header>
@@ -128,20 +134,6 @@ export function DashboardPage({ user, onSelectMode, onLogout, onGoHome, onOpenPr
             </div>
             <div className="mode-card-arrow">→</div>
           </button>
-        </div>
-
-        {/* Quick stats row */}
-        <div className="flex items-center gap-8 mt-14 text-center">
-          {[
-            { icon: <Cloud size={18} />, label: 'Sincronizado na Nuvem', color: 'text-violet-400' },
-            { icon: <Sliders size={18} />, label: 'Plugins DSP Nativos', color: 'text-cyan-400' },
-            { icon: <Cpu size={18} />, label: 'IA de Mixagem', color: 'text-emerald-400' },
-          ].map((item) => (
-            <div key={item.label} className="flex flex-col items-center gap-1">
-              <span className={item.color}>{item.icon}</span>
-              <span className="text-xs text-neutral-500">{item.label}</span>
-            </div>
-          ))}
         </div>
       </main>
     </div>

@@ -58,18 +58,29 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
   const handleCheckUpdates = useCallback(async () => {
     setChecking(true);
     try {
-      const res = await fetch('https://sonoritydaw.netlify.app/version.json', {
-        cache: 'no-store',
-      });
-      if (!res.ok) throw new Error('Falha ao consultar servidor de atualizações');
-      const data = await res.json();
-      const remoteVer = String(data.version || version);
+      const updateUrl = 'https://sonoritydaw.netlify.app/version.json';
+      let data: any;
+      const isTauri = typeof window !== 'undefined' && Boolean((window as any).__TAURI__);
+      if (isTauri) {
+        const { fetch: tauriFetch, ResponseType } = await import('@tauri-apps/api/http');
+        const res = await tauriFetch<any>(updateUrl, {
+          method: 'GET',
+          responseType: ResponseType.JSON,
+        });
+        if (!res.ok) throw new Error(`Falha ao consultar servidor de atualizações (HTTP ${res.status})`);
+        data = res.data;
+      } else {
+        const res = await fetch(updateUrl, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Falha ao consultar servidor de atualizações (HTTP ${res.status})`);
+        data = await res.json();
+      }
+      const remoteVer = String(data?.version || version);
       const hasUpdate = compareSemver(remoteVer, version) > 0;
       setUpdateStatus({
         checked: true,
         hasUpdate,
         remoteVersion: remoteVer,
-        downloadUrl: data.windowsInstallerUrl || 'https://sonoritydaw.netlify.app/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
+        downloadUrl: data?.windowsInstallerUrl || 'https://sonoritydaw.netlify.app/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
       });
     } catch (err: any) {
       setUpdateStatus({
@@ -156,6 +167,13 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
                 href={updateStatus.downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={async (e) => {
+                  if (typeof window !== 'undefined' && (window as any).__TAURI__ && updateStatus.downloadUrl) {
+                    e.preventDefault();
+                    const { open } = await import('@tauri-apps/api/shell');
+                    await open(updateStatus.downloadUrl);
+                  }
+                }}
                 className="flex items-center gap-1 rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-cyan-500"
               >
                 <Download size={12} />

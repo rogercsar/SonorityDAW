@@ -3,7 +3,7 @@ import { ProjectData } from '../../types/daw';
 import { getDefaultDemoProject, saveProject, getStoredLocalProjects, loadUserProjects, deleteProject } from '../../services/projectService';
 import {
   Plus, Mic2, ChevronLeft, Trash2, Copy, Play,
-  Clock, Calendar, MoreVertical, Music2, FileAudio
+  Calendar, MoreVertical, Music2, Pencil, Check, X
 } from 'lucide-react';
 
 interface RecordingProjectsPageProps {
@@ -14,6 +14,8 @@ interface RecordingProjectsPageProps {
 export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjectsPageProps) {
   const [projects, setProjects] = useState<ProjectData[]>([]);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
 
   const refreshProjects = async () => {
     try {
@@ -93,6 +95,24 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
     setMenuOpenId(null);
   };
 
+  const handleStartRename = (p: ProjectData) => {
+    setEditingId(p.id);
+    setEditingName(p.name || 'Projeto Sem Título');
+    setMenuOpenId(null);
+  };
+
+  const handleSaveRename = async (p: ProjectData) => {
+    const trimmed = editingName.trim();
+    setEditingId(null);
+    if (!trimmed || trimmed === p.name) return;
+    await saveProject({
+      ...p,
+      name: trimmed,
+      updatedAt: new Date().toISOString(),
+    });
+    await refreshProjects();
+  };
+
   const formatDate = (iso: string) => {
     try { return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }); }
     catch { return iso; }
@@ -148,7 +168,55 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
                 <Mic2 size={28} className="text-cyan-400" />
               </div>
 
-              <h3 className="text-white font-semibold text-sm mb-1 truncate">{p.name || 'Projeto Sem Título'}</h3>
+              {editingId === p.id ? (
+                <div className="flex items-center gap-1.5 mb-1">
+                  <input
+                    type="text"
+                    value={editingName}
+                    onChange={(e) => setEditingName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveRename(p);
+                      if (e.key === 'Escape') setEditingId(null);
+                    }}
+                    autoFocus
+                    className="flex-1 min-w-0 bg-neutral-900 border border-cyan-500/60 rounded-lg px-2 py-1 text-sm text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSaveRename(p)}
+                    title="Salvar nome"
+                    className="p-1 rounded-lg bg-cyan-600/80 hover:bg-cyan-500 text-white transition-colors"
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(null)}
+                    title="Cancelar"
+                    className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-300 transition-colors"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <h3
+                    onDoubleClick={() => handleStartRename(p)}
+                    title="Duplo clique para renomear"
+                    className="text-white font-semibold text-sm truncate cursor-text"
+                  >
+                    {p.name || 'Projeto Sem Título'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => handleStartRename(p)}
+                    title="Renomear projeto"
+                    className="p-1 rounded text-neutral-500 hover:text-cyan-300 hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all flex-shrink-0"
+                  >
+                    <Pencil size={12} />
+                  </button>
+                </div>
+              )}
               <div className="flex items-center gap-3 text-xs text-neutral-500 mb-3">
                 <span className="flex items-center gap-1">
                   <Music2 size={11} /> {Array.isArray(p.tracks) ? p.tracks.length : 0} pistas
@@ -175,6 +243,12 @@ export function RecordingProjectsPage({ onBack, onOpenProject }: RecordingProjec
                   </button>
                   {menuOpenId === p.id && (
                     <div className="absolute right-0 bottom-full mb-1 w-36 bg-neutral-800 border border-white/10 rounded-xl shadow-xl overflow-hidden z-10">
+                      <button
+                        onClick={() => handleStartRename(p)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                      >
+                        <Pencil size={13} /> Renomear
+                      </button>
                       <button
                         onClick={() => handleDuplicate(p)}
                         className="w-full flex items-center gap-2 px-3 py-2 text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"

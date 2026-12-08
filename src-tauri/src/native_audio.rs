@@ -160,11 +160,18 @@ impl LockFreeMonitorRing {
     }
 
     #[inline]
+    pub fn available(&self) -> usize {
+        let w = self.write_idx.load(Ordering::Acquire);
+        let r = self.read_idx.load(Ordering::Relaxed);
+        w.wrapping_sub(r)
+    }
+
+    #[inline]
     pub fn push(&self, sample: f32) {
         let w = self.write_idx.load(Ordering::Relaxed);
         let r = self.read_idx.load(Ordering::Acquire);
-        if w.wrapping_sub(r) >= MONITOR_RING_CAP {
-            self.read_idx.store(w.wrapping_sub(1024), Ordering::Release);
+        if w.wrapping_sub(r) >= 512 {
+            self.read_idx.store(w.wrapping_sub(256), Ordering::Release);
         }
         self.buf[w & (MONITOR_RING_CAP - 1)].store(sample.to_bits(), Ordering::Relaxed);
         self.write_idx.store(w.wrapping_add(1), Ordering::Release);
@@ -246,6 +253,7 @@ impl NativeAudioEngine {
     {
         let out_ch_usize = (out_config.channels as usize).max(1);
         let mut last_mon_sample: f32 = 0.0;
+        let mut mon_primed: bool = false;
         out_device
             .build_output_stream(
                 out_config,
@@ -253,6 +261,14 @@ impl NativeAudioEngine {
                     let num_frames = data.len() / out_ch_usize;
                     let mut max_abs: f32 = 0.0;
                     let direct_mon = direct_mon_clone.load(Ordering::Relaxed);
+
+                    if direct_mon && !mon_primed {
+                        if mon_ring_clone.available() >= 64 {
+                            mon_primed = true;
+                        }
+                    } else if !direct_mon {
+                        mon_primed = false;
+                    }
 
                     let mut voices_opt = voices_clone.try_lock().ok();
 
@@ -264,20 +280,24 @@ impl NativeAudioEngine {
                             }
                         }
 
-                        let in_monitor = if direct_mon {
+                        let in_monitor = if direct_mon && mon_primed {
                             match mon_ring_clone.pop() {
                                 Some(s) => {
                                     last_mon_sample = s;
                                     s
                                 }
                                 None => {
-                                    last_mon_sample *= 0.95;
+                                    mon_primed = false;
+                                    last_mon_sample *= 0.995;
                                     last_mon_sample
                                 }
                             }
                         } else {
-                            last_mon_sample = 0.0;
-                            0.0
+                            last_mon_sample *= 0.995;
+                            if last_mon_sample.abs() < 1e-6 {
+                                last_mon_sample = 0.0;
+                            }
+                            last_mon_sample
                         };
 
                         let mut mixed = (synth_sample + in_monitor) * master_vol;
@@ -698,7 +718,10 @@ impl NativeAudioEngine {
             .map(|c| c.sample_format())
             .unwrap_or(SampleFormat::F32);
 
-        let mut candidate_out_formats = vec![out_sample_format];
+        let mut candidate_out_formats = Vec::new();
+        if matches!(out_sample_format, SampleFormat::I32 | SampleFormat::F32 | SampleFormat::I16) {
+            candidate_out_formats.push(out_sample_format);
+        }
         for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
             if !candidate_out_formats.contains(&fmt) {
                 candidate_out_formats.push(fmt);
@@ -807,7 +830,10 @@ impl NativeAudioEngine {
                 .as_ref()
                 .map(|c| c.sample_format())
                 .unwrap_or(SampleFormat::F32);
-            let mut candidate_in_formats = vec![in_sample_format];
+            let mut candidate_in_formats = Vec::new();
+            if matches!(in_sample_format, SampleFormat::I32 | SampleFormat::F32 | SampleFormat::I16) {
+                candidate_in_formats.push(in_sample_format);
+            }
             for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
                 if !candidate_in_formats.contains(&fmt) {
                     candidate_in_formats.push(fmt);

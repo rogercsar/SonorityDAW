@@ -2172,21 +2172,23 @@ export class AudioEngine {
         }
       }
       if (!stream) {
-        // Tentativa 2: deviceId exato com constraints padrão do navegador (habilita resampler WebRTC 44.1k->48k)
+        // Tentativa 2: deviceId exato sem trava de sampleRate, mantendo áudio puro sem filtros WebRTC
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: { exact: resolvedDeviceId },
               sampleRate: { ideal: ctx.sampleRate },
+              ...pureHardwareConstraints,
             },
           });
         } catch (err2) {
           lastError = err2;
-          // Tentativa 3: deviceId flexível
+          // Tentativa 3: deviceId flexível mantendo filtros WebRTC desativados
           try {
             stream = await navigator.mediaDevices.getUserMedia({
               audio: {
                 deviceId: resolvedDeviceId,
+                ...pureHardwareConstraints,
               },
             });
           } catch (err3) {

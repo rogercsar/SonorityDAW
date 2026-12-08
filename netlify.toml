@@ -4,6 +4,12 @@
   functions = "netlify/functions"
 
 [[headers]]
+  for = "/version.json"
+  [headers.values]
+    Access-Control-Allow-Origin = "*"
+    Cache-Control = "no-store"
+
+[[headers]]
   for = "/downloads/*"
   [headers.values]
     Content-Disposition = "attachment"
