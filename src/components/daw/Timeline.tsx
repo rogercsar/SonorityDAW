@@ -3382,12 +3382,15 @@ export const Timeline: React.FC<TimelineProps> = ({
                     }}
                     data-track-id={track.id}
                     className={`track-row-item border-b relative transition-all duration-150 ${isTrackSelected
-                        ? 'border-zinc-700/80'
+                        ? 'border-indigo-400/50'
                         : 'border-zinc-800/60 hover:bg-zinc-900/10'
                       }`}
                     style={{
                       height: `${h}px`,
-                      backgroundColor: isTrackSelected ? `${track.color}14` : undefined,
+                      backgroundColor: isTrackSelected ? `${track.color}26` : undefined,
+                      boxShadow: isTrackSelected
+                        ? 'inset 0 1px 0 0 rgba(129, 140, 248, 0.35), inset 0 -1px 0 0 rgba(129, 140, 248, 0.35)'
+                        : undefined,
                     }}
                   >
                     {/* Selected Track subtle left accent indicator stripe */}

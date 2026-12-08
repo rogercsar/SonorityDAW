@@ -1865,12 +1865,14 @@ export function App() {
     }
   };
 
-  const handleReorderTracks = (reorderedIds: string[]) => {
+  const handleReorderTracks = useCallback((reorderedIds: string[]) => {
     commitToHistory();
-    const trackMap = new Map(project.tracks.map(t => [t.id, t]));
-    const reordered = reorderedIds.map(id => trackMap.get(id)).filter(Boolean) as typeof project.tracks;
-    setProject(prev => ({ ...prev, tracks: reordered }));
-  };
+    setProject((prev) => {
+      const trackMap = new Map(prev.tracks.map((t) => [t.id, t]));
+      const reordered = reorderedIds.map((id) => trackMap.get(id)).filter(Boolean) as typeof prev.tracks;
+      return reordered.length > 0 ? { ...prev, tracks: reordered } : prev;
+    });
+  }, [commitToHistory]);
 
   // ─── Project Save/Load ────────────────────────────────────────────────────────
   const handleSaveProject = useCallback(async () => {

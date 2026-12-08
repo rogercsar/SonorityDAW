@@ -672,13 +672,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       }}
       className="w-full h-full flex-shrink-0 flex transition-all duration-75 select-none overflow-hidden"
       style={{
-        borderLeft: `3px solid ${track.isArmed && isSelected ? '#dc2626' : track.color}`,
+        borderLeft: `3px solid ${isSelected ? '#818cf8' : (track.isArmed ? '#dc2626' : track.color)}`,
         borderBottom: '1px solid #1c1d24',
         background: isDragging
           ? 'rgba(20,21,26,0.5)'
           : isSelected
-            ? track.isArmed ? '#2a1a1e' : '#1e212b'
+            ? track.isArmed ? '#381b22' : '#262d42'
             : track.isArmed ? '#241618' : '#14151a',
+        boxShadow: isSelected
+          ? 'inset 0 0 0 1px rgba(129, 140, 248, 0.65), inset 0 0 14px rgba(99, 102, 241, 0.14)'
+          : undefined,
         opacity: isDragging ? 0.4 : 1,
         height: height ? `${height}px` : '100%',
       }}
@@ -716,10 +719,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
             e.preventDefault();
             if (onPointerReorderStart) onPointerReorderStart(e, track.id);
           }}
-          className="p-0.5 rounded cursor-grab active:cursor-grabbing text-zinc-500 hover:text-white transition-colors touch-none"
+          className="px-0.5 py-1 rounded cursor-grab active:cursor-grabbing text-zinc-400 hover:text-white hover:bg-white/10 transition-colors touch-none"
           title="Arraste para reordenar"
         >
-          <GripVertical className="w-2.5 h-2.5" />
+          <GripVertical className="w-3 h-3" />
         </div>
       </div>
 
