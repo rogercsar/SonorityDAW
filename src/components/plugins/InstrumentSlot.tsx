@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Loader2,
   Volume2,
+  ExternalLink,
 } from 'lucide-react';
 
 interface InstrumentSlotProps {
@@ -445,7 +446,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
             isEnabled ? 'opacity-100' : 'opacity-50'
           }`}
         >
-          <div className="flex items-center justify-between pb-2 border-b border-zinc-900/60">
+          <div className="flex items-center justify-between pb-2 border-b border-zinc-900/60 gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
                 {currentPlugin.name}
@@ -453,6 +454,22 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-950/60 text-indigo-300 border border-indigo-800/50 uppercase">
                 {currentPlugin.format}
               </span>
+              {currentPlugin.format !== 'soundfont' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await companionService.openTrackInstrumentEditor(track.id, currentPlugin.name);
+                    if (!res.ok && res.error) {
+                      setStatusMsg({ type: 'error', text: res.error });
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold shadow-xs transition-colors cursor-pointer"
+                  title="Abrir a janela gráfica nativa (GUI) do plugin VST"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Abrir Interface (GUI)</span>
+                </button>
+              )}
             </div>
             <span className="text-[10px] text-zinc-400 font-mono flex items-center gap-1.5">
               <Volume2 className="w-3 h-3 text-emerald-400" />

@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use tauri::Manager;
 use sonority_daw::{
     http_bridge, native_audio, native_midi, scanner, supabase_sync, ui_schema, vst_host, ws_bridge,
 };
@@ -230,6 +231,119 @@ fn stop_instrument_recording_wavs(track_ids: Vec<String>) -> std::collections::H
     std::collections::HashMap::new()
 }
 
+#[tauri::command]
+async fn open_track_instrument_editor(
+    app: tauri::AppHandle,
+    track_id: String,
+    plugin_name: Option<String>,
+) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let app_clone = app.clone();
+    let tid = track_id.clone();
+    let title_name = plugin_name.unwrap_or_else(|| "Instrumento VST".to_string());
+
+    app.run_on_main_thread(move || {
+        let safe_id: String = tid
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let label = format!("vst-editor-{}", safe_id);
+
+        if let Some(existing) = app_clone.get_window(&label) {
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            let _ = tx.send(Ok(()));
+            return;
+        }
+
+        let blank_url = match "about:blank".parse() {
+            Ok(u) => tauri::WindowUrl::External(u),
+            Err(e) => {
+                let _ = tx.send(Err(format!("URL inválida: {}", e)));
+                return;
+            }
+        };
+
+        let win = match tauri::WindowBuilder::new(&app_clone, &label, blank_url)
+            .title(format!("{} — Interface VST", title_name))
+            .inner_size(800.0, 600.0)
+            .resizable(true)
+            .build()
+        {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = tx.send(Err(format!("Falha ao criar janela VST: {}", e)));
+                return;
+            }
+        };
+
+        #[cfg(target_os = "windows")]
+        {
+            let hwnd = match win.hwnd() {
+                Ok(h) => h.0 as *mut std::ffi::c_void,
+                Err(e) => {
+                    let _ = win.close();
+                    let _ = tx.send(Err(format!("HWND indisponível: {}", e)));
+                    return;
+                }
+            };
+
+            let open_res = {
+                match vst_host::get_global_instrument_manager().lock() {
+                    Ok(mut mgr) => mgr.open_editor(&tid, hwnd),
+                    Err(_) => Err("Motor de instrumentos ocupado.".to_string()),
+                }
+            };
+
+            match open_res {
+                Ok((w, h)) => {
+                    let _ = win.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+                    let tid_close = tid.clone();
+                    win.on_window_event(move |ev| {
+                        if let tauri::WindowEvent::CloseRequested { .. } = ev {
+                            if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+                                mgr.close_editor(&tid_close);
+                            }
+                        }
+                    });
+
+                    // Loop leve de idle para plugins VST2/VST3 enquanto a janela estiver aberta
+                    let app_idle = app_clone.clone();
+                    let label_idle = label.clone();
+                    let tid_idle = tid.clone();
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        if app_idle.get_window(&label_idle).is_none() {
+                            break;
+                        }
+                        let tid_run = tid_idle.clone();
+                        let _ = app_idle.run_on_main_thread(move || {
+                            if let Ok(mut mgr) = vst_host::get_global_instrument_manager().try_lock() {
+                                mgr.idle_editor(&tid_run);
+                            }
+                        });
+                    });
+
+                    let _ = tx.send(Ok(()));
+                }
+                Err(err) => {
+                    let _ = win.close();
+                    let _ = tx.send(Err(err));
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = win.close();
+            let _ = tx.send(Err("Janela nativa VST disponível apenas no Windows.".to_string()));
+        }
+    })
+    .map_err(|e| format!("Falha ao agendar thread UI: {}", e))?;
+
+    rx.await.unwrap_or_else(|_| Err("Janela cancelada.".to_string()))
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -316,6 +430,7 @@ async fn main() {
             get_track_instrument_peaks,
             start_instrument_recording,
             stop_instrument_recording_wavs,
+            open_track_instrument_editor,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

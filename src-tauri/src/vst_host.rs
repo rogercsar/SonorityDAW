@@ -1298,6 +1298,72 @@ impl InstrumentManager {
         }
     }
 
+    pub fn open_editor(&mut self, track_id: &str, hwnd: *mut std::ffi::c_void) -> Result<(i32, i32), String> {
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum instrumento carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InstrumentBackend::Vst2(vst_sess) => {
+                let mut ed = vst_sess
+                    .instance
+                    .get_editor()
+                    .ok_or_else(|| "Este plugin VST2 não possui interface gráfica.".to_string())?;
+                let (w, h) = ed.size();
+                if !ed.open(hwnd) {
+                    return Err("Falha ao abrir interface gráfica do plugin VST2.".to_string());
+                }
+                Ok((w.max(320), h.max(240)))
+            }
+            InstrumentBackend::Vst3 { plugin, .. } => {
+                if !plugin.has_editor() {
+                    return Err("Este plugin VST3 não possui interface gráfica.".to_string());
+                }
+                let (w, h) = plugin.get_editor_size().unwrap_or((800, 600));
+                let handle = unsafe { vst3_host::plugin::WindowHandle::from_hwnd(hwnd) };
+                plugin
+                    .open_editor(handle)
+                    .map_err(|e| format!("Falha ao abrir interface gráfica VST3: {}", e))?;
+                Ok((w.max(320), h.max(240)))
+            }
+            InstrumentBackend::SoundFont(_) => {
+                Err("Arquivos SoundFont (.sf2) não possuem janela gráfica nativa.".to_string())
+            }
+        }
+    }
+
+    pub fn close_editor(&mut self, track_id: &str) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            match &mut slot.backend {
+                InstrumentBackend::Vst2(vst_sess) => {
+                    if let Some(mut ed) = vst_sess.instance.get_editor() {
+                        ed.close();
+                    }
+                }
+                InstrumentBackend::Vst3 { plugin, .. } => {
+                    let _ = plugin.close_editor();
+                }
+                InstrumentBackend::SoundFont(_) => {}
+            }
+        }
+    }
+
+    pub fn idle_editor(&mut self, track_id: &str) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            match &mut slot.backend {
+                InstrumentBackend::Vst2(vst_sess) => {
+                    if let Some(mut ed) = vst_sess.instance.get_editor() {
+                        ed.idle();
+                    }
+                }
+                InstrumentBackend::Vst3 { plugin, .. } => {
+                    plugin.service_run_loop();
+                }
+                InstrumentBackend::SoundFont(_) => {}
+            }
+        }
+    }
+
     pub fn render_all(&mut self, mix_l: &mut [f32], mix_r: &mut [f32]) {
         for slot in self.slots.values_mut() {
             slot.render_into(mix_l, mix_r);

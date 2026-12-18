@@ -1052,6 +1052,21 @@ class CompanionService {
     }
   }
 
+  async openTrackInstrumentEditor(trackId: string, pluginName?: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isTauriAvailable()) {
+      return { ok: false, error: 'Disponível apenas no aplicativo Desktop.' };
+    }
+    try {
+      await window.__TAURI__!.invoke('open_track_instrument_editor', {
+        trackId,
+        pluginName: pluginName || null,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: typeof err === 'string' ? err : (err?.message || 'Falha ao abrir janela do plugin') };
+    }
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */
