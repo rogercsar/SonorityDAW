@@ -226,7 +226,13 @@ export const PluginRack: React.FC<PluginRackProps> = ({
   allTracks = [],
   onUpdateTracks,
 }) => {
-  const [activeTab, setActiveTab] = useState<PluginTab>(track.trackRole === 'fx-bus' ? 'delay-reverb' : 'eq');
+  const [activeTab, setActiveTab] = useState<PluginTab>(
+    track.trackRole === 'fx-bus'
+      ? 'delay-reverb'
+      : track.trackRole === 'instrument' || track.instrumentPlugin
+      ? 'instrument'
+      : 'eq'
+  );
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isVstEnabled, setIsVstEnabled] = useState(true);
   const [isDocked, setIsDocked] = useState(false);

@@ -425,7 +425,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
 
   // Monitoramento de microfone/interface física apenas quando a faixa não for FX Bus e estiver armada (REC) ou com Monitor ativo
   useEffect(() => {
-    const isListening = track.trackRole !== 'fx-bus' && Boolean(track.isArmed || track.isMonitoring);
+    const isListening =
+      track.trackRole !== 'fx-bus' &&
+      track.trackRole !== 'instrument' &&
+      Boolean(track.isArmed || track.isMonitoring);
 
     if (!isListening) {
       audioEngine.setTrackInputMonitor(track.id, null);

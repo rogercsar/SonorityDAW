@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Mic, Users, Guitar, Activity, X, Plus, FolderPlus, Folder, Layers, Film, Sparkles } from 'lucide-react';
+import { Mic, Users, Guitar, Activity, X, Plus, FolderPlus, Folder, Layers, Film, Sparkles, Piano } from 'lucide-react';
 
-export type TrackPresetType = 'audio' | 'backs' | 'guitar' | 'bass' | 'fx-bus';
+export type TrackPresetType = 'audio' | 'backs' | 'guitar' | 'bass' | 'midi' | 'fx-bus';
 
 export interface AddTrackModalProps {
   isOpen: boolean;
@@ -74,6 +74,14 @@ const TRACK_TYPES = [
     icon: Sparkles,
     defaultColor: '#10b981',
     defaultName: 'FX Bus (Reverb / Delay)',
+  },
+  {
+    id: 'midi' as const,
+    title: 'Instrumento Virtual (VSTi / SF2)',
+    desc: 'Sintetizador ou sampler (VST3 .vst3 / VST2 .dll / SoundFont .sf2) controlado por MIDI',
+    icon: Piano,
+    defaultColor: '#818cf8',
+    defaultName: 'Instrumento Virtual',
   },
 ];
 

@@ -1684,6 +1684,7 @@ export function App() {
     const colors = ['#6366f1', '#10b981', '#06b6d4', '#f43f5e', '#f59e0b', '#8b5cf6'];
     const isBacksTrack = config?.type === 'backs';
     const isFxBusTrack = config?.type === 'fx-bus';
+    const isInstrumentTrack = config?.type === 'midi';
 
     const newTracks: AudioTrack[] = [];
     const baseTrackNumber = project.tracks.length + 1;
@@ -1704,8 +1705,9 @@ export function App() {
         isSoloed: false,
         isArmed: isFxBusTrack ? false : i === 0,
         isMonitoring: false,
-        trackRole: isFxBusTrack ? 'fx-bus' : 'audio',
-        inputDeviceId: isFxBusTrack ? undefined : (audioSettings.inputDeviceId && audioSettings.inputDeviceId !== 'default' ? audioSettings.inputDeviceId : undefined),
+        trackRole: isFxBusTrack ? 'fx-bus' : isInstrumentTrack ? 'instrument' : 'audio',
+        inputDeviceId: (isFxBusTrack || isInstrumentTrack) ? undefined : (audioSettings.inputDeviceId && audioSettings.inputDeviceId !== 'default' ? audioSettings.inputDeviceId : undefined),
+        midiInputDeviceId: isInstrumentTrack ? 'all' : undefined,
         groupId: config?.groupId,
         groupName: config?.groupName,
         groupColor: config?.groupColor,
@@ -1742,6 +1744,9 @@ export function App() {
     });
     if (newTracks.length > 0) {
       setSelectedTrackId(newTracks[0].id);
+      if (isInstrumentTrack) {
+        setActivePluginTrack(newTracks[0]);
+      }
     }
   };
 
