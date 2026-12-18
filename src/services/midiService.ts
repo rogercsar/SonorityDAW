@@ -284,7 +284,7 @@ class MidiService {
       }
 
       console.info(`[Native MIDI] ${this.nativeInputs.length} dispositivo(s) MIDI nativo(s) reconhecido(s) via CoreMIDI/WinMM.`);
-      return true;
+      return this.nativeInputs.length > 0;
     } catch (err) {
       console.warn('[Native MIDI] Falha ao comunicar com backend MIDI nativo:', err);
       return false;
@@ -792,7 +792,7 @@ class MidiService {
       }
     }
 
-    if (!this.isNativeListening && typeof (navigator as any)?.requestMIDIAccess === 'function') {
+    if (this.nativeInputs.length === 0 && typeof (navigator as any)?.requestMIDIAccess === 'function') {
       (navigator as any).requestMIDIAccess({ sysex: false })
         .catch(() => (navigator as any).requestMIDIAccess().catch(() => null))
         .then((access: any) => {
@@ -805,7 +805,7 @@ class MidiService {
         .catch(() => {});
     }
 
-    if (!this.isNativeListening) {
+    if (this.nativeInputs.length === 0) {
       const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
       if (currentAccess) {
         this.bindRawMidiAccess(currentAccess);
