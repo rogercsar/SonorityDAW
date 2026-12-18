@@ -444,6 +444,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         direct_monitoring: directMonitoring,
       });
       setNativeStatus(res);
+      window.dispatchEvent(new Event('sonority:audio-settings-changed'));
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 800);
     } catch (err) {
@@ -566,6 +567,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
     // 3. Atualiza configurações gerais e salva
     onUpdateSettings(updatedSettings);
+    window.dispatchEvent(new Event('sonority:audio-settings-changed'));
 
     // 4. Se companion estiver ativo, envia para o backend
     if (companionConn?.connected) {

@@ -38,6 +38,8 @@ class CompanionService {
   private pendingDirectMonitoring: boolean | null = null;
   private recordingResolve: ((data: number[]) => void) | null = null;
   private recordingChannelsResolve: ((result: { mono: number[]; channels: number[][] }) => void) | null = null;
+  private tauriMeterTimer: number | null = null;
+  private tauriMeterInFlight = false;
 
   private isTauriAvailable(): boolean {
     return typeof window !== 'undefined' && !!window.__TAURI__?.invoke;
@@ -505,11 +507,48 @@ class CompanionService {
     }
   }
 
+  private startTauriMeterPolling() {
+    if (!this.isTauriAvailable() || this.tauriMeterTimer !== null || typeof window === 'undefined') return;
+    this.tauriMeterTimer = window.setInterval(async () => {
+      if (this.tauriMeterInFlight || this.wsSubscribers.size === 0) return;
+      this.tauriMeterInFlight = true;
+      try {
+        const status = await window.__TAURI__!.invoke<NativeEngineStatus>('get_native_audio_status');
+        if (status) {
+          this.currentNativeStatus = status;
+          const msg: NativeWsMessage = {
+            type: 'meter',
+            ...status,
+          };
+          this.wsSubscribers.forEach((cb) => {
+            try {
+              cb(msg);
+            } catch {}
+          });
+        }
+      } catch {
+        // Ignora erro transitório de IPC
+      } finally {
+        this.tauriMeterInFlight = false;
+      }
+    }, 40);
+  }
+
+  private stopTauriMeterPollingIfIdle() {
+    if (this.wsSubscribers.size === 0 && this.tauriMeterTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.tauriMeterTimer);
+      this.tauriMeterTimer = null;
+    }
+  }
+
   /**
    * Assina atualizações de telemetria, medidores VU e status do motor de áudio nativo
    */
   onNativeWsMessage(callback: (msg: NativeWsMessage) => void): () => void {
     this.wsSubscribers.add(callback);
+    if (this.isTauriAvailable()) {
+      this.startTauriMeterPolling();
+    }
     if (this.currentNativeStatus) {
       callback({
         type: 'status',
@@ -518,6 +557,7 @@ class CompanionService {
     }
     return () => {
       this.wsSubscribers.delete(callback);
+      this.stopTauriMeterPollingIfIdle();
     };
   }
 

@@ -352,14 +352,54 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     return audioInputDevices.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
   }, [audioInputDevices]);
 
+  const [audioSettingsRevision, setAudioSettingsRevision] = useState(0);
+
+  useEffect(() => {
+    const onSettingsChanged = () => setAudioSettingsRevision((n) => n + 1);
+    window.addEventListener('sonority:audio-settings-changed', onSettingsChanged);
+    return () => window.removeEventListener('sonority:audio-settings-changed', onSettingsChanged);
+  }, []);
+
+  const nativeStatusSnapshot = useMemo(() => {
+    void audioSettingsRevision;
+    return companionService.getCurrentNativeStatus();
+  }, [audioSettingsRevision]);
+
   const effectiveInputDeviceId = useMemo(() => {
+    void audioSettingsRevision;
     if (track.inputDeviceId && track.inputDeviceId !== 'default') {
-      return track.inputDeviceId;
+      if (realInputDevices.some((d) => d.deviceId === track.inputDeviceId)) {
+        return track.inputDeviceId;
+      }
     }
+    try {
+      const rawGeneral = localStorage.getItem('sonority_audio_settings');
+      if (rawGeneral) {
+        const parsed = JSON.parse(rawGeneral);
+        if (parsed?.inputDeviceId && parsed.inputDeviceId !== 'default') {
+          if (realInputDevices.some((d) => d.deviceId === parsed.inputDeviceId)) {
+            return parsed.inputDeviceId as string;
+          }
+        }
+      }
+      const rawNative = localStorage.getItem('sonority_native_audio_settings');
+      const nativeParsed = rawNative ? JSON.parse(rawNative) : null;
+      const targetName = String(
+        nativeStatusSnapshot?.active_input_device || nativeParsed?.inputDevice || ''
+      ).trim().toLowerCase();
+      if (targetName && targetName !== 'nenhum') {
+        const matched = realInputDevices.find((d) => {
+          const lbl = (d.label || '').toLowerCase();
+          return lbl.includes(targetName) || targetName.includes(lbl);
+        });
+        if (matched?.deviceId) return matched.deviceId;
+        if (companionService.isNativeRunning()) return 'native-active';
+      }
+    } catch {}
     const studio = realInputDevices.find(isStudioAudioInterface);
     if (studio?.deviceId) return studio.deviceId;
     return realInputDevices[0]?.deviceId || 'default';
-  }, [track.inputDeviceId, realInputDevices]);
+  }, [track.inputDeviceId, realInputDevices, audioSettingsRevision, nativeStatusSnapshot]);
 
   const cleanLabel = useCallback((label?: string) => {
     if (!label) return 'Interface de Áudio';
@@ -633,6 +673,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     effectiveInputDeviceId,
     track.inputChannel,
     inputRetryNonce,
+    audioSettingsRevision,
   ]);
 
   const handleNameBlur = () => {
@@ -1061,6 +1102,28 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                     className="w-full h-full bg-transparent text-[8px] font-semibold text-zinc-300 outline-none cursor-pointer pl-1.5 pr-4 truncate appearance-none hover:text-white transition-colors"
                     title="Selecionar Interface de Áudio e Canal de Entrada Físico"
                   >
+                    {effectiveInputDeviceId === 'native-active' && nativeStatusSnapshot?.active_input_device && (
+                      <optgroup
+                        label={`🎛️ ${nativeStatusSnapshot.active_input_device} (${nativeStatusSnapshot.active_host || 'ASIO'})`}
+                        className="bg-zinc-900 text-zinc-400 font-bold"
+                      >
+                        <option value="native-active:0" className="bg-zinc-800 text-white font-normal">
+                          {nativeStatusSnapshot.active_input_device} — In 1 (Mono / Inst 1 / L)
+                        </option>
+                        <option value="native-active:1" className="bg-zinc-800 text-white font-normal">
+                          {nativeStatusSnapshot.active_input_device} — In 2 (Mono / Inst 2 / R)
+                        </option>
+                        <option value="native-active:2" className="bg-zinc-800 text-white font-normal">
+                          {nativeStatusSnapshot.active_input_device} — In 3 (Mono / Inst 3)
+                        </option>
+                        <option value="native-active:3" className="bg-zinc-800 text-white font-normal">
+                          {nativeStatusSnapshot.active_input_device} — In 4 (Mono / Inst 4)
+                        </option>
+                        <option value="native-active:stereo" className="bg-zinc-800 text-white font-normal">
+                          {nativeStatusSnapshot.active_input_device} — Estéreo (In 1/2)
+                        </option>
+                      </optgroup>
+                    )}
                     {/* Dispositivos físicos reais: placas de estúdio (Behringer, etc.) no topo */}
                     {[...realInputDevices]
                       .sort((a, b) => (isStudioAudioInterface(b) ? 1 : 0) - (isStudioAudioInterface(a) ? 1 : 0))
