@@ -212,7 +212,7 @@ const EFFECT_DEFINITIONS: EffectDefinition[] = [
     title: 'Instrumento (VSTi / SF2)',
     category: 'Instrumento Virtual',
     icon: <Piano className="w-4 h-4 text-indigo-400" />,
-    description: 'Sintetizador ou sampler virtual (VST2 .dll / SoundFont .sf2) tocado em tempo real via MIDI',
+    description: 'Sintetizador ou sampler virtual (VST3 .vst3 / VST2 .dll / SoundFont .sf2) tocado em tempo real via MIDI',
     accentColor: '#818cf8',
   },
 ];

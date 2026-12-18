@@ -292,7 +292,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
           <div className="flex flex-col min-w-[220px]">
             <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider flex items-center gap-1">
               <Piano className="w-2.5 h-2.5 text-indigo-400" />
-              Instrumento Virtual (VST2 / SF2)
+              Instrumento Virtual (VST2 / VST3 / SF2)
             </span>
             <div className="relative mt-0.5">
               <select
@@ -468,8 +468,9 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
             Nenhum instrumento virtual carregado nesta faixa
           </p>
           <p className="text-[11px] text-zinc-500 max-w-md">
-            Selecione um arquivo <span className="text-zinc-300 font-mono">.sf2</span> (SoundFont) ou{' '}
-            <span className="text-zinc-300 font-mono">.dll</span> (VST2 Instrument) na lista acima, ou escaneie novas pastas no botão{' '}
+            Selecione um arquivo <span className="text-zinc-300 font-mono">.vst3</span> (VST3),{' '}
+            <span className="text-zinc-300 font-mono">.dll</span> (VST2) ou{' '}
+            <span className="text-zinc-300 font-mono">.sf2</span> (SoundFont) na lista acima, ou escaneie novas pastas no botão{' '}
             <span className="text-zinc-300">Gerenciar VSTs / SF2</span>.
           </p>
         </div>

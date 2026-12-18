@@ -836,10 +836,19 @@ fn generate_pe_hash(bytes: &[u8]) -> i32 {
     hash.abs()
 }
 
-// ─── Motor de Instrumentos Virtuais por Faixa (VST2 + SoundFont .sf2) ────────────────
+// ─── Motor de Instrumentos Virtuais por Faixa (VST2 + VST3 + SoundFont .sf2) ─────────
 
 pub enum InstrumentBackend {
     Vst2(VstActiveSession),
+    Vst3 {
+        plugin: vst3_host::Plugin,
+        buffers: vst3_host::audio::AudioBuffers,
+        block_size: usize,
+        carry_l: Vec<f32>,
+        carry_r: Vec<f32>,
+        carry_pos: usize,
+        carry_len: usize,
+    },
     SoundFont(rustysynth::Synthesizer),
 }
 
@@ -885,6 +894,30 @@ impl TrackInstrumentSlot {
                     _ => {}
                 }
             }
+            InstrumentBackend::Vst3 { plugin, .. } => {
+                let ch = vst3_host::midi::MidiChannel::from_index((status & 0x0F) as u8)
+                    .unwrap_or(vst3_host::midi::MidiChannel::Ch1);
+                match msg_type {
+                    0x90 => {
+                        if data2 > 0 {
+                            let _ = plugin.send_midi_note(data1, data2, ch);
+                        } else {
+                            let _ = plugin.send_midi_note_off(data1, ch);
+                        }
+                    }
+                    0x80 => {
+                        let _ = plugin.send_midi_note_off(data1, ch);
+                    }
+                    0xB0 => {
+                        if data1 == 123 || data1 == 120 {
+                            let _ = plugin.midi_panic();
+                        } else {
+                            let _ = plugin.send_midi_cc(data1, data2, ch);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -925,6 +958,49 @@ impl TrackInstrumentSlot {
             }
             InstrumentBackend::SoundFont(synth) => {
                 synth.render(sl, sr);
+            }
+            InstrumentBackend::Vst3 {
+                plugin,
+                buffers,
+                block_size,
+                carry_l,
+                carry_r,
+                carry_pos,
+                carry_len,
+            } => {
+                let mut written = 0;
+                while written < frames {
+                    if *carry_pos >= *carry_len {
+                        buffers.clear();
+                        if plugin.process_audio(buffers).is_err() {
+                            break;
+                        }
+                        let ol = buffers.outputs.first().map(|v| v.as_slice()).unwrap_or(&[]);
+                        let or = buffers.outputs.get(1).map(|v| v.as_slice()).unwrap_or(ol);
+                        let n = ol.len().min(or.len()).min(*block_size);
+                        if n == 0 {
+                            break;
+                        }
+                        if carry_l.len() < n {
+                            carry_l.resize(n, 0.0);
+                        }
+                        if carry_r.len() < n {
+                            carry_r.resize(n, 0.0);
+                        }
+                        carry_l[..n].copy_from_slice(&ol[..n]);
+                        carry_r[..n].copy_from_slice(&or[..n]);
+                        *carry_pos = 0;
+                        *carry_len = n;
+                    }
+                    let avail = *carry_len - *carry_pos;
+                    let take = avail.min(frames - written);
+                    for i in 0..take {
+                        sl[written + i] = carry_l[*carry_pos + i];
+                        sr[written + i] = carry_r[*carry_pos + i];
+                    }
+                    *carry_pos += take;
+                    written += take;
+                }
             }
         }
 
@@ -997,7 +1073,54 @@ impl InstrumentManager {
         }
 
         if fmt_lower == "vst3" || ext_lower == "vst3" {
-            return Err("Formato VST3 ainda requer ponte VST3 dedicada; use plugins VST2 (.dll) ou SoundFont (.sf2) nesta etapa.".to_string());
+            let block_size = 256usize;
+            let sr = sample_rate.max(8000.0) as f64;
+            let mut host = vst3_host::Vst3Host::builder()
+                .sample_rate(sr)
+                .block_size(block_size)
+                .input_channels(2)
+                .output_channels(2)
+                .build()
+                .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
+            let mut plugin = host
+                .load_plugin(path)
+                .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
+            plugin
+                .start_processing()
+                .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
+            let name = {
+                let info_name = plugin.info().name.trim();
+                if info_name.is_empty() {
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("VST3 Instrument")
+                        .to_string()
+                } else {
+                    info_name.to_string()
+                }
+            };
+            let buffers = vst3_host::audio::AudioBuffers::new(2, 2, block_size, sr);
+            self.slots.insert(
+                track_id.to_string(),
+                TrackInstrumentSlot {
+                    backend: InstrumentBackend::Vst3 {
+                        plugin,
+                        buffers,
+                        block_size,
+                        carry_l: vec![0.0; block_size],
+                        carry_r: vec![0.0; block_size],
+                        carry_pos: 0,
+                        carry_len: 0,
+                    },
+                    volume: 1.0,
+                    pan: 0.0,
+                    muted: false,
+                    enabled: true,
+                    scratch_l: vec![0.0; 1024],
+                    scratch_r: vec![0.0; 1024],
+                },
+            );
+            return Ok(name);
         }
 
         let config = AudioEngineConfig {
@@ -1054,9 +1177,20 @@ impl InstrumentManager {
 
     pub fn set_parameter(&mut self, track_id: &str, index: i32, value: f32) {
         if let Some(slot) = self.slots.get_mut(track_id) {
-            if let InstrumentBackend::Vst2(ref mut vst_sess) = slot.backend {
-                let params = vst_sess.instance.get_parameter_object();
-                params.set_parameter(index, value.clamp(0.0, 1.0));
+            match &mut slot.backend {
+                InstrumentBackend::Vst2(vst_sess) => {
+                    let params = vst_sess.instance.get_parameter_object();
+                    params.set_parameter(index, value.clamp(0.0, 1.0));
+                }
+                InstrumentBackend::Vst3 { plugin, .. } => {
+                    let param_id = plugin
+                        .get_parameters()
+                        .ok()
+                        .and_then(|list| list.get(index as usize).map(|p| p.id))
+                        .unwrap_or(index.max(0) as u32);
+                    let _ = plugin.set_parameter(param_id, value.clamp(0.0, 1.0) as f64);
+                }
+                InstrumentBackend::SoundFont(_) => {}
             }
         }
     }
