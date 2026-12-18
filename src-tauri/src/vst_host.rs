@@ -359,6 +359,22 @@ impl VstActiveSession {
             self.instance.process(&mut audio_buffer);
         }
 
+        // Soma saídas auxiliares (multi-out de baterias como MT-PowerDrumKit) no par estéreo principal
+        if extra_out.len() >= 2 {
+            for pair in extra_out.chunks(2) {
+                if let Some(el) = pair.first() {
+                    for i in 0..block_size.min(el.len()) {
+                        out_l[i] += el[i];
+                    }
+                }
+                if let Some(er) = pair.get(1) {
+                    for i in 0..block_size.min(er.len()) {
+                        out_r[i] += er[i];
+                    }
+                }
+            }
+        }
+
         // Normalização rígida de 32-bit float nos canais de saída
         sanitize_and_normalize_32bit_float(&mut out_l);
         sanitize_and_normalize_32bit_float(&mut out_r);
@@ -920,7 +936,12 @@ impl TrackInstrumentSlot {
                     0xB0 => {
                         if data1 == 123 || data1 == 120 {
                             synth.note_off_all(false);
+                        } else {
+                            synth.process_midi_message(channel, 0xB0, data1 as i32, data2 as i32);
                         }
+                    }
+                    0xE0 => {
+                        synth.process_midi_message(channel, 0xE0, data1 as i32, data2 as i32);
                     }
                     _ => {}
                 }
@@ -945,6 +966,13 @@ impl TrackInstrumentSlot {
                         } else {
                             let _ = plugin.send_midi_cc(data1, data2, ch);
                         }
+                    }
+                    0xE0 => {
+                        let value = (((data2 as u16) << 7) | (data1 as u16)).min(16383);
+                        let _ = plugin.send_midi_event(vst3_host::midi::MidiEvent::PitchBend {
+                            channel: ch,
+                            value,
+                        });
                     }
                     _ => {}
                 }
@@ -1165,6 +1193,8 @@ impl InstrumentManager {
                 let buffers = plugin
                     .create_bus_audio_buffers(block_size)
                     .map_err(|e| format!("Falha ao alocar buffers de áudio VST3: {}", e))?;
+                let _ = plugin.set_tempo(120.0);
+                let _ = plugin.set_playing(true);
                 plugin
                     .start_processing()
                     .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;

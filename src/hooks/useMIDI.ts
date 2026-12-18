@@ -72,7 +72,8 @@ export function useMIDI(
   onNoteOff?: (note: number, deviceId?: string) => void,
   selectedTrackId?: string | null,
   tracks?: AudioTrack[],
-  onPitchBend?: (value: number, deviceId?: string) => void
+  onPitchBend?: (value: number, deviceId?: string) => void,
+  onControlChange?: (ccNumber: number, ccValue: number, deviceId?: string) => void
 ) {
   const [devices, setDevices] = useState<MIDIDeviceInfo[]>(() => midiService.getInputs());
   const [selectedDevice, setSelectedDeviceState] = useState<string>(() => midiService.getPreferredInputDevice());
@@ -93,6 +94,8 @@ export function useMIDI(
   onNoteOffRef.current = onNoteOff;
   const onPitchBendRef = useRef(onPitchBend);
   onPitchBendRef.current = onPitchBend;
+  const onControlChangeRef = useRef(onControlChange);
+  onControlChangeRef.current = onControlChange;
   const selectedTrackIdRef = useRef(selectedTrackId);
   selectedTrackIdRef.current = selectedTrackId;
   const tracksRef = useRef(tracks);
@@ -179,7 +182,10 @@ export function useMIDI(
     });
 
     // 5. Control Change (Pedal CC64, MIDI Learn, etc.)
-    const unsubCC = midiService.onControlChange((ccNumber, ccValue, _deviceId) => {
+    const unsubCC = midiService.onControlChange((ccNumber, ccValue, deviceId) => {
+      if (onControlChangeRef.current) {
+        onControlChangeRef.current(ccNumber, ccValue, deviceId);
+      }
       if (ccNumber === 64) {
         // ── CC64: Pedal de Sustain ──
         const isSustainInverted = localStorage.getItem('sonority_sustain_inverted') === 'true';

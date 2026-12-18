@@ -1023,15 +1023,53 @@ export function App() {
 
   const handleMidiPitchBend = useCallback(
     (bendValue: number, deviceId?: string) => {
+      const anySoloed = project.tracks.some((t) => t.isSoloed);
+      const nativeTargets = getTargetNativeInstrumentTracks(deviceId);
+      if (nativeTargets.length > 0) {
+        const bend14 = Math.max(0, Math.min(16383, Math.round((bendValue + 1) * 8191.5)));
+        const lsb = bend14 & 0x7f;
+        const msb = (bend14 >> 7) & 0x7f;
+        nativeTargets.forEach((track) => {
+          if (track.isMuted) return;
+          if (anySoloed && !track.isSoloed) return;
+          companionService.sendTrackMidi(track.id, 0xe0, lsb, msb);
+        });
+      }
+
       const targetTracks = getTargetTracksForMidiEvent(deviceId);
       targetTracks.forEach((track) => {
         audioEngine.setPitchBend(track.id, bendValue);
       });
     },
-    [getTargetTracksForMidiEvent]
+    [project.tracks, getTargetTracksForMidiEvent, getTargetNativeInstrumentTracks]
   );
 
-  const { devices: midiDevices } = useMIDI(handleMidiNoteOn, handleMidiNoteOff, selectedTrackId, project.tracks, handleMidiPitchBend);
+  const handleMidiControlChange = useCallback(
+    (ccNumber: number, ccValue: number, deviceId?: string) => {
+      const anySoloed = project.tracks.some((t) => t.isSoloed);
+      const nativeTargets = getTargetNativeInstrumentTracks(deviceId);
+      nativeTargets.forEach((track) => {
+        if (track.isMuted) return;
+        if (anySoloed && !track.isSoloed) return;
+        companionService.sendTrackMidi(
+          track.id,
+          0xb0,
+          ccNumber & 0x7f,
+          Math.max(0, Math.min(127, Math.round(ccValue)))
+        );
+      });
+    },
+    [project.tracks, getTargetNativeInstrumentTracks]
+  );
+
+  const { devices: midiDevices } = useMIDI(
+    handleMidiNoteOn,
+    handleMidiNoteOff,
+    selectedTrackId,
+    project.tracks,
+    handleMidiPitchBend,
+    handleMidiControlChange
+  );
 
   // 2. Silenciamento Preventivo ao Mudar de Track:
   const prevSelectedTrackIdRef = useRef<string | null>(selectedTrackId);
