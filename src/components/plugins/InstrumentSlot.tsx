@@ -503,17 +503,41 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-zinc-950/30 border border-dashed border-zinc-800 rounded-xl p-6 text-center flex flex-col items-center gap-2">
-          <Piano className="w-7 h-7 text-indigo-400/70" />
-          <p className="text-xs font-medium text-zinc-300">
-            Nenhum instrumento virtual carregado nesta faixa
-          </p>
-          <p className="text-[11px] text-zinc-500 max-w-md">
-            Selecione um arquivo <span className="text-zinc-300 font-mono">.vst3</span> (VST3),{' '}
-            <span className="text-zinc-300 font-mono">.dll</span> (VST2) ou{' '}
-            <span className="text-zinc-300 font-mono">.sf2</span> (SoundFont) na lista acima, ou escaneie novas pastas no botão{' '}
-            <span className="text-zinc-300">Gerenciar VSTs / SF2</span>.
-          </p>
+        <div className="bg-zinc-950/30 border border-dashed border-zinc-800 rounded-xl p-5 flex flex-col gap-3">
+          <div className="text-center flex flex-col items-center gap-1.5">
+            <Piano className="w-6 h-6 text-indigo-400/70" />
+            <p className="text-xs font-medium text-zinc-300">
+              {library.length > 0
+                ? 'Clique em um instrumento abaixo para carregar nesta faixa'
+                : 'Nenhum instrumento virtual carregado nesta faixa'}
+            </p>
+            <p className="text-[11px] text-zinc-500 max-w-md">
+              Suporta <span className="text-zinc-300 font-mono">.vst3</span> (VST3),{' '}
+              <span className="text-zinc-300 font-mono">.dll</span> (VST2) e{' '}
+              <span className="text-zinc-300 font-mono">.sf2</span> (SoundFont).
+            </p>
+          </div>
+
+          {library.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+              {library.map((item) => (
+                <button
+                  key={item.file_path}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleSelectInstrument(item.file_path)}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-900/60 hover:bg-indigo-950/40 border border-zinc-800 hover:border-indigo-500/50 text-left transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <span className="text-xs font-medium text-zinc-200 truncate">
+                    {item.name}
+                  </span>
+                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-indigo-300 shrink-0">
+                    {item.format}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

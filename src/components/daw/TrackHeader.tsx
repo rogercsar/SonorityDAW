@@ -1016,6 +1016,71 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
                 <Power className="w-2.5 h-2.5 stroke-[2.5]" />
               </button>
             </div>
+          ) : track.trackRole === 'instrument' ? (
+            <div
+              className="flex-1 min-w-0 flex items-center rounded-xs overflow-hidden"
+              style={{
+                height: 18,
+                background: '#1e1f2b',
+                border: '1px solid #3b3f5c',
+              }}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPlugins(track);
+                }}
+                title="Abrir e selecionar Instrumento Virtual (VST3 / VST2 / SF2)"
+                className="flex-1 min-w-0 h-full px-2 text-[8.5px] font-black cursor-pointer transition-colors hover:bg-indigo-950/60 flex items-center justify-between gap-1"
+                style={{
+                  color: track.instrumentPlugin?.enabled ? '#a5b4fc' : '#8c909c',
+                  borderRight: '1px solid #3b3f5c',
+                }}
+              >
+                <span className="truncate">
+                  {track.instrumentPlugin?.name
+                    ? `🎹 ${track.instrumentPlugin.name}`
+                    : '🎹 Selecionar Instrumento'}
+                </span>
+                <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!track.instrumentPlugin) {
+                    onOpenPlugins(track);
+                    return;
+                  }
+                  const nextEnabled = !track.instrumentPlugin.enabled;
+                  onUpdateTrack({
+                    ...track,
+                    instrumentPlugin: { ...track.instrumentPlugin, enabled: nextEnabled },
+                  });
+                  companionService.setTrackInstrumentMix(
+                    track.id,
+                    track.volume,
+                    track.pan,
+                    track.isMuted,
+                    nextEnabled
+                  );
+                }}
+                title={
+                  track.instrumentPlugin
+                    ? track.instrumentPlugin.enabled
+                      ? 'Desativar Instrumento (Bypass)'
+                      : 'Ativar Instrumento'
+                    : 'Abrir seletor de Instrumento'
+                }
+                className="px-2 h-full cursor-pointer transition-colors hover:bg-indigo-950/60 flex items-center justify-center"
+                style={{
+                  color: track.instrumentPlugin?.enabled ? '#818cf8' : '#4b505c',
+                }}
+              >
+                <Power className="w-2.5 h-2.5 stroke-[2.5]" />
+              </button>
+            </div>
           ) : (
             <div className="flex-1 min-w-0 flex items-center gap-1">
               <div
