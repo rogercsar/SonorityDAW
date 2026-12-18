@@ -830,7 +830,7 @@ impl NativeAudioEngine {
             if matches!(in_sample_format, SampleFormat::F32 | SampleFormat::I32 | SampleFormat::I16) {
                 candidate_in_formats.push(in_sample_format);
             }
-            for fmt in [SampleFormat::F32, SampleFormat::I32, SampleFormat::I16] {
+            for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
                 if !candidate_in_formats.contains(&fmt) {
                     candidate_in_formats.push(fmt);
                 }
@@ -844,11 +844,13 @@ impl NativeAudioEngine {
                 .clamp(1, 8);
 
             let mut candidate_channels = vec![max_supported_ch];
+            if max_supported_ch >= 4 && !candidate_channels.contains(&4) { candidate_channels.push(4); }
             if !candidate_channels.contains(&2) { candidate_channels.push(2); }
             if !candidate_channels.contains(&1) { candidate_channels.push(1); }
 
-            'in_loop: for &in_fmt in &candidate_in_formats {
-              for &ch_count in &candidate_channels {
+            // Prioriza todos os canais físicos (ex.: 4ch da interface) antes de reduzir para 2ch/1ch
+            'in_loop: for &ch_count in &candidate_channels {
+              for &in_fmt in &candidate_in_formats {
                 for buf_try in [buffer_size, BufferSize::Default] {
                   let in_config = StreamConfig {
                       channels: ch_count,
