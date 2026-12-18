@@ -20,6 +20,7 @@ pub struct NativeMidiPortInfo {
     pub name: String,
     pub port_index: usize,
     pub is_connected: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,12 +38,16 @@ pub struct NativeMidiMessagePayload {
 
 pub struct NativeMidiManager {
     connections: Vec<MidiInputConnection<()>>,
+    connected_names: std::collections::HashSet<String>,
+    port_errors: std::collections::HashMap<String, String>,
 }
 
 impl NativeMidiManager {
     pub fn new() -> Self {
         Self {
             connections: Vec::new(),
+            connected_names: std::collections::HashSet::new(),
+            port_errors: std::collections::HashMap::new(),
         }
     }
 }
@@ -73,14 +78,22 @@ pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
         }
     };
 
+    let (connected_names, port_errors) = match GLOBAL_MIDI_MANAGER().lock() {
+        Ok(mgr) => (mgr.connected_names.clone(), mgr.port_errors.clone()),
+        Err(_) => (std::collections::HashSet::new(), std::collections::HashMap::new()),
+    };
+
     let ports = midi_in.ports();
     for (i, port) in ports.iter().enumerate() {
         if let Ok(name) = midi_in.port_name(port) {
+            let err = port_errors.get(&name).cloned();
+            let is_conn = connected_names.contains(&name);
             result.push(NativeMidiPortInfo {
                 id: format!("native-midi-{}", i),
                 name,
                 port_index: i,
-                is_connected: true,
+                is_connected: is_conn,
+                error: err,
             });
         }
     }
@@ -93,8 +106,14 @@ static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic
 /// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
 pub fn init_native_midi_monitoring(app_handle: AppHandle) {
     let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
-    // Limpa conexões antigas
+    let had_previous = !manager.connections.is_empty();
+    // Limpa conexões antigas e aguarda driver WinMM liberar handles
     manager.connections.clear();
+    manager.connected_names.clear();
+    manager.port_errors.clear();
+    if had_previous {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
 
     let dummy_in = match MidiInput::new("SonorityDAW Listener") {
         Ok(m) => m,
@@ -105,14 +124,22 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
     };
 
     let ports = dummy_in.ports();
-    println!("[Native MIDI] Inicializando monitoramento nativo para {} portas encontradas.", ports.len());
+    let mut initial_names = String::new();
+    for p in &ports {
+        if let Ok(n) = dummy_in.port_name(p) {
+            initial_names.push_str(&n);
+            initial_names.push(';');
+        }
+    }
+    let initial_count = ports.len();
+    println!("[Native MIDI] Inicializando monitoramento nativo para {} portas encontradas.", initial_count);
 
     // Inicia monitor em segundo plano para hotplugging de portas MIDI (detecta novos teclados plugados via USB)
     if !HOTPLUG_MONITOR_ACTIVE.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let watcher_handle = app_handle.clone();
+        let mut last_count = initial_count;
+        let mut last_names = initial_names;
         std::thread::spawn(move || {
-            let mut last_count = 0usize;
-            let mut last_names = String::new();
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 if let Ok(scanner) = MidiInput::new("SonorityDAW Hotplug Watcher") {
@@ -147,7 +174,7 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
             Ok(m) => m,
             Err(_) => continue,
         };
-        midi_in.ignore(Ignore::None);
+        midi_in.ignore(Ignore::Time | Ignore::ActiveSense);
 
         let port_name = midi_in.port_name(&port).unwrap_or_else(|_| format!("Porta MIDI {}", idx));
         let dev_id = format!("native-midi-{}", idx);
@@ -249,10 +276,13 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
         match conn_res {
             Ok(conn) => {
                 println!("[Native MIDI] Conectado com sucesso à porta nativa: {}", port_name);
+                manager.connected_names.insert(port_name.clone());
                 manager.connections.push(conn);
             }
             Err(e) => {
-                eprintln!("[Native MIDI] Erro ao conectar na porta {}: {}", port_name, e);
+                let err_str = format!("{}", e);
+                eprintln!("[Native MIDI] Erro ao conectar na porta {}: {}", port_name, err_str);
+                manager.port_errors.insert(port_name.clone(), err_str);
             }
         }
     }

@@ -256,16 +256,16 @@ class MidiService {
       if (!tauri?.invoke) return false;
 
       // 1. Carrega portas nativas de entrada do SO
-      const nativePorts: Array<{ id: string; name: string; port_index: number }> =
+      const nativePorts: Array<{ id: string; name: string; port_index: number; is_connected?: boolean; error?: string }> =
         await tauri.invoke('get_native_midi_devices');
 
       this.nativeInputs = (nativePorts || []).map((p) => ({
         id: p.id,
         name: p.name,
-        manufacturer: 'Hardware Nativo (CoreMIDI/WinMM)',
+        manufacturer: p.error ? `Ocupado/Erro: ${p.error}` : 'Hardware Nativo (CoreMIDI/WinMM)',
         type: 'input',
-        state: 'connected',
-        connection: 'open',
+        state: p.is_connected === false ? 'disconnected' : 'connected',
+        connection: p.is_connected === false ? 'closed' : 'open',
         isNative: true,
       }));
 
@@ -283,8 +283,9 @@ class MidiService {
         });
       }
 
-      console.info(`[Native MIDI] ${this.nativeInputs.length} dispositivo(s) MIDI nativo(s) reconhecido(s) via CoreMIDI/WinMM.`);
-      return this.nativeInputs.length > 0;
+      const connectedCount = this.nativeInputs.filter((d) => d.state === 'connected').length;
+      console.info(`[Native MIDI] ${connectedCount}/${this.nativeInputs.length} dispositivo(s) MIDI nativo(s) conectado(s) via CoreMIDI/WinMM.`);
+      return connectedCount > 0 && connectedCount === this.nativeInputs.length;
     } catch (err) {
       console.warn('[Native MIDI] Falha ao comunicar com backend MIDI nativo:', err);
       return false;
