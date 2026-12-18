@@ -251,8 +251,18 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         const l = val.toLowerCase();
         return l.includes('asio4all') || l.includes('flexasio');
       };
-      setSelectedNativeOut((prev) => (hwAsio && isGenericName(prev) ? hwAsio.name : prev || defaultOut?.name || ''));
-      setSelectedNativeIn((prev) => (hwAsio && isGenericName(prev) ? hwAsio.name : prev || defaultIn?.name || ''));
+      const isAsioDeviceName = (val?: string) =>
+        Boolean(val && devs.some((d) => d.host_api === 'ASIO' && d.name === val));
+      setSelectedNativeOut((prev) =>
+        hwAsio && (isGenericName(prev) || (selectedHostApi === 'ASIO' && !isAsioDeviceName(prev)))
+          ? hwAsio.name
+          : prev || defaultOut?.name || ''
+      );
+      setSelectedNativeIn((prev) =>
+        hwAsio && (isGenericName(prev) || (selectedHostApi === 'ASIO' && !isAsioDeviceName(prev)))
+          ? hwAsio.name
+          : prev || defaultIn?.name || ''
+      );
     });
 
     // 3. Obtém status atual do motor nativo apenas como fallback caso não haja preferências salvas
@@ -795,7 +805,20 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                     <button
                       key={api.id}
                       type="button"
-                      onClick={() => setSelectedHostApi(api.id)}
+                      onClick={() => {
+                        setSelectedHostApi(api.id);
+                        if (api.id === 'ASIO') {
+                          const asioOut = nativeDevices.find((d) => d.host_api === 'ASIO' && d.max_output_channels > 0);
+                          const asioIn = nativeDevices.find((d) => d.host_api === 'ASIO' && d.max_input_channels > 0);
+                          if (asioOut) setSelectedNativeOut(asioOut.name);
+                          if (asioIn) setSelectedNativeIn(asioIn.name);
+                        } else if (api.id === 'WASAPI') {
+                          const wasapiOut = nativeDevices.find((d) => d.host_api !== 'ASIO' && d.max_output_channels > 0);
+                          const wasapiIn = nativeDevices.find((d) => d.host_api !== 'ASIO' && d.max_input_channels > 0);
+                          if (wasapiOut) setSelectedNativeOut(wasapiOut.name);
+                          if (wasapiIn) setSelectedNativeIn(wasapiIn.name);
+                        }
+                      }}
                       className={`py-2 px-2.5 rounded-xl text-xs font-medium text-left transition-all cursor-pointer ${
                         selectedHostApi === api.id
                           ? 'bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-bold shadow-sm'
@@ -889,8 +912,9 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                     </optgroup>
                   )}
                   <optgroup label="Drivers ASIO / Hardware">
-                    {nativeDevices
+                    {[...nativeDevices]
                       .filter((d) => d.max_input_channels > 0 || d.is_default_input)
+                      .sort((a, b) => (b.host_api === 'ASIO' ? 1 : 0) - (a.host_api === 'ASIO' ? 1 : 0) || b.max_input_channels - a.max_input_channels)
                       .map((dev) => (
                         <option key={dev.id} value={dev.name}>
                           {dev.name} ({dev.host_api} - {dev.max_input_channels} canais de entrada)
