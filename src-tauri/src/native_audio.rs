@@ -563,6 +563,9 @@ impl NativeAudioEngine {
                     let mut max_out = 0;
                     let mut rates = Vec::new();
 
+                    if let Ok(def_in) = dev.default_input_config() {
+                        max_in = max_in.max(def_in.channels());
+                    }
                     if let Ok(configs) = dev.supported_input_configs() {
                         for c in configs {
                             max_in = max_in.max(c.channels());
@@ -571,6 +574,9 @@ impl NativeAudioEngine {
                         }
                     }
 
+                    if let Ok(def_out) = dev.default_output_config() {
+                        max_out = max_out.max(def_out.channels());
+                    }
                     if let Ok(configs) = dev.supported_output_configs() {
                         for c in configs {
                             max_out = max_out.max(c.channels());
@@ -857,15 +863,25 @@ impl NativeAudioEngine {
                 }
             }
 
+            let def_in_ch = default_in_cfg.as_ref().map(|c| c.channels()).unwrap_or(0);
             let max_supported_ch = in_device
                 .supported_input_configs()
                 .ok()
                 .and_then(|cfgs| cfgs.map(|c| c.channels()).max())
-                .unwrap_or(2)
-                .clamp(1, 8);
+                .unwrap_or(0)
+                .max(def_in_ch)
+                .clamp(0, 8);
 
-            let mut candidate_channels = vec![max_supported_ch];
-            if max_supported_ch >= 4 && !candidate_channels.contains(&4) { candidate_channels.push(4); }
+            let mut candidate_channels = Vec::new();
+            if max_supported_ch >= 4 {
+                candidate_channels.push(max_supported_ch);
+            }
+            if host_name == "ASIO" && !candidate_channels.contains(&4) {
+                candidate_channels.push(4);
+            }
+            if max_supported_ch > 0 && !candidate_channels.contains(&max_supported_ch) {
+                candidate_channels.push(max_supported_ch);
+            }
             if !candidate_channels.contains(&2) { candidate_channels.push(2); }
             if !candidate_channels.contains(&1) { candidate_channels.push(1); }
 
