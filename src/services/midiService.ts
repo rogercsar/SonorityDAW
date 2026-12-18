@@ -159,9 +159,10 @@ class MidiService {
           nativeSuccess = await this.initNativeTauriMidi();
         }
 
-        // 1. Tenta WebMidi.js com sysex: false (para não disparar prompt de segurança desnecessário e bloquear portas)
+        // No Desktop Tauri, o subsistema nativo CoreMIDI/WinMM já abre todas as portas.
+        // Evita abrir WebMidi.js / requestMIDIAccess ao mesmo tempo para não causar conflito de porta exclusiva no Windows WinMM.
         let webMidiSuccess = false;
-        if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+        if (!nativeSuccess && typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
             if (!WebMidi.enabled) {
               try {
@@ -791,7 +792,7 @@ class MidiService {
       }
     }
 
-    if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+    if (!this.isNativeListening && typeof (navigator as any)?.requestMIDIAccess === 'function') {
       (navigator as any).requestMIDIAccess({ sysex: false })
         .catch(() => (navigator as any).requestMIDIAccess().catch(() => null))
         .then((access: any) => {
@@ -804,11 +805,13 @@ class MidiService {
         .catch(() => {});
     }
 
-    const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
-    if (currentAccess) {
-      this.bindRawMidiAccess(currentAccess);
+    if (!this.isNativeListening) {
+      const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
+      if (currentAccess) {
+        this.bindRawMidiAccess(currentAccess);
+      }
+      this.syncInputs();
     }
-    this.syncInputs();
 
     const list = this.getInputs();
     this.devicesChangeListeners.forEach((cb) => {
@@ -834,8 +837,12 @@ class MidiService {
 
     const target = (trackDeviceId || '').trim();
 
-    // Modo Omni (padrão): aceita todos os controladores conectados
+    // Modo Omni na faixa: respeita o dispositivo preferencial global (se selecionado) ou aceita todos
     if (!target || target === 'all' || target === 'default') {
+      const pref = (this.preferredInputDeviceId || '').trim();
+      if (pref && pref !== 'all' && pref !== 'default') {
+        return this.isDeviceIdMatching(pref, eventDeviceId);
+      }
       return true;
     }
 

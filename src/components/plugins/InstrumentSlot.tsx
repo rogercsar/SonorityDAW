@@ -4,6 +4,7 @@ import { UserInstrumentRecord, ScannedPluginItem, UiControl, isPluginEffect } fr
 import { Knob } from './common/Knob';
 import { companionService } from '../../services/companionService';
 import { audioEngine } from '../../services/audioEngine';
+import { useMIDIDevices } from '../../hooks/useMIDI';
 import {
   Piano,
   FolderSearch,
@@ -55,6 +56,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   onUpdateTrack,
   onOpenScanner,
 }) => {
+  const { devices: midiDevices } = useMIDIDevices();
   const [library, setLibrary] = useState<NormalizedInstrumentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -376,6 +378,30 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
               <span>Remover</span>
             </button>
           )}
+
+          <div className="flex flex-col min-w-[170px]">
+            <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider flex items-center gap-1">
+              <Piano className="w-2.5 h-2.5 text-indigo-400" />
+              Controlador MIDI
+            </span>
+            <div className="relative mt-0.5">
+              <select
+                value={track.midiInputDeviceId || 'all'}
+                onChange={(e) => onUpdateTrack?.({ ...track, midiInputDeviceId: e.target.value })}
+                className="w-full bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2.5 py-1.5 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500"
+              >
+                <option value="all" className="bg-zinc-900 text-zinc-300">
+                  Todos os Dispositivos (Omni)
+                </option>
+                {midiDevices.map((dev) => (
+                  <option key={dev.id} value={dev.id} className="bg-zinc-900 text-zinc-200">
+                    {dev.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
         </div>
 
         <button
