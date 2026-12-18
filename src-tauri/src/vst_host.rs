@@ -889,10 +889,14 @@ pub struct TrackInstrumentSlot {
     pub recorded_l: Vec<f32>,
     pub recorded_r: Vec<f32>,
     pub sample_rate: f32,
+    pub render_calls: u64,
+    pub midi_rx_count: u64,
+    pub last_error: Option<String>,
 }
 
 impl TrackInstrumentSlot {
     pub fn send_midi(&mut self, status: u8, data1: u8, data2: u8) {
+        self.midi_rx_count = self.midi_rx_count.saturating_add(1);
         let msg_type = status & 0xF0;
         let channel = (status & 0x0F) as i32;
         match &mut self.backend {
@@ -949,6 +953,7 @@ impl TrackInstrumentSlot {
     }
 
     pub fn render_into(&mut self, mix_l: &mut [f32], mix_r: &mut [f32]) {
+        self.render_calls = self.render_calls.saturating_add(1);
         if self.muted || !self.enabled {
             self.last_peak *= 0.82;
             return;
@@ -1000,13 +1005,19 @@ impl TrackInstrumentSlot {
                 while written < frames {
                     if *carry_pos >= *carry_len {
                         buffers.clear();
-                        let proc_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let proc_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             plugin.process_bus_audio(buffers)
-                        }))
-                        .map(|r| r.is_ok())
-                        .unwrap_or(false);
-                        if !proc_ok {
-                            break;
+                        }));
+                        match proc_res {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => {
+                                self.last_error = Some(format!("VST3 process_bus_audio: {}", e));
+                                break;
+                            }
+                            Err(_) => {
+                                self.last_error = Some("VST3 panic em process_bus_audio".to_string());
+                                break;
+                            }
                         }
                         let (ol, or) = match buffers.outputs.first() {
                             Some(bus) => {
@@ -1119,6 +1130,9 @@ impl InstrumentManager {
                     recorded_l: Vec::new(),
                     recorded_r: Vec::new(),
                     sample_rate: sample_rate.max(8000.0),
+                    render_calls: 0,
+                    midi_rx_count: 0,
+                    last_error: None,
                 },
             );
             return Ok(name);
@@ -1195,6 +1209,9 @@ impl InstrumentManager {
                     recorded_l: Vec::new(),
                     recorded_r: Vec::new(),
                     sample_rate: sample_rate.max(8000.0),
+                    render_calls: 0,
+                    midi_rx_count: 0,
+                    last_error: None,
                 },
             );
             return Ok(name);
@@ -1260,6 +1277,9 @@ impl InstrumentManager {
                 recorded_l: Vec::new(),
                 recorded_r: Vec::new(),
                 sample_rate: config.sample_rate,
+                render_calls: 0,
+                midi_rx_count: 0,
+                last_error: None,
             },
         );
         Ok(info.name)
@@ -1383,6 +1403,18 @@ impl InstrumentManager {
             slot.last_peak *= 0.9;
         }
         out
+    }
+
+    pub fn get_debug_info(&self, track_id: &str) -> Option<(String, u64, u64, f32, Option<String>)> {
+        self.slots.get(track_id).map(|s| {
+            let kind = match &s.backend {
+                InstrumentBackend::Vst2(_) => "vst2",
+                InstrumentBackend::Vst3 { .. } => "vst3",
+                InstrumentBackend::SoundFont(_) => "sf2",
+            }
+            .to_string();
+            (kind, s.render_calls, s.midi_rx_count, s.last_peak, s.last_error.clone())
+        })
     }
 
     pub fn start_recording(&mut self, track_ids: &[String]) {

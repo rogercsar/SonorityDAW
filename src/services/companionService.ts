@@ -1037,6 +1037,21 @@ class CompanionService {
     }
   }
 
+  async getTrackInstrumentDebug(trackId: string): Promise<{
+    backend: string;
+    render_calls: number;
+    midi_rx_count: number;
+    last_peak: number;
+    last_error?: string | null;
+  } | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      return await window.__TAURI__!.invoke('get_track_instrument_debug', { trackId });
+    } catch {
+      return null;
+    }
+  }
+
   async startInstrumentRecording(trackIds: string[]): Promise<void> {
     if (!this.isTauriAvailable() || trackIds.length === 0) return;
     await window.__TAURI__!.invoke('start_instrument_recording', { trackIds }).catch(() => null);

@@ -159,10 +159,10 @@ class MidiService {
           nativeSuccess = await this.initNativeTauriMidi();
         }
 
-        // No Desktop Tauri, o subsistema nativo CoreMIDI/WinMM já abre todas as portas.
-        // Evita abrir WebMidi.js / requestMIDIAccess ao mesmo tempo para não causar conflito de porta exclusiva no Windows WinMM.
+        // No Desktop Tauri, habilita também WebMidi.js / requestMIDIAccess (WinRT multi-client no Windows)
+        // para garantir que controladores como Oxygen 61 MKV funcionem mesmo se WinMM estiver ocupado.
         let webMidiSuccess = false;
-        if (!nativeSuccess && typeof (navigator as any)?.requestMIDIAccess === 'function') {
+        if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
             if (!WebMidi.enabled) {
               try {
@@ -793,7 +793,7 @@ class MidiService {
       }
     }
 
-    if (this.nativeInputs.length === 0 && typeof (navigator as any)?.requestMIDIAccess === 'function') {
+    if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
       (navigator as any).requestMIDIAccess({ sysex: false })
         .catch(() => (navigator as any).requestMIDIAccess().catch(() => null))
         .then((access: any) => {
@@ -806,13 +806,11 @@ class MidiService {
         .catch(() => {});
     }
 
-    if (this.nativeInputs.length === 0) {
-      const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
-      if (currentAccess) {
-        this.bindRawMidiAccess(currentAccess);
-      }
-      this.syncInputs();
+    const currentAccess = this.rawMidiAccess || (WebMidi as any)?.midiAccess;
+    if (currentAccess) {
+      this.bindRawMidiAccess(currentAccess);
     }
+    this.syncInputs();
 
     const list = this.getInputs();
     this.devicesChangeListeners.forEach((cb) => {

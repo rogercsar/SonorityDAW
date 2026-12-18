@@ -217,6 +217,31 @@ fn get_track_instrument_peaks() -> std::collections::HashMap<String, f32> {
     std::collections::HashMap::new()
 }
 
+#[derive(serde::Serialize)]
+struct TrackInstrumentDebugInfo {
+    backend: String,
+    render_calls: u64,
+    midi_rx_count: u64,
+    last_peak: f32,
+    last_error: Option<String>,
+}
+
+#[tauri::command]
+fn get_track_instrument_debug(track_id: String) -> Option<TrackInstrumentDebugInfo> {
+    if let Ok(mgr) = vst_host::get_global_instrument_manager().lock() {
+        return mgr.get_debug_info(&track_id).map(|(backend, render_calls, midi_rx_count, last_peak, last_error)| {
+            TrackInstrumentDebugInfo {
+                backend,
+                render_calls,
+                midi_rx_count,
+                last_peak,
+                last_error,
+            }
+        });
+    }
+    None
+}
+
 #[tauri::command]
 fn start_instrument_recording(track_ids: Vec<String>) {
     if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
@@ -325,6 +350,7 @@ async fn main() {
             set_track_instrument_param,
             set_track_instrument_mix,
             get_track_instrument_peaks,
+            get_track_instrument_debug,
             start_instrument_recording,
             stop_instrument_recording_wavs,
             open_track_instrument_editor,

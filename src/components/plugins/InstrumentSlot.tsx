@@ -62,6 +62,13 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
   const [octave, setOctave] = useState<number>(3);
+  const [debugInfo, setDebugInfo] = useState<{
+    backend: string;
+    render_calls: number;
+    midi_rx_count: number;
+    last_peak: number;
+    last_error?: string | null;
+  } | null>(null);
 
   const loadLibrary = useCallback(() => {
     try {
@@ -170,6 +177,24 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   const visibleInstruments = showAllPlugins ? library : detectedInstruments;
 
   const currentPlugin = track.instrumentPlugin;
+
+  useEffect(() => {
+    if (!currentPlugin?.filePath) {
+      setDebugInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      const info = await companionService.getTrackInstrumentDebug(track.id);
+      if (!cancelled) setDebugInfo(info);
+    };
+    poll();
+    const timer = window.setInterval(poll, 350);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [track.id, currentPlugin?.filePath]);
 
   const matchedItem = useMemo(() => {
     if (!currentPlugin) return undefined;
@@ -493,6 +518,21 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
               Arme (REC) ou selecione a faixa para tocar via controlador MIDI
             </span>
           </div>
+
+          {debugInfo && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-900/50 border border-zinc-800/80 text-[10px] font-mono text-zinc-400">
+              <span>
+                Motor: <strong className="text-zinc-200">{companionService.isNativeRunning() ? 'Ativo' : 'Inativo'}</strong> · Backend:{' '}
+                <strong className="text-indigo-300 uppercase">{debugInfo.backend}</strong> · Blocos:{' '}
+                <strong className="text-zinc-200">{debugInfo.render_calls}</strong> · MIDI Rx:{' '}
+                <strong className="text-emerald-300">{debugInfo.midi_rx_count}</strong> · Pico:{' '}
+                <strong className="text-zinc-200">{debugInfo.last_peak.toFixed(3)}</strong>
+              </span>
+              {debugInfo.last_error && (
+                <span className="text-red-400">Erro: {debugInfo.last_error}</span>
+              )}
+            </div>
+          )}
 
           {/* Parâmetros do Plugin (se houver ui_schema) */}
           {controls.length > 0 ? (

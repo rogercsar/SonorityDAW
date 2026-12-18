@@ -106,15 +106,6 @@ static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic
 /// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
 pub fn init_native_midi_monitoring(app_handle: AppHandle) {
     let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
-    let had_previous = !manager.connections.is_empty();
-    // Limpa conexões antigas e aguarda driver WinMM liberar handles
-    manager.connections.clear();
-    manager.connected_names.clear();
-    manager.port_errors.clear();
-    if had_previous {
-        std::thread::sleep(std::time::Duration::from_millis(80));
-    }
-
     let dummy_in = match MidiInput::new("SonorityDAW Listener") {
         Ok(m) => m,
         Err(e) => {
@@ -132,6 +123,31 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
         }
     }
     let initial_count = ports.len();
+
+    // Se já temos conexões ativas e as portas não mudaram, não derruba as conexões existentes
+    if !manager.connections.is_empty() && manager.connected_names.len() + manager.port_errors.len() == initial_count {
+        let mut all_present = true;
+        for p in &ports {
+            if let Ok(n) = dummy_in.port_name(p) {
+                if !manager.connected_names.contains(&n) && !manager.port_errors.contains_key(&n) {
+                    all_present = false;
+                    break;
+                }
+            }
+        }
+        if all_present {
+            return;
+        }
+    }
+
+    let had_previous = !manager.connections.is_empty();
+    // Limpa conexões antigas e aguarda driver WinMM liberar handles
+    manager.connections.clear();
+    manager.connected_names.clear();
+    manager.port_errors.clear();
+    if had_previous {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
     println!("[Native MIDI] Inicializando monitoramento nativo para {} portas encontradas.", initial_count);
 
     // Inicia monitor em segundo plano para hotplugging de portas MIDI (detecta novos teclados plugados via USB)
