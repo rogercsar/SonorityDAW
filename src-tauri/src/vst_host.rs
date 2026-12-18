@@ -1047,26 +1047,40 @@ impl TrackInstrumentSlot {
                                 break;
                             }
                         }
-                        let (ol, or) = match buffers.outputs.first() {
-                            Some(bus) => {
-                                let c0 = bus.channels.first().map(|v| v.as_slice()).unwrap_or(&[]);
-                                let c1 = bus.channels.get(1).map(|v| v.as_slice()).unwrap_or(c0);
-                                (c0, c1)
+                        let mut any_samples = false;
+                        let mut n = *block_size;
+                        for (bus_idx, bus) in buffers.outputs.iter().enumerate() {
+                            if !bus.active {
+                                continue;
                             }
-                            None => (&[][..], &[][..]),
-                        };
-                        let n = ol.len().min(or.len()).min(*block_size);
-                        if n == 0 {
+                            let c0 = bus.channels.first().map(|v| v.as_slice()).unwrap_or(&[]);
+                            let c1 = bus.channels.get(1).map(|v| v.as_slice()).unwrap_or(c0);
+                            let bn = c0.len().min(c1.len()).min(*block_size);
+                            if bn == 0 {
+                                continue;
+                            }
+                            n = bn;
+                            if carry_l.len() < n {
+                                carry_l.resize(n, 0.0);
+                            }
+                            if carry_r.len() < n {
+                                carry_r.resize(n, 0.0);
+                            }
+                            if !any_samples {
+                                carry_l[..n].copy_from_slice(&c0[..n]);
+                                carry_r[..n].copy_from_slice(&c1[..n]);
+                                any_samples = true;
+                            } else {
+                                for i in 0..n {
+                                    carry_l[i] += c0[i];
+                                    carry_r[i] += c1[i];
+                                }
+                            }
+                            let _ = bus_idx;
+                        }
+                        if !any_samples {
                             break;
                         }
-                        if carry_l.len() < n {
-                            carry_l.resize(n, 0.0);
-                        }
-                        if carry_r.len() < n {
-                            carry_r.resize(n, 0.0);
-                        }
-                        carry_l[..n].copy_from_slice(&ol[..n]);
-                        carry_r[..n].copy_from_slice(&or[..n]);
                         *carry_pos = 0;
                         *carry_len = n;
                     }
@@ -1178,12 +1192,23 @@ impl InstrumentManager {
                 let mut plugin = host
                     .load_plugin(path)
                     .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
-                let _ = plugin.set_bus_active(
-                    vst3_host::audio::MediaType::Audio,
-                    vst3_host::audio::BusDirection::Output,
-                    0,
-                    true,
-                );
+                if let Ok(layout) = plugin.audio_bus_layout() {
+                    for bus_idx in 0..layout.outputs.len() {
+                        let _ = plugin.set_bus_active(
+                            vst3_host::audio::MediaType::Audio,
+                            vst3_host::audio::BusDirection::Output,
+                            bus_idx as i32,
+                            true,
+                        );
+                    }
+                } else {
+                    let _ = plugin.set_bus_active(
+                        vst3_host::audio::MediaType::Audio,
+                        vst3_host::audio::BusDirection::Output,
+                        0,
+                        true,
+                    );
+                }
                 let _ = plugin.set_bus_active(
                     vst3_host::audio::MediaType::Event,
                     vst3_host::audio::BusDirection::Input,
