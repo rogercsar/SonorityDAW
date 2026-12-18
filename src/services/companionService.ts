@@ -1027,6 +1027,31 @@ class CompanionService {
     }).catch(() => null);
   }
 
+  async getTrackInstrumentPeaks(): Promise<Record<string, number>> {
+    if (!this.isTauriAvailable()) return {};
+    try {
+      const res = await window.__TAURI__!.invoke<Record<string, number>>('get_track_instrument_peaks');
+      return res || {};
+    } catch {
+      return {};
+    }
+  }
+
+  async startInstrumentRecording(trackIds: string[]): Promise<void> {
+    if (!this.isTauriAvailable() || trackIds.length === 0) return;
+    await window.__TAURI__!.invoke('start_instrument_recording', { trackIds }).catch(() => null);
+  }
+
+  async stopInstrumentRecordingWavs(trackIds: string[]): Promise<Record<string, string>> {
+    if (!this.isTauriAvailable() || trackIds.length === 0) return {};
+    try {
+      const res = await window.__TAURI__!.invoke<Record<string, string>>('stop_instrument_recording_wavs', { trackIds });
+      return res || {};
+    } catch {
+      return {};
+    }
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */

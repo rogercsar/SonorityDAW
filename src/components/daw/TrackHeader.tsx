@@ -423,6 +423,27 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     };
   }, [refreshDevices]);
 
+  // Medidor VU em tempo real para faixas de Instrumento Virtual (VSTi / SoundFont)
+  useEffect(() => {
+    const hasInstrument = track.trackRole === 'instrument' || Boolean(track.instrumentPlugin?.enabled);
+    if (!hasInstrument) return;
+
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      if (cancelled) return;
+      const peaks = await companionService.getTrackInstrumentPeaks();
+      if (cancelled) return;
+      const p = peaks[track.id] || 0;
+      audioEngine.setTrackLivePeak(track.id, p);
+    }, 50);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      audioEngine.setTrackLivePeak(track.id, 0);
+    };
+  }, [track.id, track.trackRole, track.instrumentPlugin?.enabled]);
+
   // Monitoramento de microfone/interface física apenas quando a faixa não for FX Bus e estiver armada (REC) ou com Monitor ativo
   useEffect(() => {
     const isListening =

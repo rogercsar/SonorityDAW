@@ -884,6 +884,11 @@ pub struct TrackInstrumentSlot {
     pub enabled: bool,
     pub scratch_l: Vec<f32>,
     pub scratch_r: Vec<f32>,
+    pub last_peak: f32,
+    pub recording: bool,
+    pub recorded_l: Vec<f32>,
+    pub recorded_r: Vec<f32>,
+    pub sample_rate: f32,
 }
 
 impl TrackInstrumentSlot {
@@ -945,6 +950,7 @@ impl TrackInstrumentSlot {
 
     pub fn render_into(&mut self, mix_l: &mut [f32], mix_r: &mut [f32]) {
         if self.muted || !self.enabled {
+            self.last_peak *= 0.82;
             return;
         }
         let frames = mix_l.len().min(mix_r.len());
@@ -1041,16 +1047,24 @@ impl TrackInstrumentSlot {
         let gain_l = self.volume * (if pan_clamped > 0.0 { 1.0 - pan_clamped } else { 1.0 });
         let gain_r = self.volume * (if pan_clamped < 0.0 { 1.0 + pan_clamped } else { 1.0 });
 
+        let mut block_peak: f32 = 0.0;
         for i in 0..frames {
-            let l = sl[i];
-            let r = sr[i];
-            if !l.is_nan() && !l.is_infinite() {
-                mix_l[i] += l * gain_l;
+            let l_raw = sl[i];
+            let r_raw = sr[i];
+            let l = if !l_raw.is_nan() && !l_raw.is_infinite() { l_raw * gain_l } else { 0.0 };
+            let r = if !r_raw.is_nan() && !r_raw.is_infinite() { r_raw * gain_r } else { 0.0 };
+            mix_l[i] += l;
+            mix_r[i] += r;
+            let abs_max = l.abs().max(r.abs());
+            if abs_max > block_peak {
+                block_peak = abs_max;
             }
-            if !r.is_nan() && !r.is_infinite() {
-                mix_r[i] += r * gain_r;
+            if self.recording {
+                self.recorded_l.push(l);
+                self.recorded_r.push(r);
             }
         }
+        self.last_peak = block_peak.max(self.last_peak * 0.82).min(1.5);
     }
 }
 
@@ -1100,6 +1114,11 @@ impl InstrumentManager {
                     enabled: true,
                     scratch_l: vec![0.0; 1024],
                     scratch_r: vec![0.0; 1024],
+                    last_peak: 0.0,
+                    recording: false,
+                    recorded_l: Vec::new(),
+                    recorded_r: Vec::new(),
+                    sample_rate: sample_rate.max(8000.0),
                 },
             );
             return Ok(name);
@@ -1159,6 +1178,11 @@ impl InstrumentManager {
                     enabled: true,
                     scratch_l: vec![0.0; 1024],
                     scratch_r: vec![0.0; 1024],
+                    last_peak: 0.0,
+                    recording: false,
+                    recorded_l: Vec::new(),
+                    recorded_r: Vec::new(),
+                    sample_rate: sample_rate.max(8000.0),
                 },
             );
             return Ok(name);
@@ -1218,6 +1242,11 @@ impl InstrumentManager {
                 enabled: true,
                 scratch_l: vec![0.0; 1024],
                 scratch_r: vec![0.0; 1024],
+                last_peak: 0.0,
+                recording: false,
+                recorded_l: Vec::new(),
+                recorded_r: Vec::new(),
+                sample_rate: config.sample_rate,
             },
         );
         Ok(info.name)
@@ -1266,6 +1295,82 @@ impl InstrumentManager {
         for slot in self.slots.values_mut() {
             slot.render_into(mix_l, mix_r);
         }
+    }
+
+    pub fn get_peaks(&mut self) -> HashMap<String, f32> {
+        let mut out = HashMap::new();
+        for (id, slot) in self.slots.iter_mut() {
+            out.insert(id.clone(), slot.last_peak);
+            slot.last_peak *= 0.9;
+        }
+        out
+    }
+
+    pub fn start_recording(&mut self, track_ids: &[String]) {
+        for id in track_ids {
+            if let Some(slot) = self.slots.get_mut(id) {
+                slot.recorded_l.clear();
+                slot.recorded_r.clear();
+                slot.recording = true;
+            }
+        }
+    }
+
+    pub fn stop_recording_wavs(&mut self, track_ids: &[String]) -> HashMap<String, String> {
+        use std::io::Write;
+        let mut result = HashMap::new();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        for (idx, id) in track_ids.iter().enumerate() {
+            if let Some(slot) = self.slots.get_mut(id) {
+                slot.recording = false;
+                let left = std::mem::take(&mut slot.recorded_l);
+                let right = std::mem::take(&mut slot.recorded_r);
+                let frames = left.len().min(right.len());
+                if frames == 0 {
+                    continue;
+                }
+                let sr = (slot.sample_rate.max(8000.0)) as u32;
+                let num_channels: u16 = 2;
+                let bits_per_sample: u16 = 32;
+                let byte_rate: u32 = sr * (num_channels as u32) * (bits_per_sample as u32 / 8);
+                let block_align: u16 = num_channels * (bits_per_sample / 8);
+                let data_size: u32 = (frames as u32) * (block_align as u32);
+                let riff_size: u32 = 36 + data_size;
+
+                let safe_id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                let wav_path = std::env::temp_dir().join(format!("sonority_inst_{}_{}_{}.wav", safe_id, ts, idx));
+                if let Ok(mut file) = File::create(&wav_path) {
+                    let mut hdr = Vec::with_capacity(44);
+                    hdr.extend_from_slice(b"RIFF");
+                    hdr.extend_from_slice(&riff_size.to_le_bytes());
+                    hdr.extend_from_slice(b"WAVEfmt ");
+                    hdr.extend_from_slice(&16u32.to_le_bytes());
+                    hdr.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+                    hdr.extend_from_slice(&num_channels.to_le_bytes());
+                    hdr.extend_from_slice(&sr.to_le_bytes());
+                    hdr.extend_from_slice(&byte_rate.to_le_bytes());
+                    hdr.extend_from_slice(&block_align.to_le_bytes());
+                    hdr.extend_from_slice(&bits_per_sample.to_le_bytes());
+                    hdr.extend_from_slice(b"data");
+                    hdr.extend_from_slice(&data_size.to_le_bytes());
+                    if file.write_all(&hdr).is_ok() {
+                        let mut pcm = Vec::with_capacity(data_size as usize);
+                        for i in 0..frames {
+                            pcm.extend_from_slice(&left[i].to_le_bytes());
+                            pcm.extend_from_slice(&right[i].to_le_bytes());
+                        }
+                        if file.write_all(&pcm).is_ok() {
+                            result.insert(id.clone(), wav_path.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        result
     }
 }
 

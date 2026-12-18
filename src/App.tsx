@@ -1229,11 +1229,25 @@ export function App() {
   const stopAndSaveRecording = useCallback(async () => {
     try {
       const recStart = recordingStartTimeRef.current ?? currentTime;
+      const armedIdsBeforeStop =
+        recordingTrackIdsRef.current.length > 0
+          ? recordingTrackIdsRef.current
+          : project.tracks.filter((t) => t.isArmed && t.trackRole !== 'fx-bus').map((t) => t.id);
+      const instTrackIds = armedIdsBeforeStop.filter((tid) => {
+        const t = project.tracks.find((tr) => tr.id === tid);
+        return t && (t.trackRole === 'instrument' || Boolean(t.instrumentPlugin?.enabled));
+      });
+      const audioTrackIds = armedIdsBeforeStop.filter((tid) => !instTrackIds.includes(tid));
+      const instWavMap =
+        isTauriDesktop() && instTrackIds.length > 0
+          ? await companionService.stopInstrumentRecordingWavs(instTrackIds).catch(() => ({} as Record<string, string>))
+          : ({} as Record<string, string>);
+
       const nativeRunning = companionService.isNativeRunning();
-      const desktopNativeWavs = isTauriDesktop() && nativeRunning
+      const desktopNativeWavs = isTauriDesktop() && nativeRunning && audioTrackIds.length > 0
         ? await companionService.stopNativeRecordingWavs().catch(() => ({ wavPaths: [] as string[], sampleRate: 48000 }))
         : { wavPaths: [] as string[], sampleRate: 48000 };
-      const hasDiskWavs = desktopNativeWavs.wavPaths.some((p) => Boolean(p));
+      const hasDiskWavs = desktopNativeWavs.wavPaths.some((p) => Boolean(p)) || Object.keys(instWavMap).length > 0;
 
       const nativeRecPromise = hasDiskWavs
         ? Promise.resolve({ mono: [] as number[], channels: [] as number[][] })
@@ -1327,7 +1341,19 @@ export function App() {
           let trackBuffer = buffer;
           let trackBlob = blob;
 
-          if (hasDiskWavs) {
+          if (instWavMap[trackId]) {
+            try {
+              const { readBinaryFile } = await import('@tauri-apps/api/fs');
+              const binary = await readBinaryFile(instWavMap[trackId]);
+              const ab = binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength) as ArrayBuffer;
+              const wavBlob = new Blob([ab], { type: 'audio/wav' });
+              const decoded = await ctx.decodeAudioData(ab.slice(0));
+              trackBuffer = decoded;
+              trackBlob = wavBlob;
+            } catch (instWavErr) {
+              console.warn('[Recording] Falha ao ler WAV do instrumento virtual:', instWavErr);
+            }
+          } else if (hasDiskWavs) {
             const chIdx = typeof trackObj?.inputChannel === 'number' && trackObj.inputChannel >= 0
               ? trackObj.inputChannel
               : 0;
@@ -1499,23 +1525,35 @@ export function App() {
       recordingStartTimeRef.current = recStart;
       setRecordingStartTime(recStart);
 
-      const isInstrumentTrack = false;
+      const armedInstIds = armedTracks
+        .filter((t) => t.trackRole === 'instrument' || Boolean(t.instrumentPlugin?.enabled))
+        .map((t) => t.id);
+      const armedAudioTracks = armedTracks.filter((t) => !armedInstIds.includes(t.id));
+      const isInstrumentTrack = armedAudioTracks.length === 0 && armedInstIds.length > 0;
+
       recordingTrackIdRef.current = armedTrack?.id || null;
       recordingTrackIdsRef.current = armedTracks.map(t => t.id);
 
+      if (armedInstIds.length > 0) {
+        await companionService.startInstrumentRecording(armedInstIds).catch(() => null);
+      }
+
       const nativeRunning = companionService.isNativeRunning();
       let recResult: { isVirtual?: boolean } | undefined;
-      if (nativeRunning) {
-        // No Desktop com motor nativo (ASIO/WASAPI), evita abrir getUserMedia em paralelo no WebView2
-        await companionService.startNativeRecording(armedTrack?.inputChannel).catch(() => null);
-      } else {
-        recResult = await audioEngine.startRecording(
-          armedTrack?.inputDeviceId,
-          armedTrack?.id,
-          isInstrumentTrack,
-          armedTrack?.inputChannel
-        );
-        companionService.startNativeRecording(armedTrack?.inputChannel).catch(() => null);
+      if (armedAudioTracks.length > 0) {
+        const firstAudio = armedAudioTracks[0];
+        if (nativeRunning) {
+          // No Desktop com motor nativo (ASIO/WASAPI), evita abrir getUserMedia em paralelo no WebView2
+          await companionService.startNativeRecording(firstAudio?.inputChannel).catch(() => null);
+        } else {
+          recResult = await audioEngine.startRecording(
+            firstAudio?.inputDeviceId,
+            firstAudio?.id,
+            false,
+            firstAudio?.inputChannel
+          );
+          companionService.startNativeRecording(firstAudio?.inputChannel).catch(() => null);
+        }
       }
 
       setIsRecording(true);

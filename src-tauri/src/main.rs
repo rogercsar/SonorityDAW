@@ -207,6 +207,29 @@ fn set_track_instrument_mix(track_id: String, volume: f32, pan: f32, muted: bool
     }
 }
 
+#[tauri::command]
+fn get_track_instrument_peaks() -> std::collections::HashMap<String, f32> {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        return mgr.get_peaks();
+    }
+    std::collections::HashMap::new()
+}
+
+#[tauri::command]
+fn start_instrument_recording(track_ids: Vec<String>) {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.start_recording(&track_ids);
+    }
+}
+
+#[tauri::command]
+fn stop_instrument_recording_wavs(track_ids: Vec<String>) -> std::collections::HashMap<String, String> {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        return mgr.stop_recording_wavs(&track_ids);
+    }
+    std::collections::HashMap::new()
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -290,6 +313,9 @@ async fn main() {
             send_track_midi,
             set_track_instrument_param,
             set_track_instrument_mix,
+            get_track_instrument_peaks,
+            start_instrument_recording,
+            stop_instrument_recording_wavs,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,
