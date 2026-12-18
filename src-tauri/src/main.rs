@@ -290,8 +290,10 @@ async fn sync_instrument_to_supabase(payload: SupabaseSyncPayload) -> Result<Syn
 
 // 7. Comandos Tauri de Hardware MIDI Nativo (CoreMIDI no macOS / WinMM no Windows)
 #[tauri::command]
-fn get_native_midi_devices() -> Vec<native_midi::NativeMidiPortInfo> {
-    native_midi::list_midi_inputs()
+async fn get_native_midi_devices() -> Vec<native_midi::NativeMidiPortInfo> {
+    tokio::task::spawn_blocking(|| native_midi::list_midi_inputs())
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

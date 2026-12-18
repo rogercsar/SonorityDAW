@@ -38,6 +38,10 @@ pub struct NativeMidiMessagePayload {
 
 pub struct NativeMidiManager {
     connections: Vec<MidiInputConnection<()>>,
+}
+
+#[derive(Default, Clone)]
+struct NativeMidiStatus {
     connected_names: std::collections::HashSet<String>,
     port_errors: std::collections::HashMap<String, String>,
 }
@@ -46,10 +50,13 @@ impl NativeMidiManager {
     pub fn new() -> Self {
         Self {
             connections: Vec::new(),
-            connected_names: std::collections::HashSet::new(),
-            port_errors: std::collections::HashMap::new(),
         }
     }
+}
+
+fn global_midi_status() -> &'static Mutex<NativeMidiStatus> {
+    static STATUS: std::sync::OnceLock<Mutex<NativeMidiStatus>> = std::sync::OnceLock::new();
+    STATUS.get_or_init(|| Mutex::new(NativeMidiStatus::default()))
 }
 
 lazy_static_compat::lazy_singleton!(GLOBAL_MIDI_MANAGER, Mutex<NativeMidiManager>, Mutex::new(NativeMidiManager::new()));
@@ -78,8 +85,8 @@ pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
         }
     };
 
-    let (connected_names, port_errors) = match GLOBAL_MIDI_MANAGER().lock() {
-        Ok(mgr) => (mgr.connected_names.clone(), mgr.port_errors.clone()),
+    let (connected_names, port_errors) = match global_midi_status().try_lock() {
+        Ok(st) => (st.connected_names.clone(), st.port_errors.clone()),
         Err(_) => (std::collections::HashSet::new(), std::collections::HashMap::new()),
     };
 
@@ -105,7 +112,6 @@ static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic
 
 /// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
 pub fn init_native_midi_monitoring(app_handle: AppHandle) {
-    let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
     let dummy_in = match MidiInput::new("SonorityDAW Listener") {
         Ok(m) => m,
         Err(e) => {
@@ -125,26 +131,32 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
     let initial_count = ports.len();
 
     // Se já temos conexões ativas e as portas não mudaram, não derruba as conexões existentes
-    if !manager.connections.is_empty() && manager.connected_names.len() + manager.port_errors.len() == initial_count {
-        let mut all_present = true;
-        for p in &ports {
-            if let Ok(n) = dummy_in.port_name(p) {
-                if !manager.connected_names.contains(&n) && !manager.port_errors.contains_key(&n) {
-                    all_present = false;
-                    break;
+    {
+        let has_conns = GLOBAL_MIDI_MANAGER().lock().map(|m| !m.connections.is_empty()).unwrap_or(false);
+        let status_snap = global_midi_status().lock().map(|s| s.clone()).unwrap_or_default();
+        if has_conns && status_snap.connected_names.len() + status_snap.port_errors.len() == initial_count {
+            let mut all_present = true;
+            for p in &ports {
+                if let Ok(n) = dummy_in.port_name(p) {
+                    if !status_snap.connected_names.contains(&n) && !status_snap.port_errors.contains_key(&n) {
+                        all_present = false;
+                        break;
+                    }
                 }
             }
-        }
-        if all_present {
-            return;
+            if all_present {
+                return;
+            }
         }
     }
 
-    let had_previous = !manager.connections.is_empty();
-    // Limpa conexões antigas e aguarda driver WinMM liberar handles
-    manager.connections.clear();
-    manager.connected_names.clear();
-    manager.port_errors.clear();
+    // Libera conexões antigas sem segurar o mutex durante o sleep ou connect
+    let old_connections = {
+        let mut manager = GLOBAL_MIDI_MANAGER().lock().unwrap();
+        std::mem::take(&mut manager.connections)
+    };
+    let had_previous = !old_connections.is_empty();
+    drop(old_connections);
     if had_previous {
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
@@ -184,6 +196,10 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
             }
         });
     }
+
+    let mut new_connections = Vec::new();
+    let mut new_connected_names = std::collections::HashSet::new();
+    let mut new_port_errors = std::collections::HashMap::new();
 
     for (idx, port) in ports.into_iter().enumerate() {
         let mut midi_in = match MidiInput::new(&format!("SonorityDAW-In-{}", idx)) {
@@ -292,14 +308,22 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
         match conn_res {
             Ok(conn) => {
                 println!("[Native MIDI] Conectado com sucesso à porta nativa: {}", port_name);
-                manager.connected_names.insert(port_name.clone());
-                manager.connections.push(conn);
+                new_connected_names.insert(port_name.clone());
+                new_connections.push(conn);
             }
             Err(e) => {
                 let err_str = format!("{}", e);
                 eprintln!("[Native MIDI] Erro ao conectar na porta {}: {}", port_name, err_str);
-                manager.port_errors.insert(port_name.clone(), err_str);
+                new_port_errors.insert(port_name.clone(), err_str);
             }
         }
+    }
+
+    if let Ok(mut manager) = GLOBAL_MIDI_MANAGER().lock() {
+        manager.connections = new_connections;
+    }
+    if let Ok(mut st) = global_midi_status().lock() {
+        st.connected_names = new_connected_names;
+        st.port_errors = new_port_errors;
     }
 }
