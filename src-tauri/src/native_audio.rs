@@ -376,8 +376,6 @@ impl NativeAudioEngine {
                             let mut cs = ch_v.to_sample::<f32>() * input_gain;
                             if cs.is_nan() || cs.is_infinite() {
                                 cs = 0.0;
-                            } else {
-                                cs = cs.clamp(-1.0, 1.0);
                             }
                             let a = cs.abs();
                             if a > ch_max_abs[c_idx] {
@@ -401,8 +399,6 @@ impl NativeAudioEngine {
                         let mut s = raw_sample * input_gain;
                         if s.is_nan() || s.is_infinite() {
                             s = 0.0;
-                        } else {
-                            s = s.clamp(-1.0, 1.0);
                         }
                         if sel_ch < 0 && frame.len() > 2 {
                             for ch_v in frame {
@@ -719,10 +715,10 @@ impl NativeAudioEngine {
             .unwrap_or(SampleFormat::F32);
 
         let mut candidate_out_formats = Vec::new();
-        if matches!(out_sample_format, SampleFormat::I32 | SampleFormat::F32 | SampleFormat::I16) {
+        if matches!(out_sample_format, SampleFormat::F32 | SampleFormat::I32 | SampleFormat::I16) {
             candidate_out_formats.push(out_sample_format);
         }
-        for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
+        for fmt in [SampleFormat::F32, SampleFormat::I32, SampleFormat::I16] {
             if !candidate_out_formats.contains(&fmt) {
                 candidate_out_formats.push(fmt);
             }
@@ -831,10 +827,10 @@ impl NativeAudioEngine {
                 .map(|c| c.sample_format())
                 .unwrap_or(SampleFormat::F32);
             let mut candidate_in_formats = Vec::new();
-            if matches!(in_sample_format, SampleFormat::I32 | SampleFormat::F32 | SampleFormat::I16) {
+            if matches!(in_sample_format, SampleFormat::F32 | SampleFormat::I32 | SampleFormat::I16) {
                 candidate_in_formats.push(in_sample_format);
             }
-            for fmt in [SampleFormat::I32, SampleFormat::F32, SampleFormat::I16] {
+            for fmt in [SampleFormat::F32, SampleFormat::I32, SampleFormat::I16] {
                 if !candidate_in_formats.contains(&fmt) {
                     candidate_in_formats.push(fmt);
                 }
@@ -1019,6 +1015,33 @@ impl NativeAudioEngine {
         }
     }
 
+    /// Finaliza gravação e grava arquivos WAV 32-bit Float IEEE (sem clipping) diretamente no disco
+    pub fn stop_recording_wavs(&self) -> (Vec<String>, u32) {
+        let channels = self.stop_recording_multichannel();
+        let sr = self.settings.sample_rate.max(8000);
+        let dir = std::env::temp_dir().join("sonority-recordings");
+        let _ = std::fs::create_dir_all(&dir);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        let mut paths = Vec::with_capacity(channels.len());
+        for (idx, samples) in channels.iter().enumerate() {
+            if samples.is_empty() {
+                paths.push(String::new());
+                continue;
+            }
+            let file_path = dir.join(format!("rec_{}_ch{}.wav", ts, idx));
+            if write_f32_wav_file(&file_path, samples, sr).is_ok() {
+                paths.push(file_path.to_string_lossy().to_string());
+            } else {
+                paths.push(String::new());
+            }
+        }
+        (paths, sr)
+    }
+
     pub fn get_status(&self) -> NativeEngineStatus {
         let is_running = self.output_stream.is_some();
         let latency_ms = if is_running && self.settings.sample_rate > 0 {
@@ -1053,4 +1076,32 @@ static NATIVE_AUDIO_ENGINE: OnceLock<Mutex<NativeAudioEngine>> = OnceLock::new()
 
 pub fn get_native_audio_engine() -> &'static Mutex<NativeAudioEngine> {
     NATIVE_AUDIO_ENGINE.get_or_init(|| Mutex::new(NativeAudioEngine::new()))
+}
+
+fn write_f32_wav_file(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let file = std::fs::File::create(path)?;
+    let mut writer = std::io::BufWriter::with_capacity(65536, file);
+    let data_bytes = (samples.len() * 4) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let byte_rate = sample_rate.saturating_mul(4);
+
+    writer.write_all(b"RIFF")?;
+    writer.write_all(&riff_size.to_le_bytes())?;
+    writer.write_all(b"WAVE")?;
+    writer.write_all(b"fmt ")?;
+    writer.write_all(&16u32.to_le_bytes())?;
+    writer.write_all(&3u16.to_le_bytes())?; // IEEE Float
+    writer.write_all(&1u16.to_le_bytes())?; // Mono
+    writer.write_all(&sample_rate.to_le_bytes())?;
+    writer.write_all(&byte_rate.to_le_bytes())?;
+    writer.write_all(&4u16.to_le_bytes())?;
+    writer.write_all(&32u16.to_le_bytes())?;
+    writer.write_all(b"data")?;
+    writer.write_all(&data_bytes.to_le_bytes())?;
+
+    for &s in samples {
+        writer.write_all(&s.to_le_bytes())?;
+    }
+    writer.flush()
 }

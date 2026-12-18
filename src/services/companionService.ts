@@ -913,6 +913,24 @@ class CompanionService {
   }
 
   /**
+   * Conclui a gravação nativa no Desktop salvando arquivos WAV 32-bit Float diretamente no disco (padrão REAPER)
+   */
+  async stopNativeRecordingWavs(): Promise<{ wavPaths: string[]; sampleRate: number }> {
+    if (this.isTauriAvailable()) {
+      try {
+        const res = await window.__TAURI__!.invoke<[string[], number]>('stop_native_recording_wavs');
+        return {
+          wavPaths: Array.isArray(res?.[0]) ? res[0] : [],
+          sampleRate: typeof res?.[1] === 'number' ? res[1] : 48000,
+        };
+      } catch (err) {
+        console.warn('Erro ao finalizar gravação nativa WAV:', err);
+      }
+    }
+    return { wavPaths: [], sampleRate: 48000 };
+  }
+
+  /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */
   isNativeRunning(): boolean {

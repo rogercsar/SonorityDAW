@@ -393,7 +393,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
       return;
     }
 
-    if (!navigator?.mediaDevices) {
+    const nativeRunning = companionService.isNativeRunning();
+    if (!nativeRunning && !navigator?.mediaDevices) {
       setMicPermission('not_found');
       return;
     }
@@ -426,6 +427,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
         }
       }
     });
+
+    if (nativeRunning) {
+      setMicPermission('granted');
+      return () => {
+        isCancelled = true;
+        unsubNative();
+        audioEngine.setTrackInputMonitor(track.id, null);
+        audioEngine.setTrackLivePeak(track.id, 0);
+      };
+    }
 
     const connectMicStream = async () => {
       try {
