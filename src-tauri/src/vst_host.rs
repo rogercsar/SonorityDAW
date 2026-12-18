@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use vst::host::{Host, PluginLoader, PluginInstance};
 use vst::plugin::Plugin;
-use vst::buffer::AudioBuffer;
+use vst::buffer::{AudioBuffer, SendEventBuffer};
+use vst::event::MidiEvent;
 
 // ─── 1. Configuração Rígida de Áudio (Sample Rate e Buffer) ──────────────────────────
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;
@@ -280,6 +281,8 @@ pub struct VstActiveSession {
     pub name: String,
     pub inputs_count: usize,
     pub outputs_count: usize,
+    pub pending_midi: Vec<[u8; 3]>,
+    pub event_buffer: SendEventBuffer,
 }
 
 unsafe impl Send for VstActiveSession {}
@@ -300,6 +303,24 @@ impl VstActiveSession {
 
         let mut out_l = vec![0.0f32; block_size];
         let mut out_r = vec![0.0f32; block_size];
+
+        if !self.pending_midi.is_empty() {
+            let events: Vec<MidiEvent> = self
+                .pending_midi
+                .drain(..)
+                .map(|data| MidiEvent {
+                    data,
+                    delta_frames: 0,
+                    live: true,
+                    note_length: None,
+                    note_offset: None,
+                    detune: 0,
+                    note_off_velocity: 0,
+                })
+                .collect();
+            self.event_buffer.store_events(events);
+            self.instance.process_events(self.event_buffer.events());
+        }
 
         // Monta ponteiros brutos para a API VST
         let inputs_ptrs = [in_l.as_ptr(), in_r.as_ptr()];
@@ -468,6 +489,8 @@ impl VstSessionManager {
             name: plugin_name,
             inputs_count: info.inputs as usize,
             outputs_count: info.outputs as usize,
+            pending_midi: Vec::with_capacity(64),
+            event_buffer: SendEventBuffer::default(),
         };
 
         self.sessions.insert(session_id.to_string(), session);
@@ -811,4 +834,251 @@ fn generate_pe_hash(bytes: &[u8]) -> i32 {
         hash = (hash << 5).wrapping_add(hash).wrapping_add(b as i32);
     }
     hash.abs()
+}
+
+// ─── Motor de Instrumentos Virtuais por Faixa (VST2 + SoundFont .sf2) ────────────────
+
+pub enum InstrumentBackend {
+    Vst2(VstActiveSession),
+    SoundFont(rustysynth::Synthesizer),
+}
+
+unsafe impl Send for InstrumentBackend {}
+
+pub struct TrackInstrumentSlot {
+    pub backend: InstrumentBackend,
+    pub volume: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub enabled: bool,
+    pub scratch_l: Vec<f32>,
+    pub scratch_r: Vec<f32>,
+}
+
+impl TrackInstrumentSlot {
+    pub fn send_midi(&mut self, status: u8, data1: u8, data2: u8) {
+        let msg_type = status & 0xF0;
+        let channel = (status & 0x0F) as i32;
+        match &mut self.backend {
+            InstrumentBackend::Vst2(vst_sess) => {
+                if vst_sess.pending_midi.len() < 128 {
+                    vst_sess.pending_midi.push([status, data1, data2]);
+                }
+            }
+            InstrumentBackend::SoundFont(synth) => {
+                match msg_type {
+                    0x90 => {
+                        if data2 > 0 {
+                            synth.note_on(channel, data1 as i32, data2 as i32);
+                        } else {
+                            synth.note_off(channel, data1 as i32);
+                        }
+                    }
+                    0x80 => {
+                        synth.note_off(channel, data1 as i32);
+                    }
+                    0xB0 => {
+                        if data1 == 123 || data1 == 120 {
+                            synth.note_off_all(false);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn render_into(&mut self, mix_l: &mut [f32], mix_r: &mut [f32]) {
+        if self.muted || !self.enabled {
+            return;
+        }
+        let frames = mix_l.len().min(mix_r.len());
+        if frames == 0 {
+            return;
+        }
+        if self.scratch_l.len() < frames {
+            self.scratch_l.resize(frames, 0.0);
+        }
+        if self.scratch_r.len() < frames {
+            self.scratch_r.resize(frames, 0.0);
+        }
+        let sl = &mut self.scratch_l[..frames];
+        let sr = &mut self.scratch_r[..frames];
+        sl.fill(0.0);
+        sr.fill(0.0);
+
+        match &mut self.backend {
+            InstrumentBackend::Vst2(vst_sess) => {
+                let blk = vst_sess.config.block_size.max(1);
+                let mut offset = 0;
+                while offset < frames {
+                    let chunk_len = (frames - offset).min(blk);
+                    if let Ok(out) = vst_sess.process_block(&[], &[]) {
+                        let copy_len = chunk_len.min(out.left_channel.len()).min(out.right_channel.len());
+                        for i in 0..copy_len {
+                            sl[offset + i] = out.left_channel[i];
+                            sr[offset + i] = out.right_channel[i];
+                        }
+                    }
+                    offset += chunk_len;
+                }
+            }
+            InstrumentBackend::SoundFont(synth) => {
+                synth.render(sl, sr);
+            }
+        }
+
+        let pan_clamped = self.pan.clamp(-1.0, 1.0);
+        let gain_l = self.volume * (if pan_clamped > 0.0 { 1.0 - pan_clamped } else { 1.0 });
+        let gain_r = self.volume * (if pan_clamped < 0.0 { 1.0 + pan_clamped } else { 1.0 });
+
+        for i in 0..frames {
+            let l = sl[i];
+            let r = sr[i];
+            if !l.is_nan() && !l.is_infinite() {
+                mix_l[i] += l * gain_l;
+            }
+            if !r.is_nan() && !r.is_infinite() {
+                mix_r[i] += r * gain_r;
+            }
+        }
+    }
+}
+
+pub struct InstrumentManager {
+    pub slots: HashMap<String, TrackInstrumentSlot>,
+}
+
+impl InstrumentManager {
+    pub fn new() -> Self {
+        Self {
+            slots: HashMap::new(),
+        }
+    }
+
+    pub fn load_track_instrument(
+        &mut self,
+        track_id: &str,
+        file_path: &str,
+        format: &str,
+        sample_rate: f32,
+    ) -> Result<String, String> {
+        let path = Path::new(file_path);
+        if !path.exists() {
+            return Err(format!("Arquivo do instrumento não encontrado: {}", file_path));
+        }
+
+        let fmt_lower = format.to_lowercase();
+        let ext_lower = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+
+        if fmt_lower == "soundfont" || ext_lower == "sf2" {
+            let mut file = File::open(path).map_err(|e| format!("Erro ao abrir SoundFont: {}", e))?;
+            let sf = Arc::new(
+                rustysynth::SoundFont::new(&mut file)
+                    .map_err(|e| format!("Erro ao decodificar SoundFont (.sf2): {:?}", e))?,
+            );
+            let settings = rustysynth::SynthesizerSettings::new(sample_rate.max(8000.0) as i32);
+            let synth = rustysynth::Synthesizer::new(&sf, &settings)
+                .map_err(|e| format!("Erro ao inicializar sintetizador SoundFont: {:?}", e))?;
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("SoundFont").to_string();
+            self.slots.insert(
+                track_id.to_string(),
+                TrackInstrumentSlot {
+                    backend: InstrumentBackend::SoundFont(synth),
+                    volume: 1.0,
+                    pan: 0.0,
+                    muted: false,
+                    enabled: true,
+                    scratch_l: vec![0.0; 1024],
+                    scratch_r: vec![0.0; 1024],
+                },
+            );
+            return Ok(name);
+        }
+
+        if fmt_lower == "vst3" || ext_lower == "vst3" {
+            return Err("Formato VST3 ainda requer ponte VST3 dedicada; use plugins VST2 (.dll) ou SoundFont (.sf2) nesta etapa.".to_string());
+        }
+
+        let config = AudioEngineConfig {
+            sample_rate: sample_rate.max(8000.0),
+            block_size: 256,
+        };
+        let host = Arc::new(Mutex::new(LocalAudioHost {
+            sample_rate: config.sample_rate,
+            block_size: config.block_size as isize,
+        }));
+        let mut loader = PluginLoader::load(path, host)
+            .map_err(|e| format!("Falha ao carregar VST2: {}", e))?;
+        let mut instance = loader
+            .instance()
+            .map_err(|e| format!("Falha ao instanciar VST2: {}", e))?;
+        instance.set_sample_rate(config.sample_rate);
+        instance.set_block_size(config.block_size as i64);
+        instance.init();
+        instance.resume();
+        let info = instance.get_info();
+        let vst_session = VstActiveSession {
+            instance,
+            config,
+            name: info.name.clone(),
+            inputs_count: info.inputs as usize,
+            outputs_count: info.outputs as usize,
+            pending_midi: Vec::with_capacity(64),
+            event_buffer: SendEventBuffer::default(),
+        };
+        self.slots.insert(
+            track_id.to_string(),
+            TrackInstrumentSlot {
+                backend: InstrumentBackend::Vst2(vst_session),
+                volume: 1.0,
+                pan: 0.0,
+                muted: false,
+                enabled: true,
+                scratch_l: vec![0.0; 1024],
+                scratch_r: vec![0.0; 1024],
+            },
+        );
+        Ok(info.name)
+    }
+
+    pub fn unload_track_instrument(&mut self, track_id: &str) {
+        self.slots.remove(track_id);
+    }
+
+    pub fn send_midi(&mut self, track_id: &str, status: u8, data1: u8, data2: u8) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            slot.send_midi(status, data1, data2);
+        }
+    }
+
+    pub fn set_parameter(&mut self, track_id: &str, index: i32, value: f32) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            if let InstrumentBackend::Vst2(ref mut vst_sess) = slot.backend {
+                let params = vst_sess.instance.get_parameter_object();
+                params.set_parameter(index, value.clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    pub fn set_track_mix(&mut self, track_id: &str, volume: f32, pan: f32, muted: bool, enabled: bool) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            slot.volume = volume;
+            slot.pan = pan;
+            slot.muted = muted;
+            slot.enabled = enabled;
+        }
+    }
+
+    pub fn render_all(&mut self, mix_l: &mut [f32], mix_r: &mut [f32]) {
+        for slot in self.slots.values_mut() {
+            slot.render_into(mix_l, mix_r);
+        }
+    }
+}
+
+static GLOBAL_INSTRUMENT_MANAGER: std::sync::OnceLock<Mutex<InstrumentManager>> = std::sync::OnceLock::new();
+
+pub fn get_global_instrument_manager() -> &'static Mutex<InstrumentManager> {
+    GLOBAL_INSTRUMENT_MANAGER.get_or_init(|| Mutex::new(InstrumentManager::new()))
 }

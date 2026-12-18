@@ -311,6 +311,8 @@ export function App() {
             sample_rate: saved?.sampleRate || 48000,
             buffer_size: saved?.bufferSize || 256,
             direct_monitoring: false,
+          }).then(() => {
+            syncProjectInstruments(project.tracks, saved?.sampleRate || 48000);
           }).catch(() => null);
         }
       } catch {}
@@ -553,9 +555,40 @@ export function App() {
     setOpenProjectTabs((tabs) => tabs.map((tab) => tab.id === activeProjectTabId ? project : tab));
   }, [project, activeProjectTabId]);
 
+  const syncProjectInstruments = useCallback((tracks: AudioTrack[], sampleRate?: number) => {
+    const sr = sampleRate || audioEngine.getContext()?.sampleRate || 48000;
+    tracks.forEach(async (t) => {
+      if (!t.instrumentPlugin?.filePath) return;
+      const res = await companionService.loadTrackInstrument(
+        t.id,
+        t.instrumentPlugin.filePath,
+        t.instrumentPlugin.format,
+        sr
+      );
+      if (res.ok) {
+        await companionService.setTrackInstrumentMix(
+          t.id,
+          t.volume,
+          t.pan,
+          t.isMuted,
+          Boolean(t.instrumentPlugin.enabled)
+        );
+        if (t.instrumentPlugin.parameters) {
+          Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
+            const idx = Number(idxStr);
+            if (!Number.isNaN(idx) && typeof val === 'number') {
+              companionService.setTrackInstrumentParam(t.id, idx, val);
+            }
+          });
+        }
+      }
+    });
+  }, []);
+
   const activateProjectTab = (nextProject: ProjectData) => {
     handleStop();
     audioEngine.cleanupAllTracks();
+    syncProjectInstruments(nextProject.tracks);
     setOpenProjectTabs((tabs) => {
       const existing = tabs.some((tab) => tab.id === nextProject.id);
       return existing
@@ -912,6 +945,25 @@ export function App() {
     [project.tracks, activePluginTrack, selectedTrackId]
   );
 
+  const getTargetNativeInstrumentTracks = useCallback(
+    (deviceId?: string): AudioTrack[] => {
+      const hasInst = (t: AudioTrack) => Boolean(t.instrumentPlugin?.enabled && t.instrumentPlugin?.filePath);
+      if (activePluginTrack) {
+        const found = project.tracks.find((t) => t.id === activePluginTrack.id) || activePluginTrack;
+        if (hasInst(found) && midiService.deviceMatchesTrack(found.midiInputDeviceId, deviceId)) {
+          return [found];
+        }
+      }
+      return project.tracks.filter(
+        (t) =>
+          hasInst(t) &&
+          (t.isArmed || t.id === selectedTrackId) &&
+          midiService.deviceMatchesTrack(t.midiInputDeviceId, deviceId)
+      );
+    },
+    [project.tracks, activePluginTrack, selectedTrackId]
+  );
+
   const handleMidiNoteOn = useCallback(
     (note: number, velocity: number, deviceId?: string) => {
       try {
@@ -919,12 +971,24 @@ export function App() {
         audioEngine.resume();
       } catch { }
 
+      const anySoloed = project.tracks.some((t) => t.isSoloed);
+      const nativeTargets = getTargetNativeInstrumentTracks(deviceId);
+      nativeTargets.forEach((track) => {
+        if (track.isMuted) return;
+        if (anySoloed && !track.isSoloed) return;
+        companionService.sendTrackMidi(
+          track.id,
+          0x90,
+          note,
+          Math.max(1, Math.min(127, Math.round(velocity)))
+        );
+      });
+
       const targetTracks = getTargetTracksForMidiEvent(deviceId);
       if (targetTracks.length === 0) return;
 
       targetTracks.forEach((track) => {
         if (track.isMuted) return;
-        const anySoloed = project.tracks.some((t) => t.isSoloed);
         if (anySoloed && !track.isSoloed) return;
 
         if (!audioEngine.getTrackNodes(track.id)) {
@@ -933,11 +997,16 @@ export function App() {
         audioEngine.sendHarmonyMidiNoteOn(track.id, note, velocity);
       });
     },
-    [project.tracks, getTargetTracksForMidiEvent]
+    [project.tracks, getTargetTracksForMidiEvent, getTargetNativeInstrumentTracks]
   );
 
   const handleMidiNoteOff = useCallback(
     (note: number, deviceId?: string) => {
+      const nativeTargets = getTargetNativeInstrumentTracks(deviceId);
+      nativeTargets.forEach((track) => {
+        companionService.sendTrackMidi(track.id, 0x80, note, 0);
+      });
+
       const targetTracks = getTargetTracksForMidiEvent(deviceId);
       if (targetTracks.length === 0) {
         audioEngine.allMidiNotesOff();
@@ -948,7 +1017,7 @@ export function App() {
         audioEngine.sendHarmonyMidiNoteOff(track.id, note);
       });
     },
-    [getTargetTracksForMidiEvent]
+    [getTargetTracksForMidiEvent, getTargetNativeInstrumentTracks]
   );
 
   const handleMidiPitchBend = useCallback(
@@ -1551,6 +1620,17 @@ export function App() {
     setProject((prev) => ({ ...prev, tracks: applyChanges(prev.tracks) }));
     audioEngine.updateTrackParams(updated, updatedTracks);
     audioEngine.updateSoloMuteRouting(updatedTracks, true);
+    if (updated.instrumentPlugin?.filePath) {
+      const anySoloed = updatedTracks.some((t) => t.isSoloed);
+      const effectiveMuted = updated.isMuted || (anySoloed && !updated.isSoloed);
+      companionService.setTrackInstrumentMix(
+        updated.id,
+        updated.volume,
+        updated.pan,
+        effectiveMuted,
+        Boolean(updated.instrumentPlugin.enabled)
+      );
+    }
     if (activePluginTrack?.id === updated.id) setActivePluginTrack(updated);
   }, [project.tracks, activePluginTrack]);
 
@@ -1568,6 +1648,17 @@ export function App() {
     setProject((prev) => ({ ...prev, tracks: applyChanges(prev.tracks) }));
     updatedList.forEach((updated) => {
       audioEngine.updateTrackParams(updated, nextTracks);
+      if (updated.instrumentPlugin?.filePath) {
+        const anySoloed = nextTracks.some((t) => t.isSoloed);
+        const effectiveMuted = updated.isMuted || (anySoloed && !updated.isSoloed);
+        companionService.setTrackInstrumentMix(
+          updated.id,
+          updated.volume,
+          updated.pan,
+          effectiveMuted,
+          Boolean(updated.instrumentPlugin.enabled)
+        );
+      }
     });
     audioEngine.updateSoloMuteRouting(nextTracks, true);
   }, [project.tracks]);

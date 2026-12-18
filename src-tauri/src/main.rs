@@ -170,6 +170,43 @@ fn stop_native_recording_wavs() -> (Vec<String>, u32) {
     }
 }
 
+#[tauri::command]
+fn load_track_instrument(track_id: String, file_path: String, format: String, sample_rate: f32) -> Result<String, String> {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.load_track_instrument(&track_id, &file_path, &format, sample_rate)
+    } else {
+        Err("Motor de instrumentos ocupado.".to_string())
+    }
+}
+
+#[tauri::command]
+fn unload_track_instrument(track_id: String) {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.unload_track_instrument(&track_id);
+    }
+}
+
+#[tauri::command]
+fn send_track_midi(track_id: String, status: u8, data1: u8, data2: u8) {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.send_midi(&track_id, status, data1, data2);
+    }
+}
+
+#[tauri::command]
+fn set_track_instrument_param(track_id: String, index: i32, value: f32) {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.set_parameter(&track_id, index, value);
+    }
+}
+
+#[tauri::command]
+fn set_track_instrument_mix(track_id: String, volume: f32, pan: f32, muted: bool, enabled: bool) {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+        mgr.set_track_mix(&track_id, volume, pan, muted, enabled);
+    }
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -248,6 +285,11 @@ async fn main() {
             stop_native_recording,
             stop_native_recording_multichannel,
             stop_native_recording_wavs,
+            load_track_instrument,
+            unload_track_instrument,
+            send_track_midi,
+            set_track_instrument_param,
+            set_track_instrument_mix,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

@@ -258,6 +258,8 @@ impl NativeAudioEngine {
         let out_ch_usize = (out_config.channels as usize).max(1);
         let mut last_mon_sample: f32 = 0.0;
         let mut mon_primed: bool = false;
+        let mut inst_l = vec![0.0f32; 2048];
+        let mut inst_r = vec![0.0f32; 2048];
         out_device
             .build_output_stream(
                 out_config,
@@ -272,6 +274,20 @@ impl NativeAudioEngine {
                         }
                     } else if !direct_mon {
                         mon_primed = false;
+                    }
+
+                    if inst_l.len() < num_frames {
+                        inst_l.resize(num_frames, 0.0);
+                    }
+                    if inst_r.len() < num_frames {
+                        inst_r.resize(num_frames, 0.0);
+                    }
+                    let il = &mut inst_l[..num_frames];
+                    let ir = &mut inst_r[..num_frames];
+                    il.fill(0.0);
+                    ir.fill(0.0);
+                    if let Ok(mut inst_mgr) = crate::vst_host::get_global_instrument_manager().try_lock() {
+                        inst_mgr.render_all(il, ir);
                     }
 
                     let mut voices_opt = voices_clone.try_lock().ok();
@@ -304,24 +320,37 @@ impl NativeAudioEngine {
                             last_mon_sample
                         };
 
-                        let mut mixed = (synth_sample + in_monitor) * master_vol;
+                        let mut mixed_l = (synth_sample + il[frame_idx] + in_monitor) * master_vol;
+                        let mut mixed_r = (synth_sample + ir[frame_idx] + in_monitor) * master_vol;
 
-                        if mixed.is_nan() || mixed.is_infinite() {
-                            mixed = 0.0;
+                        if mixed_l.is_nan() || mixed_l.is_infinite() {
+                            mixed_l = 0.0;
                         } else {
-                            mixed = mixed.clamp(-1.0, 1.0);
+                            mixed_l = mixed_l.clamp(-1.0, 1.0);
+                        }
+                        if mixed_r.is_nan() || mixed_r.is_infinite() {
+                            mixed_r = 0.0;
+                        } else {
+                            mixed_r = mixed_r.clamp(-1.0, 1.0);
                         }
 
-                        let abs = mixed.abs();
+                        let abs = mixed_l.abs().max(mixed_r.abs());
                         if abs > max_abs {
                             max_abs = abs;
                         }
 
                         let base = frame_idx * out_ch_usize;
-                        let s_out = T::from_sample(mixed);
+                        let s_l = T::from_sample(mixed_l);
+                        let s_r = T::from_sample(mixed_r);
                         let s_zero = T::from_sample(0.0f32);
                         for c in 0..out_ch_usize {
-                            data[base + c] = if c < 2 { s_out } else { s_zero };
+                            data[base + c] = if c == 0 {
+                                s_l
+                            } else if c == 1 {
+                                s_r
+                            } else {
+                                s_zero
+                            };
                         }
                     }
 

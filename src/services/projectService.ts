@@ -288,6 +288,7 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
         midiInputDeviceId: t.midiInputDeviceId,
         trackRole: t.trackRole,
         fxSends: t.fxSends,
+        instrumentPlugin: t.instrumentPlugin,
         plugins: t.plugins,
         clips: (t.clips || []).map((c) => ({
           id: c.id,

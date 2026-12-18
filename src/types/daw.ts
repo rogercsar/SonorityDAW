@@ -22,7 +22,17 @@ export interface AudioTrack {
   icon?: string; // Ícone personalizado da faixa (ex: 'drums.png' ou 'guitar.png')
   trackRole?: 'audio' | 'fx-bus'; // 'fx-bus' = Canal de Efeitos (Aux Send) linkável por múltiplas faixas
   fxSends?: { targetTrackId: string; amount: number }[]; // Envios deste canal para Canais de Efeitos
+  instrumentPlugin?: TrackInstrumentPlugin; // Instrumento virtual (VST2 / SoundFont .sf2) carregado no canal
   plugins: TrackPlugins;
+}
+
+export interface TrackInstrumentPlugin {
+  id: string;
+  name: string;
+  filePath: string;
+  format: 'vst2' | 'vst3' | 'soundfont' | string;
+  enabled: boolean;
+  parameters?: Record<number, number>;
 }
 
 export interface AudioClip {

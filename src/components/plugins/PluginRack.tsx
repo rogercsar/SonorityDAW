@@ -11,6 +11,8 @@ import { AutoTunePlugin } from './AutoTunePlugin';
 import { HarmonyAIPlugin } from './HarmonyAIPlugin';
 import { VocalMixPlugin } from './VocalMixPlugin';
 import { VstEffectSlot } from './VstEffectSlot';
+import { InstrumentSlot } from './InstrumentSlot';
+import { companionService } from '../../services/companionService';
 import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from '../../utils/pluginDefaults';
 import { CompanionScannerModal } from '../instruments/CompanionScannerModal';
 import {
@@ -32,6 +34,7 @@ import {
   PanelBottom,
   Maximize2,
   Bookmark,
+  Piano,
 } from 'lucide-react';
 
 const CHANNEL_PRESETS: { id: string; name: string; plugins: Partial<TrackPlugins> }[] = [
@@ -103,7 +106,8 @@ export type PluginTab =
   | 'autotune'
   | 'delay-reverb'
   | 'limiter'
-  | 'vst-fx';
+  | 'vst-fx'
+  | 'instrument';
 
 interface EffectDefinition {
   id: PluginTab;
@@ -203,6 +207,14 @@ const EFFECT_DEFINITIONS: EffectDefinition[] = [
     description: 'Módulo host para plugins de efeitos locais VST2/VST3 sincronizados pelo Companion',
     accentColor: '#c084fc',
   },
+  {
+    id: 'instrument',
+    title: 'Instrumento (VSTi / SF2)',
+    category: 'Instrumento Virtual',
+    icon: <Piano className="w-4 h-4 text-indigo-400" />,
+    description: 'Sintetizador ou sampler virtual (VST2 .dll / SoundFont .sf2) tocado em tempo real via MIDI',
+    accentColor: '#818cf8',
+  },
 ];
 
 export const PluginRack: React.FC<PluginRackProps> = ({
@@ -276,6 +288,8 @@ export const PluginRack: React.FC<PluginRackProps> = ({
         return Boolean(track.plugins?.limiter?.enabled);
       case 'vst-fx':
         return isVstEnabled;
+      case 'instrument':
+        return Boolean(track.instrumentPlugin?.enabled);
       default:
         return false;
     }
@@ -330,6 +344,22 @@ export const PluginRack: React.FC<PluginRackProps> = ({
         break;
       case 'vst-fx':
         setIsVstEnabled((prev) => !prev);
+        break;
+      case 'instrument':
+        if (track.instrumentPlugin && onUpdateTrack) {
+          const nextEnabled = !track.instrumentPlugin.enabled;
+          onUpdateTrack({
+            ...track,
+            instrumentPlugin: { ...track.instrumentPlugin, enabled: nextEnabled },
+          });
+          companionService.setTrackInstrumentMix(
+            track.id,
+            track.volume,
+            track.pan,
+            track.isMuted,
+            nextEnabled
+          );
+        }
         break;
     }
   };
@@ -793,6 +823,14 @@ export const PluginRack: React.FC<PluginRackProps> = ({
                     onUpdateTrack={onUpdateTrack}
                   />
                 )}
+
+                {activeTab === 'instrument' && (
+                  <InstrumentSlot
+                    track={track}
+                    onUpdateTrack={onUpdateTrack}
+                    onOpenScanner={() => setIsScannerOpen(true)}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -803,8 +841,9 @@ export const PluginRack: React.FC<PluginRackProps> = ({
         <CompanionScannerModal
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
-          onSelectInstrument={() => {
-            setActiveTab('vst-fx');
+          onSelectInstrument={(inst) => {
+            const isInstr = inst?.format === 'soundfont' || inst?.category !== 'effect';
+            setActiveTab(isInstr ? 'instrument' : 'vst-fx');
           }}
         />
       )}

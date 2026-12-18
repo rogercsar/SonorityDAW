@@ -971,6 +971,63 @@ class CompanionService {
   }
 
   /**
+   * Carrega um instrumento virtual (VST2 .dll ou SoundFont .sf2) diretamente no canal nativo
+   */
+  async loadTrackInstrument(
+    trackId: string,
+    filePath: string,
+    format: string,
+    sampleRate = 48000
+  ): Promise<{ ok: boolean; name?: string; error?: string }> {
+    if (!this.isTauriAvailable()) {
+      return { ok: false, error: 'Disponível no aplicativo Desktop Tauri.' };
+    }
+    try {
+      const name = await window.__TAURI__!.invoke<string>('load_track_instrument', {
+        trackId,
+        filePath,
+        format,
+        sampleRate,
+      });
+      return { ok: true, name };
+    } catch (err: any) {
+      return { ok: false, error: typeof err === 'string' ? err : (err?.message || 'Erro ao carregar instrumento') };
+    }
+  }
+
+  async unloadTrackInstrument(trackId: string): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('unload_track_instrument', { trackId }).catch(() => null);
+  }
+
+  async sendTrackMidi(trackId: string, status: number, data1: number, data2: number): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('send_track_midi', { trackId, status, data1, data2 }).catch(() => null);
+  }
+
+  async setTrackInstrumentParam(trackId: string, index: number, value: number): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('set_track_instrument_param', { trackId, index, value }).catch(() => null);
+  }
+
+  async setTrackInstrumentMix(
+    trackId: string,
+    volume: number,
+    pan: number,
+    muted: boolean,
+    enabled: boolean
+  ): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('set_track_instrument_mix', {
+      trackId,
+      volume,
+      pan,
+      muted,
+      enabled,
+    }).catch(() => null);
+  }
+
+  /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */
   isNativeRunning(): boolean {
