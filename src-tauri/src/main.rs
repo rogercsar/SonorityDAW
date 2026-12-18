@@ -369,6 +369,12 @@ async fn main() {
             get_native_midi_devices,
             refresh_native_midi_devices
         ])
-        .run(tauri::generate_context!())
-        .expect("Erro ao executar aplicativo Tauri RecDAW Companion");
+        .build(tauri::generate_context!())
+        .expect("Erro ao construir aplicativo Tauri Sonority.DAW")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let _ = native_audio::get_native_audio_engine().lock().map(|mut eng| eng.stop());
+                std::process::exit(0);
+            }
+        });
 }
