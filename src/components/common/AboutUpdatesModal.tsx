@@ -80,7 +80,7 @@ export const AboutUpdatesModal: React.FC<AboutUpdatesModalProps> = ({ isOpen, on
         checked: true,
         hasUpdate,
         remoteVersion: remoteVer,
-        downloadUrl: data?.windowsInstallerUrl || 'https://sonoritydaw.netlify.app/downloads/Sonority.DAW_0.2.0_x64-setup.exe',
+        downloadUrl: data?.windowsInstallerUrl || 'https://sonoritydaw.netlify.app/downloads/Sonority.DAW_0.2.1_x64-setup.exe',
       });
     } catch (err: any) {
       setUpdateStatus({

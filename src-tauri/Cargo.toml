@@ -1,6 +1,6 @@
 [package]
 name = "sonority-daw"
-version = "0.2.0"
+version = "0.2.1"
 description = "Sonority.DAW - Digital Audio Workstation"
 authors = ["Sonority.DAW Team"]
 license = "MIT"

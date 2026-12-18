@@ -920,8 +920,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <span className="text-[10px] font-mono text-zinc-400">ASIO • WASAPI</span>
                     </div>
                     <a
-                      href={companionUrl || '/downloads/Sonority.DAW_0.2.0_x64-setup.exe'}
-                      download={companionUrl ? undefined : 'Sonority.DAW_0.2.0_x64-setup.exe'}
+                      href={companionUrl || '/downloads/Sonority.DAW_0.2.1_x64-setup.exe'}
+                      download={companionUrl ? undefined : 'Sonority.DAW_0.2.1_x64-setup.exe'}
                       target={companionUrl ? '_blank' : undefined}
                       rel={companionUrl ? 'noopener noreferrer' : undefined}
                       className="w-full px-4 py-3 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2.5 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
@@ -934,8 +934,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </a>
                     <div className="grid grid-cols-2 gap-2">
                       <a
-                        href="/downloads/Sonority.DAW_0.2.0_x64_en-US.msi"
-                        download="Sonority.DAW_0.2.0_x64_en-US.msi"
+                        href="/downloads/Sonority.DAW_0.2.1_x64_en-US.msi"
+                        download="Sonority.DAW_0.2.1_x64_en-US.msi"
                         className="px-3 py-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 hover:text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
                         title="Baixar pacote Windows Installer .msi"
                       >
