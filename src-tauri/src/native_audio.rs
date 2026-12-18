@@ -215,6 +215,8 @@ pub struct NativeAudioEngine {
     active_host_name: String,
     active_out_name: String,
     active_in_name: String,
+    active_max_in_channels: u16,
+    active_max_out_channels: u16,
 }
 
 impl NativeAudioEngine {
@@ -236,6 +238,8 @@ impl NativeAudioEngine {
             active_host_name: "Inativo".to_string(),
             active_out_name: "Nenhum".to_string(),
             active_in_name: "Nenhum".to_string(),
+            active_max_in_channels: 0,
+            active_max_out_channels: 0,
         }
     }
 
@@ -519,6 +523,21 @@ impl NativeAudioEngine {
                             }
                             list.extend(asio_list);
                         }
+                    }
+                } else if let Ok(eng) = get_native_audio_engine().lock() {
+                    if !eng.active_out_name.is_empty() && eng.active_out_name != "Nenhum" {
+                        list.push(NativeDeviceInfo {
+                            id: format!("ASIO:{}", eng.active_out_name),
+                            name: eng.active_out_name.clone(),
+                            host_api: "ASIO".to_string(),
+                            is_default_input: true,
+                            is_default_output: true,
+                            max_input_channels: eng.active_max_in_channels.max(2),
+                            max_output_channels: eng.active_max_out_channels.max(2),
+                            default_sample_rate: eng.settings.sample_rate,
+                            supported_sample_rates: vec![44100, 48000, 88200, 96000, 192000],
+                            supported_buffer_sizes: vec![64, 128, 256, 512, 1024],
+                        });
                     }
                 }
             }
@@ -818,6 +837,8 @@ impl NativeAudioEngine {
 
         let mut active_in_str = "Nenhum".to_string();
 
+        let mut active_in_ch_count: u16 = 0;
+
         if let Some(in_device) = in_device_res {
             active_in_str = in_device.name().unwrap_or_else(|_| "Entrada Principal".to_string());
 
@@ -903,6 +924,7 @@ impl NativeAudioEngine {
                   if let Ok(in_stream) = res {
                       let _ = in_stream.play();
                       self.input_stream = Some(SendStream(in_stream));
+                      active_in_ch_count = ch_count;
                       println!(
                           "[NativeAudioEngine] Entrada iniciada: '{}' ({} canais físicos @ {}Hz, {:?})",
                           active_in_str, ch_count, active_sample_rate.0, in_fmt
@@ -920,6 +942,8 @@ impl NativeAudioEngine {
         self.active_host_name = host_name;
         self.active_out_name = out_device_name;
         self.active_in_name = active_in_str;
+        self.active_max_in_channels = active_in_ch_count;
+        self.active_max_out_channels = max_out_ch;
 
         Ok(self.get_status())
     }
