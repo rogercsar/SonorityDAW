@@ -353,6 +353,7 @@ export function App() {
         try {
           localStorage.setItem('sonority_scanned_plugins', JSON.stringify(results));
           localStorage.setItem('sonority_startup_scan_done', '1');
+          window.dispatchEvent(new Event('sonority:vst-library-updated'));
         } catch { }
 
         setTimeout(() => {

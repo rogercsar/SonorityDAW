@@ -120,6 +120,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
       setHasScanned(true);
       try {
         localStorage.setItem('sonority_scanned_plugins', JSON.stringify(items));
+        window.dispatchEvent(new Event('sonority:vst-library-updated'));
       } catch {}
       if (items.length > 0) {
         setSelectedItem(items[0]);
@@ -204,6 +205,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         const next = [...added, ...prev];
         try {
           localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+          window.dispatchEvent(new Event('sonority:vst-library-updated'));
         } catch {}
         return next;
       });
@@ -317,6 +319,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         );
         try {
           localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+          window.dispatchEvent(new Event('sonority:vst-library-updated'));
         } catch {}
         return next;
       });

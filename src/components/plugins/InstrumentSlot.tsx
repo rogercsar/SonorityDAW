@@ -56,8 +56,8 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   onOpenScanner,
 }) => {
   const [library, setLibrary] = useState<NormalizedInstrumentItem[]>([]);
-  const [showingAllFallback, setShowingAllFallback] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
 
@@ -70,7 +70,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
         const parsed: UserInstrumentRecord[] = JSON.parse(rawUser);
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
-            if (!item.file_path) continue;
+            if (!item.file_path || item.format === 'sample_pack') continue;
             merged.set(item.file_path.toLowerCase(), {
               id: item.id || item.file_path,
               name: item.name || item.ui_schema?.plugin_name || 'Instrumento',
@@ -89,7 +89,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
         const parsed: ScannedPluginItem[] = JSON.parse(rawScanned);
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
-            if (!item.file_path) continue;
+            if (!item.file_path || item.format === 'sample_pack') continue;
             const key = item.file_path.toLowerCase();
             if (!merged.has(key)) {
               merged.set(key, {
@@ -106,33 +106,63 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
         }
       }
 
-      const allItems = Array.from(merged.values());
-      const instrumentsOnly = allItems.filter((item) => {
-        if (item.format === 'soundfont') return true;
-        const cat = (item.category || '').toLowerCase();
-        if (INSTRUMENT_CATEGORIES.has(cat)) return true;
-        if (cat === 'effect') return false;
-        return !isPluginEffect({ name: item.name, category: item.category as any });
-      });
-
-      if (instrumentsOnly.length > 0) {
-        setLibrary(instrumentsOnly);
-        setShowingAllFallback(false);
-      } else {
-        setLibrary(allItems);
-        setShowingAllFallback(allItems.length > 0);
-      }
+      const allItems = Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
+      setLibrary(allItems);
+      return allItems.length;
     } catch {
       setLibrary([]);
+      return 0;
     }
   }, []);
 
+  const runQuickScan = useCallback(async () => {
+    setScanning(true);
+    try {
+      const results = await companionService.scanDirectories({
+        scanVst2: true,
+        scanVst3: true,
+        scanSoundFonts: true,
+        scanWavSamples: false,
+      });
+      if (Array.isArray(results) && results.length > 0) {
+        localStorage.setItem('sonority_scanned_plugins', JSON.stringify(results));
+        window.dispatchEvent(new Event('sonority:vst-library-updated'));
+      }
+      loadLibrary();
+    } catch {
+      // ignore
+    } finally {
+      setScanning(false);
+    }
+  }, [loadLibrary]);
+
   useEffect(() => {
-    loadLibrary();
+    const count = loadLibrary();
+    if (count === 0) {
+      runQuickScan();
+    }
     const handler = () => loadLibrary();
     window.addEventListener('sonority:vst-library-updated', handler);
     return () => window.removeEventListener('sonority:vst-library-updated', handler);
-  }, [loadLibrary]);
+  }, [loadLibrary, runQuickScan]);
+
+  const { detectedInstruments, otherPlugins } = useMemo(() => {
+    const instr: NormalizedInstrumentItem[] = [];
+    const others: NormalizedInstrumentItem[] = [];
+    for (const item of library) {
+      const cat = (item.category || '').toLowerCase();
+      const isInstr =
+        item.format === 'soundfont' ||
+        INSTRUMENT_CATEGORIES.has(cat) ||
+        (cat !== 'effect' && !isPluginEffect({ name: item.name, category: item.category as any }));
+      if (isInstr) {
+        instr.push(item);
+      } else {
+        others.push(item);
+      }
+    }
+    return { detectedInstruments: instr, otherPlugins: others };
+  }, [library]);
 
   const currentPlugin = track.instrumentPlugin;
 
@@ -302,13 +332,30 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
                 className="w-full bg-zinc-900/60 border border-zinc-800 text-xs text-zinc-200 rounded-lg px-2.5 py-1.5 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500"
               >
                 <option value="" className="bg-zinc-900 text-zinc-400">
-                  -- Nenhum Instrumento Carregado --
+                  {scanning
+                    ? 'Escaneando plugins instalados...'
+                    : library.length === 0
+                    ? '-- Nenhum plugin escaneado ainda --'
+                    : `-- Selecione um Instrumento (${library.length} disponíveis) --`}
                 </option>
-                {library.map((item) => (
-                  <option key={item.file_path} value={item.file_path} className="bg-zinc-900 text-zinc-200">
-                    [{item.format.toUpperCase()}] {item.name}
-                  </option>
-                ))}
+                {detectedInstruments.length > 0 && (
+                  <optgroup label="Instrumentos Virtuais Detectados" className="bg-zinc-900 text-indigo-300">
+                    {detectedInstruments.map((item) => (
+                      <option key={item.file_path} value={item.file_path} className="bg-zinc-900 text-zinc-200">
+                        [{item.format.toUpperCase()}] {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {otherPlugins.length > 0 && (
+                  <optgroup label="Outros Plugins Escaneados (VST3 / VST2)" className="bg-zinc-900 text-zinc-400">
+                    {otherPlugins.map((item) => (
+                      <option key={item.file_path} value={item.file_path} className="bg-zinc-900 text-zinc-200">
+                        [{item.format.toUpperCase()}] {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
@@ -361,12 +408,6 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
           )}
           <span>{statusMsg.text}</span>
         </div>
-      )}
-
-      {showingAllFallback && (
-        <p className="text-[11px] text-zinc-500 px-1">
-          Nenhum item marcado exclusivamente como instrumento foi encontrado; exibindo toda a biblioteca escaneada.
-        </p>
       )}
 
       {/* Área Principal do Instrumento */}
