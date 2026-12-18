@@ -1187,6 +1187,8 @@ impl InstrumentManager {
                 let mut host = vst3_host::Vst3Host::builder()
                     .sample_rate(sr)
                     .block_size(block_size)
+                    .input_channels(0)
+                    .output_channels(2)
                     .build()
                     .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
                 let mut plugin = host
