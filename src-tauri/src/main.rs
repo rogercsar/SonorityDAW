@@ -1,7 +1,6 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
 use sonority_daw::{
     http_bridge, native_audio, native_midi, scanner, supabase_sync, ui_schema, vst_host,
     vst_window, ws_bridge,
@@ -296,9 +295,13 @@ fn get_native_midi_devices() -> Vec<native_midi::NativeMidiPortInfo> {
 }
 
 #[tauri::command]
-fn refresh_native_midi_devices(app: tauri::AppHandle) -> Vec<native_midi::NativeMidiPortInfo> {
-    native_midi::init_native_midi_monitoring(app);
-    native_midi::list_midi_inputs()
+async fn refresh_native_midi_devices(app: tauri::AppHandle) -> Vec<native_midi::NativeMidiPortInfo> {
+    tokio::task::spawn_blocking(move || {
+        native_midi::init_native_midi_monitoring(app);
+        native_midi::list_midi_inputs()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tokio::main]
@@ -321,7 +324,10 @@ async fn main() {
     // 3. Execução do app Desktop Tauri
     tauri::Builder::default()
         .setup(|app| {
-            native_midi::init_native_midi_monitoring(app.handle());
+            let handle = app.handle();
+            std::thread::spawn(move || {
+                native_midi::init_native_midi_monitoring(handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
