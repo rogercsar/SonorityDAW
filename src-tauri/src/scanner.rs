@@ -30,6 +30,8 @@ pub fn get_default_vst_directories() -> Vec<String> {
             r"C:\Program Files (x86)\Common Files\VST3",
             r"C:\Program Files (x86)\Steinberg\Vstplugins",
             r"C:\Vstplugins",
+            r"C:\Program Files\Common Files\LV2",
+            r"C:\SoundFonts",
         ];
 
         for dir in common_dirs {
@@ -132,6 +134,10 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
 
                     let (format, category) = match ext.as_str() {
                         "dll" => {
+                            let lower_full = full_path_str.to_lowercase();
+                            if lower_full.contains(".lv2\\") || lower_full.contains(".lv2/") {
+                                continue;
+                            }
                             let cat = if is_instrument_by_name(&file_name) {
                                 "instrument"
                             } else {
