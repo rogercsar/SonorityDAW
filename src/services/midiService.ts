@@ -838,12 +838,8 @@ class MidiService {
 
     const target = (trackDeviceId || '').trim();
 
-    // Modo Omni na faixa: respeita o dispositivo preferencial global (se selecionado) ou aceita todos
+    // Modo Omni na faixa: aceita todos os controladores conectados
     if (!target || target === 'all' || target === 'default') {
-      const pref = (this.preferredInputDeviceId || '').trim();
-      if (pref && pref !== 'all' && pref !== 'default') {
-        return this.isDeviceIdMatching(pref, eventDeviceId);
-      }
       return true;
     }
 

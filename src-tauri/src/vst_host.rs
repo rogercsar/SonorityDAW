@@ -1142,6 +1142,12 @@ impl InstrumentManager {
                     0,
                     true,
                 );
+                let _ = plugin.set_bus_active(
+                    vst3_host::audio::MediaType::Event,
+                    vst3_host::audio::BusDirection::Input,
+                    0,
+                    true,
+                );
                 let buffers = plugin
                     .create_bus_audio_buffers(block_size)
                     .map_err(|e| format!("Falha ao alocar buffers de áudio VST3: {}", e))?;

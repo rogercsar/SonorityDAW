@@ -196,6 +196,23 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
 
     setLoading(true);
     setStatusMsg(null);
+
+    // Garante que o motor de áudio nativo (ASIO/WASAPI) esteja rodando para reproduzir o instrumento
+    if (!companionService.isNativeRunning()) {
+      try {
+        const rawSettings = localStorage.getItem('sonority_native_audio_settings');
+        const saved = rawSettings ? JSON.parse(rawSettings) : {};
+        await companionService.startNativeAudio({
+          host_api: saved?.hostApi || 'ASIO',
+          output_device_name: saved?.outputDevice,
+          input_device_name: saved?.inputDevice,
+          sample_rate: saved?.sampleRate || 48000,
+          buffer_size: saved?.bufferSize || 256,
+          direct_monitoring: false,
+        }).catch(() => null);
+      } catch {}
+    }
+
     const sampleRate = audioEngine.getContext()?.sampleRate || 48000;
     const res = await companionService.loadTrackInstrument(
       track.id,
