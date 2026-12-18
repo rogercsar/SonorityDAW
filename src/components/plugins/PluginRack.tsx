@@ -751,7 +751,7 @@ export const PluginRack: React.FC<PluginRackProps> = ({
             <div className="flex-1 overflow-y-auto p-5 min-h-0 bg-zinc-900/30">
               <div
                 className={`transition-opacity duration-200 ${
-                  currentIsEnabled
+                  currentIsEnabled || activeTab === 'instrument' || activeTab === 'vst-fx'
                     ? 'opacity-100'
                     : 'opacity-40 select-none pointer-events-none'
                 }`}
