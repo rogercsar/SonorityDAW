@@ -3788,6 +3788,7 @@ dependencies = [
  "vst",
  "vst3-host",
  "walkdir",
+ "winapi",
 ]
 
 [[package]]

@@ -41,6 +41,9 @@ tokio-tungstenite = "0.20"
 futures-util = "0.3"
 midir = "0.9"
 
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["winuser", "libloaderapi", "windef", "minwindef", "errhandlingapi"] }
+
 [features]
 default = ["custom-protocol", "vst-loading"]
 custom-protocol = ["tauri/custom-protocol"]

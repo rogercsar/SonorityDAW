@@ -6,3 +6,4 @@ pub mod native_audio;
 pub mod native_midi;
 pub mod ws_bridge;
 pub mod http_bridge;
+pub mod vst_window;
