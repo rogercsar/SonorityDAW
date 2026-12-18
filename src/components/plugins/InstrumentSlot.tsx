@@ -58,6 +58,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   const [library, setLibrary] = useState<NormalizedInstrumentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [showAllPlugins, setShowAllPlugins] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
 
@@ -151,10 +152,11 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
     const others: NormalizedInstrumentItem[] = [];
     for (const item of library) {
       const cat = (item.category || '').toLowerCase();
+      const isFxByName = isPluginEffect({ name: item.name, category: item.category as any });
       const isInstr =
         item.format === 'soundfont' ||
-        INSTRUMENT_CATEGORIES.has(cat) ||
-        (cat !== 'effect' && !isPluginEffect({ name: item.name, category: item.category as any }));
+        (INSTRUMENT_CATEGORIES.has(cat) && !isFxByName) ||
+        (cat !== 'effect' && !isFxByName);
       if (isInstr) {
         instr.push(item);
       } else {
@@ -163,6 +165,8 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
     }
     return { detectedInstruments: instr, otherPlugins: others };
   }, [library]);
+
+  const visibleInstruments = showAllPlugins ? library : detectedInstruments;
 
   const currentPlugin = track.instrumentPlugin;
 
@@ -333,13 +337,13 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
               >
                 <option value="" className="bg-zinc-900 text-zinc-400">
                   {scanning
-                    ? 'Escaneando plugins instalados...'
-                    : library.length === 0
-                    ? '-- Nenhum plugin escaneado ainda --'
-                    : `-- Selecione um Instrumento (${library.length} disponíveis) --`}
+                    ? 'Escaneando instrumentos instalados...'
+                    : visibleInstruments.length === 0
+                    ? '-- Nenhum instrumento encontrado --'
+                    : `-- Selecione um Instrumento (${visibleInstruments.length} disponíveis) --`}
                 </option>
                 {detectedInstruments.length > 0 && (
-                  <optgroup label="Instrumentos Virtuais Detectados" className="bg-zinc-900 text-indigo-300">
+                  <optgroup label="Instrumentos Virtuais" className="bg-zinc-900 text-indigo-300">
                     {detectedInstruments.map((item) => (
                       <option key={item.file_path} value={item.file_path} className="bg-zinc-900 text-zinc-200">
                         [{item.format.toUpperCase()}] {item.name}
@@ -347,8 +351,8 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
                     ))}
                   </optgroup>
                 )}
-                {otherPlugins.length > 0 && (
-                  <optgroup label="Outros Plugins Escaneados (VST3 / VST2)" className="bg-zinc-900 text-zinc-400">
+                {showAllPlugins && otherPlugins.length > 0 && (
+                  <optgroup label="Outros Plugins (Efeitos / Não Classificados)" className="bg-zinc-900 text-zinc-400">
                     {otherPlugins.map((item) => (
                       <option key={item.file_path} value={item.file_path} className="bg-zinc-900 text-zinc-200">
                         [{item.format.toUpperCase()}] {item.name}
@@ -507,20 +511,31 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
           <div className="text-center flex flex-col items-center gap-1.5">
             <Piano className="w-6 h-6 text-indigo-400/70" />
             <p className="text-xs font-medium text-zinc-300">
-              {library.length > 0
+              {visibleInstruments.length > 0
                 ? 'Clique em um instrumento abaixo para carregar nesta faixa'
-                : 'Nenhum instrumento virtual carregado nesta faixa'}
+                : 'Nenhum instrumento virtual encontrado na biblioteca'}
             </p>
             <p className="text-[11px] text-zinc-500 max-w-md">
               Suporta <span className="text-zinc-300 font-mono">.vst3</span> (VST3),{' '}
               <span className="text-zinc-300 font-mono">.dll</span> (VST2) e{' '}
               <span className="text-zinc-300 font-mono">.sf2</span> (SoundFont).
             </p>
+            {otherPlugins.length > 0 && (
+              <label className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAllPlugins}
+                  onChange={(e) => setShowAllPlugins(e.target.checked)}
+                  className="accent-indigo-500 cursor-pointer"
+                />
+                <span>Mostrar também outros plugins não classificados ({otherPlugins.length})</span>
+              </label>
+            )}
           </div>
 
-          {library.length > 0 && (
+          {visibleInstruments.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-              {library.map((item) => (
+              {visibleInstruments.map((item) => (
                 <button
                   key={item.file_path}
                   type="button"

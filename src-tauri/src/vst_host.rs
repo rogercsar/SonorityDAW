@@ -322,9 +322,31 @@ impl VstActiveSession {
             self.instance.process_events(self.event_buffer.events());
         }
 
-        // Monta ponteiros brutos para a API VST
-        let inputs_ptrs = [in_l.as_ptr(), in_r.as_ptr()];
-        let mut outputs_ptrs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+        // Monta ponteiros brutos para a API VST respeitando a contagem real de canais do plugin
+        let total_in = self.inputs_count.max(2);
+        let total_out = self.outputs_count.max(2);
+        let extra_in: Vec<Vec<f32>> = if total_in > 2 {
+            vec![vec![0.0f32; block_size]; total_in - 2]
+        } else {
+            Vec::new()
+        };
+        let mut extra_out: Vec<Vec<f32>> = if total_out > 2 {
+            vec![vec![0.0f32; block_size]; total_out - 2]
+        } else {
+            Vec::new()
+        };
+        let mut inputs_ptrs: Vec<*const f32> = Vec::with_capacity(total_in);
+        inputs_ptrs.push(in_l.as_ptr());
+        inputs_ptrs.push(in_r.as_ptr());
+        for buf in &extra_in {
+            inputs_ptrs.push(buf.as_ptr());
+        }
+        let mut outputs_ptrs: Vec<*mut f32> = Vec::with_capacity(total_out);
+        outputs_ptrs.push(out_l.as_mut_ptr());
+        outputs_ptrs.push(out_r.as_mut_ptr());
+        for buf in &mut extra_out {
+            outputs_ptrs.push(buf.as_mut_ptr());
+        }
 
         unsafe {
             let mut audio_buffer = AudioBuffer::from_raw(
@@ -842,7 +864,7 @@ pub enum InstrumentBackend {
     Vst2(VstActiveSession),
     Vst3 {
         plugin: vst3_host::Plugin,
-        buffers: vst3_host::audio::AudioBuffers,
+        buffers: vst3_host::audio::BusAudioBuffers,
         block_size: usize,
         carry_l: Vec<f32>,
         carry_r: Vec<f32>,
@@ -972,11 +994,22 @@ impl TrackInstrumentSlot {
                 while written < frames {
                     if *carry_pos >= *carry_len {
                         buffers.clear();
-                        if plugin.process_audio(buffers).is_err() {
+                        let proc_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            plugin.process_bus_audio(buffers)
+                        }))
+                        .map(|r| r.is_ok())
+                        .unwrap_or(false);
+                        if !proc_ok {
                             break;
                         }
-                        let ol = buffers.outputs.first().map(|v| v.as_slice()).unwrap_or(&[]);
-                        let or = buffers.outputs.get(1).map(|v| v.as_slice()).unwrap_or(ol);
+                        let (ol, or) = match buffers.outputs.first() {
+                            Some(bus) => {
+                                let c0 = bus.channels.first().map(|v| v.as_slice()).unwrap_or(&[]);
+                                let c1 = bus.channels.get(1).map(|v| v.as_slice()).unwrap_or(c0);
+                                (c0, c1)
+                            }
+                            None => (&[][..], &[][..]),
+                        };
                         let n = ol.len().min(or.len()).min(*block_size);
                         if n == 0 {
                             break;
@@ -1075,31 +1108,39 @@ impl InstrumentManager {
         if fmt_lower == "vst3" || ext_lower == "vst3" {
             let block_size = 256usize;
             let sr = sample_rate.max(8000.0) as f64;
-            let mut host = vst3_host::Vst3Host::builder()
-                .sample_rate(sr)
-                .block_size(block_size)
-                .input_channels(2)
-                .output_channels(2)
-                .build()
-                .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
-            let mut plugin = host
-                .load_plugin(path)
-                .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
-            plugin
-                .start_processing()
-                .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
-            let name = {
-                let info_name = plugin.info().name.trim();
-                if info_name.is_empty() {
-                    path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("VST3 Instrument")
-                        .to_string()
-                } else {
-                    info_name.to_string()
-                }
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, vst3_host::Plugin, vst3_host::audio::BusAudioBuffers), String> {
+                let mut host = vst3_host::Vst3Host::builder()
+                    .sample_rate(sr)
+                    .block_size(block_size)
+                    .build()
+                    .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
+                let mut plugin = host
+                    .load_plugin(path)
+                    .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
+                let buffers = plugin
+                    .create_bus_audio_buffers(block_size)
+                    .map_err(|e| format!("Falha ao alocar buffers de áudio VST3: {}", e))?;
+                plugin
+                    .start_processing()
+                    .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
+                let name = {
+                    let info_name = plugin.info().name.trim();
+                    if info_name.is_empty() {
+                        path.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("VST3 Instrument")
+                            .to_string()
+                    } else {
+                        info_name.to_string()
+                    }
+                };
+                Ok((name, plugin, buffers))
+            }));
+            let (name, plugin, buffers) = match res {
+                Ok(Ok(tuple)) => tuple,
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
             };
-            let buffers = vst3_host::audio::AudioBuffers::new(2, 2, block_size, sr);
             self.slots.insert(
                 track_id.to_string(),
                 TrackInstrumentSlot {
@@ -1121,6 +1162,23 @@ impl InstrumentManager {
                 },
             );
             return Ok(name);
+        }
+
+        if path.is_file() {
+            if let Ok(mut f) = File::open(path) {
+                let mut hdr = [0u8; 4096];
+                if let Ok(n) = f.read(&mut hdr) {
+                    if n >= 64 && hdr[0] == b'M' && hdr[1] == b'Z' {
+                        let pe_off = u32::from_le_bytes([hdr[0x3c], hdr[0x3d], hdr[0x3e], hdr[0x3f]]) as usize;
+                        if pe_off + 6 <= n && &hdr[pe_off..pe_off + 4] == b"PE\0\0" {
+                            let machine = u16::from_le_bytes([hdr[pe_off + 4], hdr[pe_off + 5]]);
+                            if machine == 0x014c {
+                                return Err("Plugin 32-bit (x86) não é compatível com o Sonority DAW 64-bit.".to_string());
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         let config = AudioEngineConfig {

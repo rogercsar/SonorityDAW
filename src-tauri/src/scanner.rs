@@ -115,17 +115,24 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                         continue;
                     }
 
+                    let is_instrument_by_name = |name_str: &str| -> bool {
+                        let lower = name_str.to_lowercase();
+                        [
+                            "synth", "instrument", "piano", "keys", "organ", "strings", "brass",
+                            "drum", "kit", "sampler", "rompler", "dexed", "surge", "vital",
+                            "serum", "kontakt", "omnisphere", "spire", "sylenth", "diva",
+                            "massive", "fm8", "absynth", "reaktor", "nexus", "trilian",
+                            "keyscape", "halion", "battery", "ezdrummer", "addictive",
+                            "superior", "modo", "rhodes", "wurli", "clav", "choir", "orch",
+                            "symph", "guitar", "bass",
+                        ]
+                        .iter()
+                        .any(|kw| lower.contains(kw))
+                    };
+
                     let (format, category) = match ext.as_str() {
                         "dll" => {
-                            let lower = file_name.to_lowercase();
-                            let cat = if lower.contains("synth")
-                                || lower.contains("instrument")
-                                || lower.contains("piano")
-                                || lower.contains("drum")
-                                || lower.contains("vital")
-                                || lower.contains("serum")
-                                || lower.contains("kontakt")
-                            {
+                            let cat = if is_instrument_by_name(&file_name) {
                                 "instrument"
                             } else {
                                 "effect"
@@ -133,19 +140,27 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                             ("vst2", cat)
                         }
                         "vst3" => {
-                            let lower = file_name.to_lowercase();
-                            let cat = if lower.contains("synth")
-                                || lower.contains("instrument")
-                                || lower.contains("piano")
-                                || lower.contains("drum")
-                                || lower.contains("vital")
-                                || lower.contains("serum")
-                                || lower.contains("kontakt")
-                            {
-                                "instrument"
-                            } else {
-                                "effect"
-                            };
+                            let mut detected_cat: Option<&str> = None;
+                            if let Ok(Some(mod_info)) = vst3_host::discovery::read_module_info(path) {
+                                let has_instr = mod_info.classes.iter().any(|c| {
+                                    c.sub_categories.iter().any(|s| s.to_lowercase().contains("instrument"))
+                                });
+                                let has_fx = mod_info.classes.iter().any(|c| {
+                                    c.sub_categories.iter().any(|s| s.to_lowercase().contains("fx"))
+                                });
+                                if has_instr {
+                                    detected_cat = Some("instrument");
+                                } else if has_fx {
+                                    detected_cat = Some("effect");
+                                }
+                            }
+                            let cat = detected_cat.unwrap_or_else(|| {
+                                if is_instrument_by_name(&file_name) {
+                                    "instrument"
+                                } else {
+                                    "effect"
+                                }
+                            });
                             ("vst3", cat)
                         }
                         "sf2" | "sfz" => ("soundfont", "instrument"),
