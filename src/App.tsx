@@ -285,9 +285,11 @@ export function App() {
           const nl = name.toLowerCase();
           return nl.includes('asio4all') || nl.includes('flexasio') || nl.includes('linha (') || nl.includes('alto-falantes');
         };
-        if (hwAsio && (isGenericOrWdm(inDev) || isGenericOrWdm(outDev))) {
+        let activeHostApi = saved?.hostApi || 'ASIO';
+        if (hwAsio && (!saved?.hostApi || saved.hostApi === 'ASIO') && (isGenericOrWdm(inDev) || isGenericOrWdm(outDev))) {
           outDev = hwAsio.name;
           inDev = hwAsio.name;
+          activeHostApi = 'ASIO';
           localStorage.setItem(
             'sonority_native_audio_settings',
             JSON.stringify({
@@ -301,9 +303,9 @@ export function App() {
           );
         }
 
-        if (inDev || outDev || saved?.hostApi) {
+        if (inDev || outDev || activeHostApi) {
           companionService.startNativeAudio({
-            host_api: saved?.hostApi || 'ASIO',
+            host_api: activeHostApi,
             output_device_name: outDev,
             input_device_name: inDev,
             sample_rate: saved?.sampleRate || 48000,

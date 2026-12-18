@@ -163,8 +163,9 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     } catch {}
   }, [isOpen]);
 
-  // Sincroniza labels e deviceIds apenas quando selectedNativeIn/Out NÃO for um driver nativo ASIO selecionado
+  // Sincroniza labels e deviceIds apenas quando selectedNativeIn/Out NÃO for um driver nativo e o modo não for ASIO
   useEffect(() => {
+    if (selectedHostApi === 'ASIO' && nativeDevices.some((d) => d.host_api === 'ASIO')) return;
     if (inputDevices.length > 0 && selectedNativeIn) {
       const isNativeName = nativeDevices.some((d) => d.name === selectedNativeIn);
       if (isNativeName) return;
@@ -174,9 +175,10 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         setLocalSettings((prev) => ({ ...prev, inputDeviceId: matched.deviceId }));
       }
     }
-  }, [inputDevices, nativeDevices, selectedNativeIn]);
+  }, [inputDevices, nativeDevices, selectedNativeIn, selectedHostApi]);
 
   useEffect(() => {
+    if (selectedHostApi === 'ASIO' && nativeDevices.some((d) => d.host_api === 'ASIO')) return;
     if (outputDevices.length > 0 && selectedNativeOut) {
       const isNativeName = nativeDevices.some((d) => d.name === selectedNativeOut);
       if (isNativeName) return;
@@ -186,7 +188,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         setLocalSettings((prev) => ({ ...prev, outputDeviceId: matched.deviceId }));
       }
     }
-  }, [outputDevices, nativeDevices, selectedNativeOut]);
+  }, [outputDevices, nativeDevices, selectedNativeOut, selectedHostApi]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -287,7 +289,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       }
     });
 
-    // 4. Assina telemetria do WebSocket
+    // 4. Assina telemetria do motor nativo (WebSocket ou Tauri IPC polling)
     const unsub = companionService.onNativeWsMessage((msg) => {
       if (msg.type === 'status') {
         setNativeStatus({
@@ -302,6 +304,10 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
           input_peak_db: msg.input_peak_db ?? -96,
           direct_monitoring: Boolean(msg.direct_monitoring),
         });
+        setNativeMeter({
+          outPeak: msg.output_peak_db ?? -96,
+          inPeak: msg.input_peak_db ?? -96,
+        });
       } else if (msg.type === 'meter') {
         setNativeMeter({
           outPeak: msg.output_peak_db ?? -96,
@@ -315,9 +321,12 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
     };
   }, [isOpen]);
 
-  // Monitor de Entrada de Áudio ao Vivo em Tempo Real no próprio Modal
+  // Monitor de Entrada de Áudio ao Vivo no Modal (apenas quando o motor nativo NÃO está rodando)
   useEffect(() => {
     if (!isOpen) return;
+    if (companionService.isNativeRunning() || nativeStatus?.is_running) {
+      return;
+    }
 
     let active = true;
     let sourceNode: GainNode | null = null;
@@ -397,7 +406,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       }
       // Não interromper as faixas do stream compartilhado do audioEngine
     };
-  }, [isOpen, localSettings.inputDeviceId, selectedNativeIn]);
+  }, [isOpen, localSettings.inputDeviceId, selectedNativeIn, nativeStatus?.is_running]);
 
   if (!isOpen) return null;
 
@@ -856,7 +865,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                       {selectedNativeOut} (Dispositivo Selecionado)
                     </option>
                   )}
-                  {outputDevices.length > 0 && (
+                  {outputDevices.length > 0 && !(selectedHostApi === 'ASIO' && nativeDevices.some((d) => d.host_api === 'ASIO')) && (
                     <optgroup label="Dispositivos Físicos Conectados (Detectados)">
                       {outputDevices.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
@@ -866,8 +875,9 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                     </optgroup>
                   )}
                   <optgroup label="Drivers ASIO / Hardware">
-                    {nativeDevices
-                      .filter((d) => d.max_output_channels > 0 || d.is_default_output)
+                    {[...nativeDevices]
+                      .filter((d) => (d.max_output_channels > 0 || d.is_default_output) && (selectedHostApi !== 'ASIO' || !nativeDevices.some((x) => x.host_api === 'ASIO') || d.host_api === 'ASIO'))
+                      .sort((a, b) => (b.host_api === 'ASIO' ? 1 : 0) - (a.host_api === 'ASIO' ? 1 : 0) || b.max_output_channels - a.max_output_channels)
                       .map((dev) => (
                         <option key={dev.id} value={dev.name}>
                           {dev.name} ({dev.host_api} - {dev.max_output_channels} canais)
@@ -902,7 +912,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                       {selectedNativeIn} (Dispositivo Selecionado)
                     </option>
                   )}
-                  {inputDevices.length > 0 && (
+                  {inputDevices.length > 0 && !(selectedHostApi === 'ASIO' && nativeDevices.some((d) => d.host_api === 'ASIO')) && (
                     <optgroup label="Interfaces e Microfones Físicos Conectados (Detectados)">
                       {inputDevices.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
@@ -913,7 +923,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   )}
                   <optgroup label="Drivers ASIO / Hardware">
                     {[...nativeDevices]
-                      .filter((d) => d.max_input_channels > 0 || d.is_default_input)
+                      .filter((d) => (d.max_input_channels > 0 || d.is_default_input) && (selectedHostApi !== 'ASIO' || !nativeDevices.some((x) => x.host_api === 'ASIO') || d.host_api === 'ASIO'))
                       .sort((a, b) => (b.host_api === 'ASIO' ? 1 : 0) - (a.host_api === 'ASIO' ? 1 : 0) || b.max_input_channels - a.max_input_channels)
                       .map((dev) => (
                         <option key={dev.id} value={dev.name}>
