@@ -35,20 +35,17 @@ interface NormalizedInstrumentItem {
 
 const INSTRUMENT_CATEGORIES = new Set(['instrument', 'synth', 'drums', 'piano', 'bass', 'keys']);
 
-const AUDITION_KEYS = [
-  { note: 48, label: 'C3', black: false },
-  { note: 49, label: 'C#3', black: true },
-  { note: 50, label: 'D3', black: false },
-  { note: 51, label: 'D#3', black: true },
-  { note: 52, label: 'E3', black: false },
-  { note: 53, label: 'F3', black: false },
-  { note: 54, label: 'F#3', black: true },
-  { note: 55, label: 'G3', black: false },
-  { note: 56, label: 'G#3', black: true },
-  { note: 57, label: 'A3', black: false },
-  { note: 58, label: 'A#3', black: true },
-  { note: 59, label: 'B3', black: false },
-  { note: 60, label: 'C4', black: false },
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+const DRUM_PADS = [
+  { note: 36, label: 'Kick' },
+  { note: 38, label: 'Snare' },
+  { note: 39, label: 'Clap' },
+  { note: 42, label: 'HiHat C' },
+  { note: 46, label: 'HiHat O' },
+  { note: 45, label: 'Tom' },
+  { note: 49, label: 'Crash' },
+  { note: 51, label: 'Ride' },
 ];
 
 export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
@@ -63,6 +60,7 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   const [showAllPlugins, setShowAllPlugins] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [activeNotes, setActiveNotes] = useState<Set<number>>(new Set());
+  const [octave, setOctave] = useState<number>(3);
 
   const loadLibrary = useCallback(() => {
     try {
@@ -500,32 +498,92 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
             </div>
           )}
 
-          {/* Mini Teclado de Audição Rápida */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-              Teclado de Audição Rápida (C3 – C4)
-            </span>
-            <div className="flex items-stretch gap-1 select-none">
-              {AUDITION_KEYS.map((k) => {
-                const isPressed = activeNotes.has(k.note);
+          {/* Mini Teclado de Audição Rápida + Drum Pads GM */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                Teclado de Audição Rápida (Oitava C{octave})
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setOctave((o) => Math.max(0, o - 1))}
+                  className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                >
+                  -8ª
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOctave((o) => Math.min(6, o + 1))}
+                  className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                >
+                  +8ª
+                </button>
+              </div>
+            </div>
+
+            {(() => {
+              const baseNote = (octave + 1) * 12;
+              const keys = Array.from({ length: 13 }, (_, idx) => {
+                const note = Math.min(127, baseNote + idx);
+                const name = NOTE_NAMES[note % 12];
+                const oct = Math.floor(note / 12) - 1;
+                return {
+                  note,
+                  label: `${name}${oct}`,
+                  black: name.includes('#'),
+                };
+              });
+              return (
+                <div className="flex items-stretch gap-1 select-none">
+                  {keys.map((k) => {
+                    const isPressed = activeNotes.has(k.note);
+                    return (
+                      <button
+                        key={k.note}
+                        type="button"
+                        onMouseDown={() => triggerNoteOn(k.note)}
+                        onMouseUp={() => triggerNoteOff(k.note)}
+                        onMouseLeave={() => triggerNoteOff(k.note)}
+                        className={`flex-1 h-12 rounded-md border text-[10px] font-mono font-semibold flex items-end justify-center pb-1.5 transition-colors cursor-pointer ${
+                          k.black
+                            ? isPressed
+                              ? 'bg-indigo-600 border-indigo-400 text-white'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:bg-zinc-800'
+                            : isPressed
+                            ? 'bg-indigo-500 border-indigo-300 text-white'
+                            : 'bg-zinc-200 border-zinc-400 text-zinc-900 hover:bg-white'
+                        }`}
+                      >
+                        {k.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500 mr-1">
+                Pads Bateria (GM):
+              </span>
+              {DRUM_PADS.map((pad) => {
+                const isPressed = activeNotes.has(pad.note);
                 return (
                   <button
-                    key={k.note}
+                    key={pad.note}
                     type="button"
-                    onMouseDown={() => triggerNoteOn(k.note)}
-                    onMouseUp={() => triggerNoteOff(k.note)}
-                    onMouseLeave={() => triggerNoteOff(k.note)}
-                    className={`flex-1 h-12 rounded-md border text-[10px] font-mono font-semibold flex items-end justify-center pb-1.5 transition-colors cursor-pointer ${
-                      k.black
-                        ? isPressed
-                          ? 'bg-indigo-600 border-indigo-400 text-white'
-                          : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:bg-zinc-800'
-                        : isPressed
-                        ? 'bg-indigo-500 border-indigo-300 text-white'
-                        : 'bg-zinc-200 border-zinc-400 text-zinc-900 hover:bg-white'
+                    onMouseDown={() => triggerNoteOn(pad.note)}
+                    onMouseUp={() => triggerNoteOff(pad.note)}
+                    onMouseLeave={() => triggerNoteOff(pad.note)}
+                    className={`px-2.5 py-1 rounded-md border text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
+                      isPressed
+                        ? 'bg-indigo-600 border-indigo-400 text-white'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
                     }`}
+                    title={`Nota MIDI ${pad.note}`}
                   >
-                    {k.label}
+                    {pad.label} ({pad.note})
                   </button>
                 );
               })}

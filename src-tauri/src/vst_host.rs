@@ -1136,6 +1136,12 @@ impl InstrumentManager {
                 let mut plugin = host
                     .load_plugin(path)
                     .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
+                let _ = plugin.set_bus_active(
+                    vst3_host::audio::MediaType::Audio,
+                    vst3_host::audio::BusDirection::Output,
+                    0,
+                    true,
+                );
                 let buffers = plugin
                     .create_bus_audio_buffers(block_size)
                     .map_err(|e| format!("Falha ao alocar buffers de áudio VST3: {}", e))?;
@@ -1222,6 +1228,7 @@ impl InstrumentManager {
         instance.set_block_size(config.block_size as i64);
         instance.init();
         instance.resume();
+        instance.start_process();
         let info = instance.get_info();
         let vst_session = VstActiveSession {
             instance,
