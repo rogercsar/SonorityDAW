@@ -444,6 +444,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
         if (updatedSettings.outputDeviceId && updatedSettings.outputDeviceId !== 'default') {
           localStorage.setItem('sonority_output_device', updatedSettings.outputDeviceId);
         }
+        void companionService.syncDesktopConfigFromStorage();
       } catch {}
 
       audioEngine.clearCachedInputStream();
@@ -575,6 +576,7 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
       if (updatedSettings.outputDeviceId && updatedSettings.outputDeviceId !== 'default') {
         localStorage.setItem('sonority_output_device', updatedSettings.outputDeviceId);
       }
+      void companionService.syncDesktopConfigFromStorage();
     } catch {}
 
     audioEngine.clearCachedInputStream();

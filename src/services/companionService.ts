@@ -1204,6 +1204,82 @@ class CompanionService {
     }
   }
 
+  async getDesktopConfigPath(): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      return await window.__TAURI__!.invoke<string>('get_desktop_config_path');
+    } catch {
+      return null;
+    }
+  }
+
+  async loadDesktopConfig(): Promise<Record<string, unknown> | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const raw = await window.__TAURI__!.invoke<string>('load_desktop_config');
+      if (!raw) return null;
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveDesktopConfig(config: Record<string, unknown>): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const jsonData = JSON.stringify(config, null, 2);
+      return await window.__TAURI__!.invoke<string>('save_desktop_config', { jsonData });
+    } catch {
+      return null;
+    }
+  }
+
+  async syncDesktopConfigFromStorage(): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    const keys = [
+      'sonority_native_audio_settings',
+      'sonority_audio_settings',
+      'sonority_output_device',
+      'sonority_custom_vst_paths',
+      'sonority_recent_projects',
+      'sonority_last_active_project',
+      'sonority_ui_preferences',
+    ];
+    const snapshot: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+    };
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw !== null) {
+          try {
+            snapshot[k] = JSON.parse(raw);
+          } catch {
+            snapshot[k] = raw;
+          }
+        }
+      } catch {}
+    }
+    return this.saveDesktopConfig(snapshot);
+  }
+
+  async hydrateStorageFromDesktopConfig(): Promise<boolean> {
+    if (!this.isTauriAvailable()) return false;
+    const cfg = await this.loadDesktopConfig();
+    if (!cfg) return false;
+    let restored = false;
+    for (const [k, v] of Object.entries(cfg)) {
+      if (!k.startsWith('sonority_') || v === undefined || v === null) continue;
+      try {
+        if (localStorage.getItem(k) === null) {
+          localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+          restored = true;
+        }
+      } catch {}
+    }
+    return restored;
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */

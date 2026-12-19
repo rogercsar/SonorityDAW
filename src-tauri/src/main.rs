@@ -399,6 +399,51 @@ fn load_desktop_plugin_library(app: tauri::AppHandle, key: String) -> Result<Str
     std::fs::read_to_string(path).map_err(|e| format!("Erro ao ler biblioteca VST: {}", e))
 }
 
+fn resolve_sonority_config_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    // 1. Tenta salvar ao lado do .exe (modo portátil / pasta com permissão de escrita)
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let local_cfg = exe_dir.join("sonority-config.json");
+            let probe = exe_dir.join(".sonority_write_test");
+            if std::fs::write(&probe, b"ok").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return Ok(local_cfg);
+            }
+        }
+    }
+
+    // 2. Fallback seguro para instalações em Program Files (AppData gravável sem Admin)
+    let dir = app
+        .path_resolver()
+        .app_data_dir()
+        .ok_or_else(|| "Diretório app_data_dir indisponível".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Erro ao criar diretório de config: {}", e))?;
+    Ok(dir.join("sonority-config.json"))
+}
+
+#[tauri::command]
+fn get_desktop_config_path(app: tauri::AppHandle) -> Result<String, String> {
+    let path = resolve_sonority_config_path(&app)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn load_desktop_config(app: tauri::AppHandle) -> Result<String, String> {
+    let path = resolve_sonority_config_path(&app)?;
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("Erro ao ler sonority-config.json: {}", e))
+}
+
+#[tauri::command]
+fn save_desktop_config(app: tauri::AppHandle, json_data: String) -> Result<String, String> {
+    let path = resolve_sonority_config_path(&app)?;
+    std::fs::write(&path, json_data)
+        .map_err(|e| format!("Erro ao salvar sonority-config.json: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -509,6 +554,9 @@ async fn main() {
             sync_active_vst_tracks,
             save_desktop_plugin_library,
             load_desktop_plugin_library,
+            get_desktop_config_path,
+            load_desktop_config,
+            save_desktop_config,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

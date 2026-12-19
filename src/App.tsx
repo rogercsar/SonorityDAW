@@ -595,6 +595,7 @@ export function App() {
   useEffect(() => {
     if (!isTauriDesktop()) return;
     (async () => {
+      await companionService.hydrateStorageFromDesktopConfig();
       let updated = false;
       if (!localStorage.getItem('sonority_scanned_plugins')) {
         const scanned = await companionService.loadDesktopPluginLibrary('scanned_plugins');
@@ -2177,6 +2178,7 @@ export function App() {
   // ─── Project Save/Load ────────────────────────────────────────────────────────
   const handleSaveProject = useCallback(async () => {
     localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, project.id);
+    void companionService.syncDesktopConfigFromStorage();
     setAsyncStatus({ kind: 'info', message: 'Salvando projeto…' });
 
     const projectToSave = await snapshotProjectVstStates(project);

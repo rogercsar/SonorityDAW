@@ -137,6 +137,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
   const saveCustomPaths = (paths: string[]) => {
     try {
       localStorage.setItem('sonority_custom_vst_paths', JSON.stringify(paths));
+      void companionService.syncDesktopConfigFromStorage();
     } catch {}
   };
 
