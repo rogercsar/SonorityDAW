@@ -1662,6 +1662,77 @@ impl InputFxManager {
         }
     }
 
+    fn load_vst3_fx(
+        &mut self,
+        track_id: &str,
+        path: &Path,
+        sample_rate: f32,
+    ) -> Result<String, String> {
+        let block_size = 256usize;
+        let sr = sample_rate.max(8000.0) as f64;
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, vst3_host::Plugin, vst3_host::audio::BusAudioBuffers), String> {
+            let mut host = vst3_host::Vst3Host::builder()
+                .sample_rate(sr)
+                .block_size(block_size)
+                .input_channels(2)
+                .output_channels(2)
+                .build()
+                .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
+            let mut plugin = host
+                .load_plugin(path)
+                .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
+            let _ = plugin.set_bus_active(
+                vst3_host::audio::MediaType::Audio,
+                vst3_host::audio::BusDirection::Input,
+                0,
+                true,
+            );
+            let _ = plugin.set_bus_active(
+                vst3_host::audio::MediaType::Audio,
+                vst3_host::audio::BusDirection::Output,
+                0,
+                true,
+            );
+            let buffers = plugin
+                .create_bus_audio_buffers(block_size)
+                .map_err(|e| format!("Falha ao alocar buffers VST3: {}", e))?;
+            plugin
+                .start_processing()
+                .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
+            let name = {
+                let info_name = plugin.info().name.trim();
+                if info_name.is_empty() {
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("VST3 FX")
+                        .to_string()
+                } else {
+                    info_name.to_string()
+                }
+            };
+            Ok((name, plugin, buffers))
+        }));
+        let (name, plugin, buffers) = match res {
+            Ok(Ok(tuple)) => tuple,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
+        };
+        self.slots.insert(
+            track_id.to_string(),
+            InputFxSlot {
+                backend: InputFxBackend::Vst3 {
+                    plugin,
+                    buffers,
+                    block_size,
+                    sample_rate: sr,
+                },
+                enabled: true,
+                name: name.clone(),
+            },
+        );
+        Ok(name)
+    }
+
     pub fn load_fx(
         &mut self,
         track_id: &str,
@@ -1678,69 +1749,7 @@ impl InputFxManager {
         let ext_lower = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
         if fmt_lower == "vst3" || ext_lower == "vst3" {
-            let block_size = 256usize;
-            let sr = sample_rate.max(8000.0) as f64;
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, vst3_host::Plugin, vst3_host::audio::BusAudioBuffers), String> {
-                let mut host = vst3_host::Vst3Host::builder()
-                    .sample_rate(sr)
-                    .block_size(block_size)
-                    .input_channels(2)
-                    .output_channels(2)
-                    .build()
-                    .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
-                let mut plugin = host
-                    .load_plugin(path)
-                    .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
-                let _ = plugin.set_bus_active(
-                    vst3_host::audio::MediaType::Audio,
-                    vst3_host::audio::BusDirection::Input,
-                    0,
-                    true,
-                );
-                let _ = plugin.set_bus_active(
-                    vst3_host::audio::MediaType::Audio,
-                    vst3_host::audio::BusDirection::Output,
-                    0,
-                    true,
-                );
-                let buffers = plugin
-                    .create_bus_audio_buffers(block_size)
-                    .map_err(|e| format!("Falha ao alocar buffers VST3: {}", e))?;
-                plugin
-                    .start_processing()
-                    .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
-                let name = {
-                    let info_name = plugin.info().name.trim();
-                    if info_name.is_empty() {
-                        path.file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("VST3 FX")
-                            .to_string()
-                    } else {
-                        info_name.to_string()
-                    }
-                };
-                Ok((name, plugin, buffers))
-            }));
-            let (name, plugin, buffers) = match res {
-                Ok(Ok(tuple)) => tuple,
-                Ok(Err(e)) => return Err(e),
-                Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
-            };
-            self.slots.insert(
-                track_id.to_string(),
-                InputFxSlot {
-                    backend: InputFxBackend::Vst3 {
-                        plugin,
-                        buffers,
-                        block_size,
-                        sample_rate: sr,
-                    },
-                    enabled: true,
-                    name: name.clone(),
-                },
-            );
-            return Ok(name);
+            return self.load_vst3_fx(track_id, path, sample_rate);
         }
 
         if path.is_file() {
@@ -1768,8 +1777,27 @@ impl InputFxManager {
             sample_rate: config.sample_rate,
             block_size: config.block_size as isize,
         }));
-        let mut loader = PluginLoader::load(path, host)
-            .map_err(|e| format!("Falha ao carregar VST2: {}", e))?;
+        let mut loader = match PluginLoader::load(path, host) {
+            Ok(l) => l,
+            Err(vst2_err) => {
+                // Fallback automático para versão VST3 equivalente em Common Files\VST3 (ex: AmpliTube 4.dll -> AmpliTube 4.vst3)
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    let vst3_candidates = [
+                        format!(r"C:\Program Files\Common Files\VST3\{}.vst3", stem),
+                        format!(r"C:\Program Files\Common Files\VST3\{}.vst3\Contents\x86_64-win\{}.vst3", stem, stem),
+                    ];
+                    for cand in vst3_candidates {
+                        let cand_path = Path::new(&cand);
+                        if cand_path.exists() {
+                            if let Ok(name) = self.load_vst3_fx(track_id, cand_path, sample_rate) {
+                                return Ok(name);
+                            }
+                        }
+                    }
+                }
+                return Err(format!("Falha ao carregar VST2: {}", vst2_err));
+            }
+        };
         let mut instance = loader
             .instance()
             .map_err(|e| format!("Falha ao instanciar VST2: {}", e))?;

@@ -86,6 +86,7 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   const [effects, setEffects] = useState<UserInstrumentRecord[]>([]);
   const [allScannedPlugins, setAllScannedPlugins] = useState<UserInstrumentRecord[]>([]);
   const [showAllPlugins, setShowAllPlugins] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedEffectId, setSelectedEffectId] = useState<string>(track.vstFxPlugin?.id || '');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('flat');
   const [localEnabled, setLocalEnabled] = useState(true);
@@ -181,8 +182,19 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
   }, []);
 
   const visibleEffects = useMemo(() => {
-    return showAllPlugins ? allScannedPlugins : effects;
-  }, [showAllPlugins, allScannedPlugins, effects]);
+    const base = showAllPlugins ? allScannedPlugins : effects;
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? base.filter((e) => (e.name || '').toLowerCase().includes(q) || (e.vendor || '').toLowerCase().includes(q))
+      : base;
+    return [...filtered].sort((a, b) => {
+      const cmp = (a.name || '').localeCompare(b.name || '', 'pt-BR', { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      const aVst3 = a.format === 'vst3' ? 0 : 1;
+      const bVst3 = b.format === 'vst3' ? 0 : 1;
+      return aVst3 - bVst3;
+    });
+  }, [showAllPlugins, allScannedPlugins, effects, searchQuery]);
 
   const activeEffect = useMemo(() => {
     return (
@@ -601,17 +613,26 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
         </div>
 
         {allScannedPlugins.length > effects.length && (
-          <label className="flex items-center gap-2 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer select-none pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <label className="flex items-center gap-2 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showAllPlugins}
+                onChange={(e) => setShowAllPlugins(e.target.checked)}
+                className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-0"
+              />
+              <span>
+                Mostrar todos os plugins escaneados ({allScannedPlugins.length})
+              </span>
+            </label>
             <input
-              type="checkbox"
-              checked={showAllPlugins}
-              onChange={(e) => setShowAllPlugins(e.target.checked)}
-              className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-0"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filtrar plugin (ex: AmpliTube)..."
+              className="h-7 w-52 bg-zinc-900/70 border border-zinc-800 text-[11px] text-zinc-200 placeholder:text-zinc-500 rounded-lg px-2.5 focus:outline-none focus:border-indigo-500/60"
             />
-            <span>
-              Mostrar todos os plugins escaneados ({allScannedPlugins.length})
-            </span>
-          </label>
+          </div>
         )}
       </div>
 
