@@ -684,21 +684,18 @@ class MidiService {
     // 2. Entradas do WebMidi.js
     if (WebMidi.enabled && Array.isArray(WebMidi.inputs)) {
       WebMidi.inputs.forEach((input, inputIdx) => {
-        const inputClean = cleanNorm(input.name);
+        const inputNameLower = (input.name || '').trim().toLowerCase();
         const existingNative = isTauriDesktop()
-          ? list.find((item) => {
-              const itemClean = cleanNorm(item.name);
-              return itemClean === inputClean || itemClean.includes(inputClean) || inputClean.includes(itemClean);
-            })
+          ? list.find((item) => (item.name || '').trim().toLowerCase() === inputNameLower)
           : null;
 
         if (existingNative) {
           if (!existingNative.aliases) existingNative.aliases = [existingNative.id];
-          existingNative.aliases.push(input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), inputClean);
+          existingNative.aliases.push(input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), cleanNorm(input.name));
           existingNative.aliases = Array.from(new Set(existingNative.aliases));
         } else if (!seenIds.has(input.id)) {
           seenIds.add(input.id);
-          const aliases = [input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), inputClean];
+          const aliases = [input.id, `input-${inputIdx}`, `port-${inputIdx}`, String(inputIdx), cleanNorm(input.name)];
           list.push({
             id: input.id,
             name: input.name || `Dispositivo MIDI ${inputIdx + 1}`,
@@ -728,11 +725,11 @@ class MidiService {
         ports.forEach((port: any, portIdx: number) => {
           if (!port) return;
           const portClean = cleanNorm(port.name);
+          const portNameLower = (port.name || '').trim().toLowerCase();
           const existing = list.find((item) => {
             if (item.id === port.id || (item.aliases && item.aliases.includes(port.id))) return true;
-            const itemClean = cleanNorm(item.name);
-            if (itemClean && portClean && (itemClean === portClean || itemClean.includes(portClean) || portClean.includes(itemClean))) return true;
-            return false;
+            const itemNameLower = (item.name || '').trim().toLowerCase();
+            return Boolean(itemNameLower && portNameLower && itemNameLower === portNameLower);
           });
 
           if (existing) {
