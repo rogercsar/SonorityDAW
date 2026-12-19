@@ -120,6 +120,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
       setHasScanned(true);
       try {
         localStorage.setItem('sonority_scanned_plugins', JSON.stringify(items));
+        void companionService.saveDesktopPluginLibrary('scanned_plugins', items);
         window.dispatchEvent(new Event('sonority:vst-library-updated'));
       } catch {}
       if (items.length > 0) {
@@ -205,6 +206,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         const next = [...added, ...prev];
         try {
           localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+          void companionService.saveDesktopPluginLibrary('scanned_plugins', next);
           window.dispatchEvent(new Event('sonority:vst-library-updated'));
         } catch {}
         return next;
@@ -299,7 +301,9 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         ui_schema: inspection.ui_schema,
       };
       const filtered = arr.filter((r: any) => r.file_path !== inspection.file_path && r.id !== record.id);
-      localStorage.setItem('sonority_user_vst_effects', JSON.stringify([record, ...filtered]));
+      const updatedLibrary = [record, ...filtered];
+      localStorage.setItem('sonority_user_vst_effects', JSON.stringify(updatedLibrary));
+      void companionService.saveDesktopPluginLibrary('user_vst_effects', updatedLibrary);
       window.dispatchEvent(new Event('sonority:vst-library-updated'));
     } catch {}
   };
@@ -319,6 +323,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
         );
         try {
           localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+          void companionService.saveDesktopPluginLibrary('scanned_plugins', next);
           window.dispatchEvent(new Event('sonority:vst-library-updated'));
         } catch {}
         return next;
@@ -344,6 +349,7 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
           );
           try {
             localStorage.setItem('sonority_scanned_plugins', JSON.stringify(next));
+            void companionService.saveDesktopPluginLibrary('scanned_plugins', next);
           } catch {}
           return next;
         });

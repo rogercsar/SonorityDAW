@@ -319,6 +319,86 @@ fn process_wav_with_track_vst_fx(track_id: String, wav_path: String) -> Result<S
     mgr.process_wav_file(&track_id, &wav_path)
 }
 
+#[tauri::command]
+fn get_track_instrument_state(track_id: String) -> Result<String, String> {
+    let mut mgr = vst_host::get_global_instrument_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
+    mgr.get_state_base64(&track_id)
+}
+
+#[tauri::command]
+fn set_track_instrument_state(track_id: String, state_b64: String) -> Result<(), String> {
+    let mut mgr = vst_host::get_global_instrument_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
+    mgr.set_state_base64(&track_id, &state_b64)
+}
+
+#[tauri::command]
+fn get_track_vst_fx_state(track_id: String) -> Result<String, String> {
+    let mut mgr = vst_host::get_global_input_fx_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+    mgr.get_state_base64(&track_id)
+}
+
+#[tauri::command]
+fn set_track_vst_fx_state(track_id: String, state_b64: String) -> Result<(), String> {
+    let mut mgr = vst_host::get_global_input_fx_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+    mgr.set_state_base64(&track_id, &state_b64)
+}
+
+#[tauri::command]
+fn sync_active_vst_tracks(active_track_ids: Vec<String>) {
+    if let Ok(mut inst_mgr) = vst_host::get_global_instrument_manager().lock() {
+        inst_mgr.retain_tracks(&active_track_ids);
+    }
+    if let Ok(mut fx_mgr) = vst_host::get_global_input_fx_manager().lock() {
+        fx_mgr.retain_tracks(&active_track_ids);
+    }
+}
+
+#[tauri::command]
+fn save_desktop_plugin_library(
+    app: tauri::AppHandle,
+    key: String,
+    json_data: String,
+) -> Result<(), String> {
+    let safe_key: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let dir = app
+        .path_resolver()
+        .app_data_dir()
+        .ok_or_else(|| "Diretório app_data_dir indisponível".to_string())?
+        .join("vst_library");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Erro ao criar diretório: {}", e))?;
+    let path = dir.join(format!("{}.json", safe_key));
+    std::fs::write(path, json_data).map_err(|e| format!("Erro ao salvar biblioteca VST: {}", e))
+}
+
+#[tauri::command]
+fn load_desktop_plugin_library(app: tauri::AppHandle, key: String) -> Result<String, String> {
+    let safe_key: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let dir = app
+        .path_resolver()
+        .app_data_dir()
+        .ok_or_else(|| "Diretório app_data_dir indisponível".to_string())?
+        .join("vst_library");
+    let path = dir.join(format!("{}.json", safe_key));
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("Erro ao ler biblioteca VST: {}", e))
+}
+
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
 fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
@@ -422,6 +502,13 @@ async fn main() {
             set_track_vst_fx_param,
             open_track_vst_fx_editor,
             process_wav_with_track_vst_fx,
+            get_track_instrument_state,
+            set_track_instrument_state,
+            get_track_vst_fx_state,
+            set_track_vst_fx_state,
+            sync_active_vst_tracks,
+            save_desktop_plugin_library,
+            load_desktop_plugin_library,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

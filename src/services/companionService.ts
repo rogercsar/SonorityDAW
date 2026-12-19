@@ -1150,6 +1150,60 @@ class CompanionService {
     }
   }
 
+  async getTrackInstrumentState(trackId: string): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const res = await window.__TAURI__!.invoke<string>('get_track_instrument_state', { trackId });
+      return res || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setTrackInstrumentState(trackId: string, stateB64: string): Promise<void> {
+    if (!this.isTauriAvailable() || !stateB64) return;
+    await window.__TAURI__!.invoke('set_track_instrument_state', { trackId, stateB64 }).catch(() => null);
+  }
+
+  async getTrackVstFxState(trackId: string): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const res = await window.__TAURI__!.invoke<string>('get_track_vst_fx_state', { trackId });
+      return res || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setTrackVstFxState(trackId: string, stateB64: string): Promise<void> {
+    if (!this.isTauriAvailable() || !stateB64) return;
+    await window.__TAURI__!.invoke('set_track_vst_fx_state', { trackId, stateB64 }).catch(() => null);
+  }
+
+  async syncActiveVstTracks(activeTrackIds: string[]): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('sync_active_vst_tracks', { activeTrackIds }).catch(() => null);
+  }
+
+  async saveDesktopPluginLibrary(key: string, data: unknown): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    try {
+      const jsonData = typeof data === 'string' ? data : JSON.stringify(data);
+      await window.__TAURI__!.invoke('save_desktop_plugin_library', { key, jsonData });
+    } catch {}
+  }
+
+  async loadDesktopPluginLibrary<T = unknown>(key: string): Promise<T | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const raw = await window.__TAURI__!.invoke<string>('load_desktop_plugin_library', { key });
+      if (!raw) return null;
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */

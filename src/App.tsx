@@ -529,10 +529,46 @@ export function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
+  const snapshotProjectVstStates = useCallback(async (proj: ProjectData): Promise<ProjectData> => {
+    if (!isTauriDesktop()) return proj;
+    const nextTracks = await Promise.all(
+      proj.tracks.map(async (t) => {
+        let updated = t;
+        if (t.instrumentPlugin?.filePath) {
+          const instState = await companionService.getTrackInstrumentState(t.id);
+          if (instState) {
+            updated = {
+              ...updated,
+              instrumentPlugin: {
+                ...t.instrumentPlugin,
+                stateBase64: instState,
+              },
+            };
+          }
+        }
+        if (t.vstFxPlugin?.filePath) {
+          const fxState = await companionService.getTrackVstFxState(t.id);
+          if (fxState) {
+            updated = {
+              ...updated,
+              vstFxPlugin: {
+                ...t.vstFxPlugin,
+                stateBase64: fxState,
+              },
+            };
+          }
+        }
+        return updated;
+      })
+    );
+    return { ...proj, tracks: nextTracks };
+  }, []);
+
   const handleSaveAndConfirmUnsaved = async () => {
     if (!unsavedPromptConfig) return;
     setAsyncStatus({ kind: 'info', message: 'Salvando projeto…' });
-    const res = await saveProject(projectRef.current);
+    const projectToSave = await snapshotProjectVstStates(projectRef.current);
+    const res = await saveProject(projectToSave);
     if (res.error) {
       setAsyncStatus({ kind: 'error', message: res.error });
       showAlert('Erro ao salvar projeto', res.error, 'error');
@@ -556,8 +592,33 @@ export function App() {
     setOpenProjectTabs((tabs) => tabs.map((tab) => tab.id === activeProjectTabId ? project : tab));
   }, [project, activeProjectTabId]);
 
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    (async () => {
+      let updated = false;
+      if (!localStorage.getItem('sonority_scanned_plugins')) {
+        const scanned = await companionService.loadDesktopPluginLibrary('scanned_plugins');
+        if (Array.isArray(scanned) && scanned.length > 0) {
+          localStorage.setItem('sonority_scanned_plugins', JSON.stringify(scanned));
+          updated = true;
+        }
+      }
+      if (!localStorage.getItem('sonority_user_vst_effects')) {
+        const userFx = await companionService.loadDesktopPluginLibrary('user_vst_effects');
+        if (Array.isArray(userFx) && userFx.length > 0) {
+          localStorage.setItem('sonority_user_vst_effects', JSON.stringify(userFx));
+          updated = true;
+        }
+      }
+      if (updated) {
+        window.dispatchEvent(new Event('sonority:vst-library-updated'));
+      }
+    })();
+  }, []);
+
   const syncProjectInstruments = useCallback((tracks: AudioTrack[], sampleRate?: number) => {
     const sr = sampleRate || audioEngine.getContext()?.sampleRate || 48000;
+    void companionService.syncActiveVstTracks(tracks.map((t) => t.id));
     tracks.forEach(async (t) => {
       if (t.instrumentPlugin?.filePath) {
         const res = await companionService.loadTrackInstrument(
@@ -567,6 +628,9 @@ export function App() {
           sr
         );
         if (res.ok) {
+          if (t.instrumentPlugin.stateBase64) {
+            await companionService.setTrackInstrumentState(t.id, t.instrumentPlugin.stateBase64);
+          }
           await companionService.setTrackInstrumentMix(
             t.id,
             t.volume,
@@ -574,7 +638,7 @@ export function App() {
             t.isMuted,
             Boolean(t.instrumentPlugin.enabled)
           );
-          if (t.instrumentPlugin.parameters) {
+          if (!t.instrumentPlugin.stateBase64 && t.instrumentPlugin.parameters) {
             Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
               const idx = Number(idxStr);
               if (!Number.isNaN(idx) && typeof val === 'number') {
@@ -592,8 +656,11 @@ export function App() {
           sr
         );
         if (fxRes.ok) {
+          if (t.vstFxPlugin.stateBase64) {
+            await companionService.setTrackVstFxState(t.id, t.vstFxPlugin.stateBase64);
+          }
           await companionService.setTrackVstFxEnabled(t.id, Boolean(t.vstFxPlugin.enabled));
-          if (t.vstFxPlugin.parameters) {
+          if (!t.vstFxPlugin.stateBase64 && t.vstFxPlugin.parameters) {
             Object.entries(t.vstFxPlugin.parameters).forEach(([idxStr, val]) => {
               const idx = Number(idxStr);
               if (!Number.isNaN(idx) && typeof val === 'number') {
@@ -2112,7 +2179,8 @@ export function App() {
     localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, project.id);
     setAsyncStatus({ kind: 'info', message: 'Salvando projeto…' });
 
-    const res = await saveProject(project);
+    const projectToSave = await snapshotProjectVstStates(project);
+    const res = await saveProject(projectToSave);
     if (res.error) {
       console.warn('[Save] Aviso ao salvar:', res.error);
       setAsyncStatus({ kind: 'error', message: res.error });
@@ -2120,21 +2188,21 @@ export function App() {
     } else if (res.warning) {
       setAsyncStatus({ kind: 'warning', message: res.warning });
       showAlert('Salvo localmente', res.warning, 'warning');
-      savedFingerprintsMapRef.current[project.id] = getProjectFingerprint(project);
+      savedFingerprintsMapRef.current[projectToSave.id] = getProjectFingerprint(projectToSave);
       setHasUnsavedChanges(false);
     } else {
       setAsyncStatus({ kind: 'success', message: 'Projeto salvo com sucesso.' });
-      savedFingerprintsMapRef.current[project.id] = getProjectFingerprint(project);
+      savedFingerprintsMapRef.current[projectToSave.id] = getProjectFingerprint(projectToSave);
       setHasUnsavedChanges(false);
     }
 
     try {
       const updated = await loadUserProjects();
-      setSavedProjectsList(updated.length > 0 ? updated : [project]);
+      setSavedProjectsList(updated.length > 0 ? updated : [projectToSave]);
     } catch (err) {
       console.warn('[Save] Falha ao recarregar projetos:', err);
     }
-  }, [project, showAlert]);
+  }, [project, showAlert, snapshotProjectVstStates]);
 
   // ─── Keyboard shortcuts & Virtual Computer Piano (A-P keys, Z/X octave, Spacebar, Ctrl+Z, etc.) ──
   useEffect(() => {

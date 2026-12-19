@@ -34,6 +34,7 @@ export interface TrackInstrumentPlugin {
   format: 'vst2' | 'vst3' | 'soundfont' | string;
   enabled: boolean;
   parameters?: Record<number, number>;
+  stateBase64?: string;
 }
 
 export interface AudioClip {

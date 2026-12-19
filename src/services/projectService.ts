@@ -449,13 +449,20 @@ function isMissingProjectDataColumnError(err: any): boolean {
 /** Save projects to the native desktop folder or localStorage plus Supabase in the web app. */
 export async function saveProject(project: ProjectData): Promise<{ success: boolean; error?: string; warning?: string; localOnly?: boolean }> {
   try {
-    // Persist local audio for both the main lanes and alternate takes.
+    const isDesktop = isTauriDesktop();
+    // Persist local audio for both the main lanes and alternate takes (skipping already-persisted clips).
     if (project.tracks && Array.isArray(project.tracks)) {
       for (const track of project.tracks) {
         const clips = [...(track.clips || []), ...(track.takes || []).flat()];
         for (const clip of clips) {
+          if (isDesktop && clip.audioUrl && isDesktopMediaUrl(clip.audioUrl)) {
+            continue;
+          }
+          if (!isDesktop && clip.audioUrl && !clip.audioUrl.startsWith('blob:')) {
+            continue;
+          }
           try {
-            if (isTauriDesktop() && clip.audioUrl && !isDesktopMediaUrl(clip.audioUrl)) {
+            if (isDesktop && clip.audioUrl && !isDesktopMediaUrl(clip.audioUrl)) {
               const remoteAudio = await loadAudioFromStorage(clip.audioUrl);
               if (remoteAudio) clip.audioUrl = await storeLocalAudio(remoteAudio, project.id);
             } else if (clip.audioBuffer && (!clip.audioUrl || clip.audioUrl.startsWith('blob:'))) {
@@ -469,13 +476,14 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
       }
     }
 
-    // 1. Always write local copy first (fast, offline-safe)
-    storeLocalProject(project);
-
-    if (isTauriDesktop()) {
+    // No Desktop, salva diretamente em arquivo nativo (project.json) sem duplicar todo o projeto no localStorage
+    if (isDesktop) {
       await saveDesktopDocument(project.id, 'project.json', serializeProject(project));
       return { success: true, localOnly: true };
     }
+
+    // 1. Always write local copy first (fast, offline-safe)
+    storeLocalProject(project);
 
     // 2. Sync full project JSON to Supabase with retry + graceful local fallback
     const supabaseStatus = getSupabaseStatus();

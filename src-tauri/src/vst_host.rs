@@ -1540,6 +1540,49 @@ impl InstrumentManager {
         }
         result
     }
+
+    pub fn get_state_base64(&mut self, track_id: &str) -> Result<String, String> {
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum instrumento carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InstrumentBackend::Vst2(vst_sess) => {
+                let bytes = extract_vst_chunk(&mut vst_sess.instance)
+                    .ok_or_else(|| "Plugin VST2 não retornou dados de estado.".to_string())?;
+                Ok(base64_encode(&bytes))
+            }
+            InstrumentBackend::Vst3 { plugin, .. } => {
+                let bytes = plugin
+                    .save_state()
+                    .map_err(|e| format!("Falha ao salvar estado VST3: {}", e))?;
+                Ok(base64_encode(&bytes))
+            }
+            InstrumentBackend::SoundFont(_) => Ok(String::new()),
+        }
+    }
+
+    pub fn set_state_base64(&mut self, track_id: &str, state_b64: &str) -> Result<(), String> {
+        if state_b64.trim().is_empty() {
+            return Ok(());
+        }
+        let bytes = base64_decode(state_b64)?;
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum instrumento carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InstrumentBackend::Vst2(vst_sess) => apply_vst_chunk(&mut vst_sess.instance, &bytes),
+            InstrumentBackend::Vst3 { plugin, .. } => plugin
+                .load_state(&bytes)
+                .map_err(|e| format!("Falha ao restaurar estado VST3: {}", e)),
+            InstrumentBackend::SoundFont(_) => Ok(()),
+        }
+    }
+
+    pub fn retain_tracks(&mut self, active_track_ids: &[String]) {
+        self.slots.retain(|id, _| active_track_ids.iter().any(|a| a == id));
+    }
 }
 
 static GLOBAL_INSTRUMENT_MANAGER: std::sync::OnceLock<Mutex<InstrumentManager>> = std::sync::OnceLock::new();
@@ -2032,6 +2075,47 @@ impl InputFxManager {
         }
         file.write_all(&pcm).map_err(|e| e.to_string())?;
         Ok(out_path)
+    }
+
+    pub fn get_state_base64(&mut self, track_id: &str) -> Result<String, String> {
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InputFxBackend::Vst2(vst_sess) => {
+                let bytes = extract_vst_chunk(&mut vst_sess.instance)
+                    .ok_or_else(|| "Plugin VST2 não retornou dados de estado.".to_string())?;
+                Ok(base64_encode(&bytes))
+            }
+            InputFxBackend::Vst3 { plugin, .. } => {
+                let bytes = plugin
+                    .save_state()
+                    .map_err(|e| format!("Falha ao salvar estado VST3: {}", e))?;
+                Ok(base64_encode(&bytes))
+            }
+        }
+    }
+
+    pub fn set_state_base64(&mut self, track_id: &str, state_b64: &str) -> Result<(), String> {
+        if state_b64.trim().is_empty() {
+            return Ok(());
+        }
+        let bytes = base64_decode(state_b64)?;
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InputFxBackend::Vst2(vst_sess) => apply_vst_chunk(&mut vst_sess.instance, &bytes),
+            InputFxBackend::Vst3 { plugin, .. } => plugin
+                .load_state(&bytes)
+                .map_err(|e| format!("Falha ao restaurar estado VST3: {}", e)),
+        }
+    }
+
+    pub fn retain_tracks(&mut self, active_track_ids: &[String]) {
+        self.slots.retain(|id, _| active_track_ids.iter().any(|a| a == id));
     }
 }
 
