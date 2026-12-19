@@ -74,6 +74,21 @@ mod lazy_static_compat {
     pub use lazy_singleton;
 }
 
+static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NATIVE_MIDI_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn release_midi_connections() {
+    NATIVE_MIDI_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut manager) = GLOBAL_MIDI_MANAGER().lock() {
+        manager.connections.clear();
+    }
+    if let Ok(mut st) = global_midi_status().lock() {
+        st.connected_names.clear();
+        st.port_errors.clear();
+    }
+    println!("[Native MIDI] Portas WinMM nativas liberadas para evitar conflito exclusivo com WebMIDI.");
+}
+
 /// Lista todas as portas MIDI de entrada disponíveis no sistema operacional (CoreMIDI / WinMM)
 pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
     let mut result = Vec::new();
@@ -107,8 +122,6 @@ pub fn list_midi_inputs() -> Vec<NativeMidiPortInfo> {
 
     result
 }
-
-static HOTPLUG_MONITOR_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Conecta automaticamente a todas as portas MIDI do sistema e envia mensagens para o frontend Tauri
 pub fn init_native_midi_monitoring(app_handle: AppHandle) {
@@ -170,6 +183,9 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
+                if NATIVE_MIDI_RELEASED.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue;
+                }
                 if let Ok(scanner) = MidiInput::new("SonorityDAW Hotplug Watcher") {
                     let cur_ports = scanner.ports();
                     let cur_count = cur_ports.len();

@@ -485,6 +485,11 @@ async fn refresh_native_midi_devices(app: tauri::AppHandle) -> Vec<native_midi::
     .unwrap_or_default()
 }
 
+#[tauri::command]
+fn release_native_midi_ports() {
+    native_midi::release_midi_connections();
+}
+
 #[tokio::main]
 async fn main() {
     // 1. Inicia o bridge HTTP local (127.0.0.1:4848)
@@ -562,7 +567,8 @@ async fn main() {
             generate_soundfont_schema,
             sync_instrument_to_supabase,
             get_native_midi_devices,
-            refresh_native_midi_devices
+            refresh_native_midi_devices,
+            release_native_midi_ports,
         ])
         .build(tauri::generate_context!())
         .expect("Erro ao construir aplicativo Tauri Sonority.DAW")
