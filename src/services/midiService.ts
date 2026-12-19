@@ -256,8 +256,17 @@ class MidiService {
       if (!tauri?.invoke) return false;
 
       // 1. Carrega portas nativas de entrada do SO
-      const nativePorts: Array<{ id: string; name: string; port_index: number; is_connected?: boolean; error?: string }> =
+      let nativePorts: Array<{ id: string; name: string; port_index: number; is_connected?: boolean; error?: string }> =
         await tauri.invoke('get_native_midi_devices');
+
+      // Se o listener nativo em background ainda estiver conectando as portas no boot, aguarda e reconsulta
+      if (!nativePorts || nativePorts.length === 0 || nativePorts.some((p) => p.is_connected === false && !p.error)) {
+        await new Promise((r) => setTimeout(r, 350));
+        const retried: typeof nativePorts = await tauri.invoke('get_native_midi_devices').catch(() => nativePorts);
+        if (Array.isArray(retried) && retried.length > 0) {
+          nativePorts = retried;
+        }
+      }
 
       this.nativeInputs = (nativePorts || []).map((p) => ({
         id: p.id,
@@ -279,7 +288,18 @@ class MidiService {
         });
         tauri.event.listen('native-midi-devices-changed', () => {
           console.info('[Native MIDI] Evento de alteração de portas recebido do Tauri. Atualizando entradas...');
-          this.refreshInputs();
+          tauri.invoke('get_native_midi_devices').then((ports: any[]) => {
+            this.nativeInputs = (ports || []).map((p) => ({
+              id: p.id,
+              name: p.name,
+              manufacturer: p.error ? `Ocupado/Erro: ${p.error}` : 'Hardware Nativo (CoreMIDI/WinMM)',
+              type: 'input' as const,
+              state: p.is_connected === false ? 'disconnected' : 'connected',
+              connection: p.is_connected === false ? 'closed' : 'open',
+              isNative: true,
+            }));
+            this.notifyDevicesChange();
+          }).catch(() => {});
         });
       }
 
@@ -551,12 +571,15 @@ class MidiService {
 
   private dispatchNoteOn(note: number, velocity: number, deviceId: string, channel: number) {
     const key = `on:${deviceId}:${channel}:${note}`;
+    const crossSourceKey = `on:any:${channel}:${note}`;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const last = this.lastDispatchedNoteEvent.get(key) || 0;
-    if (now - last < 35) {
-      return; // Ignora duplicatas idênticas disparadas simultaneamente na mesma porta
+    const lastCross = this.lastDispatchedNoteEvent.get(crossSourceKey) || 0;
+    if (now - last < 35 || now - lastCross < 15) {
+      return; // Ignora duplicatas idênticas disparadas simultaneamente na mesma porta ou entre WinMM/WebMIDI
     }
     this.lastDispatchedNoteEvent.set(key, now);
+    this.lastDispatchedNoteEvent.set(crossSourceKey, now);
 
     console.info(`[MIDI Dispatch] NoteOn -> nota: ${note}, vel: ${velocity}, dev: "${deviceId}", canal: ${channel}`);
 
@@ -571,12 +594,15 @@ class MidiService {
 
   private dispatchNoteOff(note: number, deviceId: string, channel: number) {
     const key = `off:${deviceId}:${channel}:${note}`;
+    const crossSourceKey = `off:any:${channel}:${note}`;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const last = this.lastDispatchedNoteEvent.get(key) || 0;
-    if (now - last < 35) {
+    const lastCross = this.lastDispatchedNoteEvent.get(crossSourceKey) || 0;
+    if (now - last < 35 || now - lastCross < 15) {
       return;
     }
     this.lastDispatchedNoteEvent.set(key, now);
+    this.lastDispatchedNoteEvent.set(crossSourceKey, now);
 
     console.info(`[MIDI Dispatch] NoteOff -> nota: ${note}, dev: "${deviceId}", canal: ${channel}`);
 

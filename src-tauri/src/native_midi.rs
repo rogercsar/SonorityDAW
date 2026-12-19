@@ -326,4 +326,5 @@ pub fn init_native_midi_monitoring(app_handle: AppHandle) {
         st.connected_names = new_connected_names;
         st.port_errors = new_port_errors;
     }
+    let _ = app_handle.emit_all("native-midi-devices-changed", ());
 }
