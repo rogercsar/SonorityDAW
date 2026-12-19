@@ -628,65 +628,69 @@ export function App() {
 
   const syncProjectInstruments = useCallback((tracks: AudioTrack[], sampleRate?: number) => {
     const sr = sampleRate || audioEngine.getContext()?.sampleRate || 48000;
-    void companionService.syncActiveVstTracks(tracks.map((t) => t.id));
-    tracks.forEach(async (t) => {
-      if (t.instrumentPlugin?.filePath) {
-        const res = await companionService.loadTrackInstrument(
-          t.id,
-          t.instrumentPlugin.filePath,
-          t.instrumentPlugin.format,
-          sr
-        );
-        if (res.ok) {
-          if (t.instrumentPlugin.stateBase64) {
-            await companionService.setTrackInstrumentState(t.id, t.instrumentPlugin.stateBase64);
-          }
-          await companionService.setTrackInstrumentMix(
+    void (async () => {
+      // Pequeno yield para não competir com a renderização inicial da UI
+      await new Promise((r) => setTimeout(r, 250));
+      await companionService.syncActiveVstTracks(tracks.map((t) => t.id));
+      for (const t of tracks) {
+        if (t.instrumentPlugin?.filePath) {
+          const res = await companionService.loadTrackInstrument(
             t.id,
-            t.volume,
-            t.pan,
-            t.isMuted,
-            Boolean(t.instrumentPlugin.enabled)
+            t.instrumentPlugin.filePath,
+            t.instrumentPlugin.format,
+            sr
           );
-          if (!t.instrumentPlugin.stateBase64 && t.instrumentPlugin.parameters) {
-            Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
-              const idx = Number(idxStr);
-              if (!Number.isNaN(idx) && typeof val === 'number') {
-                companionService.setTrackInstrumentParam(t.id, idx, val);
-              }
-            });
+          if (res.ok) {
+            if (t.instrumentPlugin.stateBase64) {
+              await companionService.setTrackInstrumentState(t.id, t.instrumentPlugin.stateBase64);
+            }
+            await companionService.setTrackInstrumentMix(
+              t.id,
+              t.volume,
+              t.pan,
+              t.isMuted,
+              Boolean(t.instrumentPlugin.enabled)
+            );
+            if (!t.instrumentPlugin.stateBase64 && t.instrumentPlugin.parameters) {
+              Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
+                const idx = Number(idxStr);
+                if (!Number.isNaN(idx) && typeof val === 'number') {
+                  companionService.setTrackInstrumentParam(t.id, idx, val);
+                }
+              });
+            }
+          }
+        }
+        const fxChain = t.vstFxChain && t.vstFxChain.length > 0
+          ? t.vstFxChain
+          : (t.vstFxPlugin?.filePath ? [t.vstFxPlugin] : []);
+        for (let slotIdx = 0; slotIdx < fxChain.length; slotIdx++) {
+          const fx = fxChain[slotIdx];
+          if (!fx?.filePath) continue;
+          const fxRes = await companionService.loadTrackVstFx(
+            t.id,
+            fx.filePath,
+            fx.format,
+            sr,
+            slotIdx
+          );
+          if (fxRes.ok) {
+            if (fx.stateBase64) {
+              await companionService.setTrackVstFxState(t.id, fx.stateBase64, slotIdx);
+            }
+            await companionService.setTrackVstFxEnabled(t.id, Boolean(fx.enabled), slotIdx);
+            if (!fx.stateBase64 && fx.parameters) {
+              Object.entries(fx.parameters).forEach(([idxStr, val]) => {
+                const idx = Number(idxStr);
+                if (!Number.isNaN(idx) && typeof val === 'number') {
+                  companionService.setTrackVstFxParam(t.id, idx, val, slotIdx);
+                }
+              });
+            }
           }
         }
       }
-      const fxChain = t.vstFxChain && t.vstFxChain.length > 0
-        ? t.vstFxChain
-        : (t.vstFxPlugin?.filePath ? [t.vstFxPlugin] : []);
-      for (let slotIdx = 0; slotIdx < fxChain.length; slotIdx++) {
-        const fx = fxChain[slotIdx];
-        if (!fx?.filePath) continue;
-        const fxRes = await companionService.loadTrackVstFx(
-          t.id,
-          fx.filePath,
-          fx.format,
-          sr,
-          slotIdx
-        );
-        if (fxRes.ok) {
-          if (fx.stateBase64) {
-            await companionService.setTrackVstFxState(t.id, fx.stateBase64, slotIdx);
-          }
-          await companionService.setTrackVstFxEnabled(t.id, Boolean(fx.enabled), slotIdx);
-          if (!fx.stateBase64 && fx.parameters) {
-            Object.entries(fx.parameters).forEach(([idxStr, val]) => {
-              const idx = Number(idxStr);
-              if (!Number.isNaN(idx) && typeof val === 'number') {
-                companionService.setTrackVstFxParam(t.id, idx, val, slotIdx);
-              }
-            });
-          }
-        }
-      }
-    });
+    })();
   }, []);
 
   const activateProjectTab = (nextProject: ProjectData) => {

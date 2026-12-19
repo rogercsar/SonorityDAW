@@ -172,12 +172,16 @@ fn stop_native_recording_wavs() -> (Vec<String>, u32) {
 }
 
 #[tauri::command]
-fn load_track_instrument(track_id: String, file_path: String, format: String, sample_rate: f32) -> Result<String, String> {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
-        mgr.load_track_instrument(&track_id, &file_path, &format, sample_rate)
-    } else {
-        Err("Motor de instrumentos ocupado.".to_string())
-    }
+async fn load_track_instrument(track_id: String, file_path: String, format: String, sample_rate: f32) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+            mgr.load_track_instrument(&track_id, &file_path, &format, sample_rate)
+        } else {
+            Err("Motor de instrumentos ocupado.".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de instrumento: {}", e))?
 }
 
 #[tauri::command]
@@ -266,19 +270,23 @@ fn open_track_instrument_editor(
 }
 
 #[tauri::command]
-fn load_track_vst_fx(
+async fn load_track_vst_fx(
     track_id: String,
     file_path: String,
     format: String,
     sample_rate: Option<f32>,
     slot_index: Option<usize>,
 ) -> Result<String, String> {
-    let sr = sample_rate.unwrap_or(48000.0);
-    let idx = slot_index.unwrap_or(0);
-    let mut mgr = vst_host::get_global_input_fx_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.load_fx(&track_id, idx, &file_path, &format, sr)
+    tokio::task::spawn_blocking(move || {
+        let sr = sample_rate.unwrap_or(48000.0);
+        let idx = slot_index.unwrap_or(0);
+        let mut mgr = vst_host::get_global_input_fx_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+        mgr.load_fx(&track_id, idx, &file_path, &format, sr)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de FX: {}", e))?
 }
 
 #[tauri::command]
@@ -342,37 +350,53 @@ fn get_native_input_pitch() -> native_audio::NativeTunerResult {
 }
 
 #[tauri::command]
-fn get_track_instrument_state(track_id: String) -> Result<String, String> {
-    let mut mgr = vst_host::get_global_instrument_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
-    mgr.get_state_base64(&track_id)
+async fn get_track_instrument_state(track_id: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut mgr = vst_host::get_global_instrument_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
+        mgr.get_state_base64(&track_id)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de instrumento: {}", e))?
 }
 
 #[tauri::command]
-fn set_track_instrument_state(track_id: String, state_b64: String) -> Result<(), String> {
-    let mut mgr = vst_host::get_global_instrument_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
-    mgr.set_state_base64(&track_id, &state_b64)
+async fn set_track_instrument_state(track_id: String, state_b64: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let mut mgr = vst_host::get_global_instrument_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InstrumentManager".to_string())?;
+        mgr.set_state_base64(&track_id, &state_b64)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de instrumento: {}", e))?
 }
 
 #[tauri::command]
-fn get_track_vst_fx_state(track_id: String, slot_index: Option<usize>) -> Result<String, String> {
-    let idx = slot_index.unwrap_or(0);
-    let mut mgr = vst_host::get_global_input_fx_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.get_state_base64(&track_id, idx)
+async fn get_track_vst_fx_state(track_id: String, slot_index: Option<usize>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let idx = slot_index.unwrap_or(0);
+        let mut mgr = vst_host::get_global_input_fx_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+        mgr.get_state_base64(&track_id, idx)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de FX: {}", e))?
 }
 
 #[tauri::command]
-fn set_track_vst_fx_state(track_id: String, state_b64: String, slot_index: Option<usize>) -> Result<(), String> {
-    let idx = slot_index.unwrap_or(0);
-    let mut mgr = vst_host::get_global_input_fx_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.set_state_base64(&track_id, idx, &state_b64)
+async fn set_track_vst_fx_state(track_id: String, state_b64: String, slot_index: Option<usize>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let idx = slot_index.unwrap_or(0);
+        let mut mgr = vst_host::get_global_input_fx_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+        mgr.set_state_base64(&track_id, idx, &state_b64)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de FX: {}", e))?
 }
 
 #[tauri::command]
@@ -470,8 +494,10 @@ fn save_desktop_config(app: tauri::AppHandle, json_data: String) -> Result<Strin
 
 // 4. Comandos de Varredura de Diretórios
 #[tauri::command]
-fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
-    scanner::scan_directories(custom_paths)
+async fn scan_local_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
+    tokio::task::spawn_blocking(move || scanner::scan_directories(custom_paths))
+        .await
+        .map_err(|e| format!("Erro na thread de varredura: {}", e))?
 }
 
 #[tauri::command]
