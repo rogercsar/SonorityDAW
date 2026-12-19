@@ -4,7 +4,7 @@ import { UserInstrumentRecord, ScannedPluginItem, UiControl, isPluginEffect } fr
 import { Knob } from './common/Knob';
 import { companionService } from '../../services/companionService';
 import { audioEngine } from '../../services/audioEngine';
-import { useMIDIDevices } from '../../hooks/useMIDI';
+import { useMIDIDevices, midiService } from '../../hooks/useMIDI';
 import {
   Piano,
   FolderSearch,
@@ -55,6 +55,11 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
   onOpenScanner,
 }) => {
   const { devices: midiDevices } = useMIDIDevices();
+  const [lastMidiInfo, setLastMidiInfo] = useState<string>(() => midiService.getLastMidiEventInfo());
+
+  useEffect(() => {
+    return midiService.onLastMidiEvent((info) => setLastMidiInfo(info));
+  }, []);
   const [library, setLibrary] = useState<NormalizedInstrumentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -530,6 +535,11 @@ export const InstrumentSlot: React.FC<InstrumentSlotProps> = ({
               </span>
               {debugInfo.last_error && (
                 <span className="text-red-400">Erro: {debugInfo.last_error}</span>
+              )}
+              {lastMidiInfo && (
+                <span className="w-full text-[9.5px] text-zinc-500 truncate">
+                  Último MIDI: <span className="text-zinc-300">{lastMidiInfo}</span>
+                </span>
               )}
             </div>
           )}

@@ -321,6 +321,7 @@ class MidiService {
 
     if (event_type === 'noteon' && typeof note === 'number') {
       const vel = Math.max(0, Math.min(127, velocity));
+      this.recordLastMidiEvent('WinMM', device_id, vel === 0 ? 'noteoff' : 'noteon', channel, note, vel);
       if (vel === 0) {
         this.activeNotes.delete(noteKey);
         this.dispatchNoteOff(note, device_id, channel);
@@ -380,6 +381,7 @@ class MidiService {
         }
 
         this.activeNotes.add(noteKey);
+        this.recordLastMidiEvent('WebMidi', deviceId, 'noteon', channel, note, velocity);
         this.dispatchNoteOn(note, velocity, deviceId, channel);
       });
 
@@ -450,6 +452,28 @@ class MidiService {
   }
 
   private lastDispatchedNoteEvent = new Map<string, number>();
+  private lastMidiEventInfo: string = '';
+  private lastMidiEventListeners = new Set<(info: string) => void>();
+
+  public getLastMidiEventInfo(): string {
+    return this.lastMidiEventInfo;
+  }
+
+  public onLastMidiEvent(cb: (info: string) => void): () => void {
+    this.lastMidiEventListeners.add(cb);
+    return () => this.lastMidiEventListeners.delete(cb);
+  }
+
+  private recordLastMidiEvent(source: string, deviceId: string, eventType: string, channel: number, note?: number, vel?: number) {
+    const dev = this.getInputs().find((d) => d.id === deviceId || d.aliases?.includes(deviceId));
+    const devLabel = dev?.name || deviceId;
+    const detail = note !== undefined ? `Nota ${note}${vel !== undefined ? ` Vel ${vel}` : ''}` : eventType;
+    const summary = `${devLabel} · ${detail} · Ch ${channel} (${source})`;
+    this.lastMidiEventInfo = summary;
+    this.lastMidiEventListeners.forEach((cb) => {
+      try { cb(summary); } catch {}
+    });
+  }
 
   private bindRawInputListener(port: any) {
     if (!port || port.type !== 'input' || this.boundRawInputs.has(port.id)) return;
@@ -491,6 +515,7 @@ class MidiService {
               this.activeNotes.delete(noteKey);
             }
             this.activeNotes.add(noteKey);
+            this.recordLastMidiEvent('RawWebMIDI', deviceId, 'noteon', channel, note, velocity);
             this.dispatchNoteOn(note, velocity, deviceId, channel);
           }
         } else if (status === 0x80) {
