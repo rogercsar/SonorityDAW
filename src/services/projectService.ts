@@ -479,9 +479,12 @@ export async function saveProject(project: ProjectData): Promise<{ success: bool
       }
     }
 
-    // No Desktop, salva diretamente em arquivo nativo (project.json) sem duplicar todo o projeto no localStorage
+    // No Desktop, salva diretamente em arquivo nativo (project.json) e atualiza cache local de forma segura
     if (isDesktop) {
       await saveDesktopDocument(project.id, 'project.json', serializeProject(project));
+      try {
+        storeLocalProject(project);
+      } catch {}
       return { success: true, localOnly: true };
     }
 
@@ -683,11 +686,13 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
             updatedAt: p.updatedAt || row.updated_at || new Date().toISOString(),
           };
           const localProject = localProjectsById.get(remoteProject.id);
-          remoteProjects.push(
-            localProject && remoteProject.tracks.length === 0 && localProject.tracks.length > 0
-              ? { ...localProject, ...remoteProject, tracks: localProject.tracks }
-              : remoteProject
+          const localTime = localProject ? Date.parse(localProject.updatedAt || '') : 0;
+          const remoteTime = Date.parse(remoteProject.updatedAt || '');
+          const preferLocal = Boolean(
+            localProject &&
+            (localTime >= remoteTime || (remoteProject.tracks.length === 0 && localProject.tracks.length > 0))
           );
+          remoteProjects.push(preferLocal ? localProject! : remoteProject);
         }
 
         const remoteIds = new Set(remoteProjects.map((project) => project.id));
@@ -731,16 +736,22 @@ export async function loadUserProjects(): Promise<ProjectData[]> {
 
           const local = localMap.get(row.id);
           if (local) {
-            merged.push({
-              ...local,
-              name: name || local.name,
-              bpm: row.bpm || local.bpm,
-              timeSignature: row.time_signature || local.timeSignature,
-              duration: Number(row.duration_seconds) || local.duration,
-              projectMode: row.project_mode || local.projectMode,
-              createdAt: row.created_at || local.createdAt,
-              updatedAt: row.updated_at || local.updatedAt,
-            });
+            const localTime = Date.parse(local.updatedAt || '');
+            const remoteTime = Date.parse(row.updated_at || '');
+            if (localTime >= remoteTime) {
+              merged.push(local);
+            } else {
+              merged.push({
+                ...local,
+                name: name || local.name,
+                bpm: row.bpm || local.bpm,
+                timeSignature: row.time_signature || local.timeSignature,
+                duration: Number(row.duration_seconds) || local.duration,
+                projectMode: row.project_mode || local.projectMode,
+                createdAt: row.created_at || local.createdAt,
+                updatedAt: row.updated_at || local.updatedAt,
+              });
+            }
           } else {
             merged.push({
               id: row.id,
