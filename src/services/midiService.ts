@@ -155,13 +155,10 @@ class MidiService {
         if (typeof window === 'undefined') return false;
 
         let nativeSuccess = false;
-        if (isTauriDesktop()) {
-          nativeSuccess = await this.initNativeTauriMidi();
-        }
-
-        // No Desktop Tauri, habilita também WebMidi.js / requestMIDIAccess (WinRT multi-client no Windows)
-        // para garantir que controladores como Oxygen 61 MKV funcionem sem conflito exclusivo WinMM.
         let webMidiSuccess = false;
+
+        // No Windows (WebView2), inicializa WebMidi.js / requestMIDIAccess PRIMEIRO sem abrir WinMM exclusivo no Rust,
+        // evitando que o midir bloqueie controladores multi-porta como Oxygen 61 MKV antes do WebMidi.enable().
         if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
             if (!WebMidi.enabled) {
@@ -175,17 +172,6 @@ class MidiService {
             if (WebMidi.enabled) {
               console.info('[WebMidi.js] Web MIDI API ativada com sucesso.');
               console.info('[WebMidi.js] Entradas detectadas:', WebMidi.inputs.map((i, idx) => `[${idx}] ${i.name} (id: ${i.id}, state: ${i.state})`));
-
-              // Se o WebMidi já enxergou as portas no Windows, libera os handles WinMM exclusivos do Rust
-              // e re-vincula para que dispositivos multi-porta como Oxygen 61 MKV não fiquem bloqueados.
-              if (isTauriDesktop() && WebMidi.inputs.length > 0) {
-                const tauri = (window as any).__TAURI__;
-                if (tauri?.invoke) {
-                  await tauri.invoke('release_native_midi_ports').catch(() => null);
-                  this.nativeInputs = [];
-                  this.boundInputs.clear();
-                }
-              }
 
               // Limpa ouvintes antigos para evitar acúmulo
               try {
@@ -238,6 +224,11 @@ class MidiService {
           } catch (rawErr) {
             console.warn('[Native Web MIDI] Acesso direto:', rawErr);
           }
+        }
+
+        // Fallback para subsistema nativo Rust caso WebMidi não tenha detectado entradas (ex: macOS CoreMIDI ou Linux ALSA)
+        if (isTauriDesktop() && (!webMidiSuccess || !WebMidi.enabled || WebMidi.inputs.length === 0)) {
+          nativeSuccess = await this.initNativeTauriMidi();
         }
 
         const success = nativeSuccess || webMidiSuccess;
