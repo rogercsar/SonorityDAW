@@ -234,8 +234,13 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
         return;
       }
       await companionService.setTrackVstFxEnabled(track.id, true);
+      if (track.trackRole !== 'fx-bus') {
+        companionService.setNativeInputChannel(track.inputChannel);
+        await companionService.setDirectMonitoring(true).catch(() => null);
+      }
       onUpdateTrack?.({
         ...track,
+        isMonitoring: track.trackRole !== 'fx-bus' ? true : track.isMonitoring,
         vstFxPlugin: {
           id: eff.id,
           name: eff.name,
@@ -522,13 +527,35 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
         )}
 
         {track.vstFxPlugin && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 text-[11px] text-zinc-400">
-            <Headphones className={`w-3.5 h-3.5 flex-shrink-0 ${track.isMonitoring ? 'text-emerald-400' : 'text-zinc-500'}`} />
-            <span>
-              {track.isMonitoring
-                ? 'Monitoramento ao vivo ativo — você já está ouvindo o processamento deste plugin na entrada.'
-                : 'Dica: ative o ícone de Monitor (🎧) no cabeçalho da faixa para ouvir o efeito ao vivo enquanto toca. A gravação já aplica o efeito automaticamente.'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 min-w-0">
+              <Headphones className={`w-3.5 h-3.5 flex-shrink-0 ${track.isMonitoring ? 'text-emerald-400' : 'text-zinc-500'}`} />
+              <span>
+                {track.isMonitoring
+                  ? 'Monitoramento ao vivo ativo — efeito sendo aplicado na entrada e na gravação.'
+                  : 'Ative o Monitor (🎧) para ouvir o efeito ao vivo enquanto toca. A gravação já aplica o efeito automaticamente.'}
+              </span>
+            </div>
+            {track.trackRole !== 'fx-bus' && onUpdateTrack && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextMon = !track.isMonitoring;
+                  if (nextMon) {
+                    companionService.setNativeInputChannel(track.inputChannel);
+                  }
+                  await companionService.setDirectMonitoring(nextMon).catch(() => null);
+                  onUpdateTrack({ ...track, isMonitoring: nextMon });
+                }}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer flex-shrink-0 ${
+                  track.isMonitoring
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:text-white'
+                }`}
+              >
+                {track.isMonitoring ? 'Monitor Ao Vivo: ON' : 'Ativar Monitor (🎧)'}
+              </button>
+            )}
           </div>
         )}
 

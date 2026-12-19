@@ -1593,18 +1593,8 @@ impl InputFxSlot {
                 plugin,
                 buffers,
                 block_size,
-                sample_rate,
+                sample_rate: _,
             } => {
-                if frames != *block_size && frames <= 4096 {
-                    let _ = plugin.stop_processing();
-                    if plugin.reconfigure(*sample_rate, frames).is_ok() {
-                        if let Ok(new_bufs) = plugin.create_bus_audio_buffers(frames) {
-                            *buffers = new_bufs;
-                            *block_size = frames;
-                        }
-                    }
-                    let _ = plugin.start_processing();
-                }
                 let blk = (*block_size).max(1);
                 let mut offset = 0;
                 while offset < frames {
