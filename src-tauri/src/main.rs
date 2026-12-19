@@ -262,7 +262,7 @@ fn open_track_instrument_editor(
     plugin_name: Option<String>,
 ) -> Result<(), String> {
     let title_name = plugin_name.unwrap_or_else(|| "Instrumento VST".to_string());
-    vst_window::open_native_vst_editor_window(track_id, title_name, false)
+    vst_window::open_native_vst_editor_window(track_id, title_name, false, 0)
 }
 
 #[tauri::command]
@@ -271,34 +271,38 @@ fn load_track_vst_fx(
     file_path: String,
     format: String,
     sample_rate: Option<f32>,
+    slot_index: Option<usize>,
 ) -> Result<String, String> {
     let sr = sample_rate.unwrap_or(48000.0);
+    let idx = slot_index.unwrap_or(0);
     let mut mgr = vst_host::get_global_input_fx_manager()
         .lock()
         .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.load_fx(&track_id, &file_path, &format, sr)
+    mgr.load_fx(&track_id, idx, &file_path, &format, sr)
 }
 
 #[tauri::command]
-fn unload_track_vst_fx(track_id: String) -> Result<(), String> {
+fn unload_track_vst_fx(track_id: String, slot_index: Option<usize>) -> Result<(), String> {
     let mut mgr = vst_host::get_global_input_fx_manager()
         .lock()
         .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.unload_fx(&track_id);
+    mgr.unload_fx(&track_id, slot_index);
     Ok(())
 }
 
 #[tauri::command]
-fn set_track_vst_fx_enabled(track_id: String, enabled: bool) {
+fn set_track_vst_fx_enabled(track_id: String, enabled: bool, slot_index: Option<usize>) {
+    let idx = slot_index.unwrap_or(0);
     if let Ok(mut mgr) = vst_host::get_global_input_fx_manager().lock() {
-        mgr.set_enabled(&track_id, enabled);
+        mgr.set_enabled(&track_id, idx, enabled);
     }
 }
 
 #[tauri::command]
-fn set_track_vst_fx_param(track_id: String, index: i32, value: f32) {
+fn set_track_vst_fx_param(track_id: String, index: i32, value: f32, slot_index: Option<usize>) {
+    let idx = slot_index.unwrap_or(0);
     if let Ok(mut mgr) = vst_host::get_global_input_fx_manager().try_lock() {
-        mgr.set_parameter(&track_id, index, value);
+        mgr.set_parameter(&track_id, idx, index, value);
     }
 }
 
@@ -306,17 +310,35 @@ fn set_track_vst_fx_param(track_id: String, index: i32, value: f32) {
 fn open_track_vst_fx_editor(
     track_id: String,
     plugin_name: Option<String>,
+    slot_index: Option<usize>,
 ) -> Result<(), String> {
     let title_name = plugin_name.unwrap_or_else(|| "Efeito VST".to_string());
-    vst_window::open_native_vst_editor_window(track_id, title_name, true)
+    let idx = slot_index.unwrap_or(0);
+    vst_window::open_native_vst_editor_window(track_id, title_name, true, idx)
 }
 
 #[tauri::command]
-fn process_wav_with_track_vst_fx(track_id: String, wav_path: String) -> Result<String, String> {
-    let mut mgr = vst_host::get_global_input_fx_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.process_wav_file(&track_id, &wav_path)
+async fn process_wav_with_track_vst_fx(track_id: String, wav_path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut mgr = vst_host::get_global_input_fx_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+        mgr.process_wav_file(&track_id, &wav_path)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de renderização FX: {}", e))?
+}
+
+#[tauri::command]
+fn set_active_monitoring_tracks(track_ids: Vec<String>) {
+    if let Ok(mut mgr) = vst_host::get_global_input_fx_manager().try_lock() {
+        mgr.set_active_monitoring_tracks(track_ids);
+    }
+}
+
+#[tauri::command]
+fn get_native_input_pitch() -> native_audio::NativeTunerResult {
+    native_audio::detect_input_pitch()
 }
 
 #[tauri::command]
@@ -336,19 +358,21 @@ fn set_track_instrument_state(track_id: String, state_b64: String) -> Result<(),
 }
 
 #[tauri::command]
-fn get_track_vst_fx_state(track_id: String) -> Result<String, String> {
+fn get_track_vst_fx_state(track_id: String, slot_index: Option<usize>) -> Result<String, String> {
+    let idx = slot_index.unwrap_or(0);
     let mut mgr = vst_host::get_global_input_fx_manager()
         .lock()
         .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.get_state_base64(&track_id)
+    mgr.get_state_base64(&track_id, idx)
 }
 
 #[tauri::command]
-fn set_track_vst_fx_state(track_id: String, state_b64: String) -> Result<(), String> {
+fn set_track_vst_fx_state(track_id: String, state_b64: String, slot_index: Option<usize>) -> Result<(), String> {
+    let idx = slot_index.unwrap_or(0);
     let mut mgr = vst_host::get_global_input_fx_manager()
         .lock()
         .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.set_state_base64(&track_id, &state_b64)
+    mgr.set_state_base64(&track_id, idx, &state_b64)
 }
 
 #[tauri::command]
@@ -552,6 +576,8 @@ async fn main() {
             set_track_vst_fx_param,
             open_track_vst_fx_editor,
             process_wav_with_track_vst_fx,
+            set_active_monitoring_tracks,
+            get_native_input_pitch,
             get_track_instrument_state,
             set_track_instrument_state,
             get_track_vst_fx_state,

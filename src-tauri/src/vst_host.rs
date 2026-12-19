@@ -1685,19 +1685,39 @@ impl InputFxSlot {
 }
 
 pub struct InputFxManager {
-    pub slots: HashMap<String, InputFxSlot>,
+    pub chains: HashMap<String, Vec<InputFxSlot>>,
+    pub active_monitoring_tracks: std::collections::HashSet<String>,
 }
 
 impl InputFxManager {
     pub fn new() -> Self {
         Self {
-            slots: HashMap::new(),
+            chains: HashMap::new(),
+            active_monitoring_tracks: std::collections::HashSet::new(),
         }
+    }
+
+    pub fn set_active_monitoring_tracks(&mut self, track_ids: Vec<String>) {
+        self.active_monitoring_tracks = track_ids.into_iter().collect();
+    }
+
+    fn set_slot(&mut self, track_id: &str, slot_index: usize, slot: InputFxSlot) {
+        let chain = self.chains.entry(track_id.to_string()).or_default();
+        if slot_index < chain.len() {
+            chain[slot_index] = slot;
+        } else {
+            chain.push(slot);
+        }
+    }
+
+    fn get_slot_mut(&mut self, track_id: &str, slot_index: usize) -> Option<&mut InputFxSlot> {
+        self.chains.get_mut(track_id).and_then(|c| c.get_mut(slot_index))
     }
 
     fn load_vst3_fx(
         &mut self,
         track_id: &str,
+        slot_index: usize,
         path: &Path,
         sample_rate: f32,
     ) -> Result<String, String> {
@@ -1750,8 +1770,9 @@ impl InputFxManager {
             Ok(Err(e)) => return Err(e),
             Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
         };
-        self.slots.insert(
-            track_id.to_string(),
+        self.set_slot(
+            track_id,
+            slot_index,
             InputFxSlot {
                 backend: InputFxBackend::Vst3 {
                     plugin,
@@ -1769,6 +1790,7 @@ impl InputFxManager {
     pub fn load_fx(
         &mut self,
         track_id: &str,
+        slot_index: usize,
         file_path: &str,
         format: &str,
         sample_rate: f32,
@@ -1782,7 +1804,7 @@ impl InputFxManager {
         let ext_lower = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
         if fmt_lower == "vst3" || ext_lower == "vst3" {
-            return self.load_vst3_fx(track_id, path, sample_rate);
+            return self.load_vst3_fx(track_id, slot_index, path, sample_rate);
         }
 
         if path.is_file() {
@@ -1822,7 +1844,7 @@ impl InputFxManager {
                     for cand in vst3_candidates {
                         let cand_path = Path::new(&cand);
                         if cand_path.exists() {
-                            if let Ok(name) = self.load_vst3_fx(track_id, cand_path, sample_rate) {
+                            if let Ok(name) = self.load_vst3_fx(track_id, slot_index, cand_path, sample_rate) {
                                 return Ok(name);
                             }
                         }
@@ -1854,8 +1876,9 @@ impl InputFxManager {
             pending_midi: Vec::new(),
             event_buffer: SendEventBuffer::default(),
         };
-        self.slots.insert(
-            track_id.to_string(),
+        self.set_slot(
+            track_id,
+            slot_index,
             InputFxSlot {
                 backend: InputFxBackend::Vst2(vst_session),
                 enabled: true,
@@ -1865,18 +1888,32 @@ impl InputFxManager {
         Ok(name)
     }
 
-    pub fn unload_fx(&mut self, track_id: &str) {
-        self.slots.remove(track_id);
+    pub fn unload_fx(&mut self, track_id: &str, slot_index: Option<usize>) {
+        match slot_index {
+            Some(idx) => {
+                if let Some(chain) = self.chains.get_mut(track_id) {
+                    if idx < chain.len() {
+                        chain.remove(idx);
+                    }
+                    if chain.is_empty() {
+                        self.chains.remove(track_id);
+                    }
+                }
+            }
+            None => {
+                self.chains.remove(track_id);
+            }
+        }
     }
 
-    pub fn set_enabled(&mut self, track_id: &str, enabled: bool) {
-        if let Some(slot) = self.slots.get_mut(track_id) {
+    pub fn set_enabled(&mut self, track_id: &str, slot_index: usize, enabled: bool) {
+        if let Some(slot) = self.get_slot_mut(track_id, slot_index) {
             slot.enabled = enabled;
         }
     }
 
-    pub fn set_parameter(&mut self, track_id: &str, index: i32, value: f32) {
-        if let Some(slot) = self.slots.get_mut(track_id) {
+    pub fn set_parameter(&mut self, track_id: &str, slot_index: usize, index: i32, value: f32) {
+        if let Some(slot) = self.get_slot_mut(track_id, slot_index) {
             match &mut slot.backend {
                 InputFxBackend::Vst2(vst_sess) => {
                     let params = vst_sess.instance.get_parameter_object();
@@ -1894,11 +1931,10 @@ impl InputFxManager {
         }
     }
 
-    pub fn open_editor(&mut self, track_id: &str, hwnd: *mut std::ffi::c_void) -> Result<(i32, i32), String> {
+    pub fn open_editor(&mut self, track_id: &str, slot_index: usize, hwnd: *mut std::ffi::c_void) -> Result<(i32, i32), String> {
         let slot = self
-            .slots
-            .get_mut(track_id)
-            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+            .get_slot_mut(track_id, slot_index)
+            .ok_or_else(|| "Nenhum efeito VST carregado neste slot.".to_string())?;
         match &mut slot.backend {
             InputFxBackend::Vst2(vst_sess) => {
                 let mut ed = vst_sess
@@ -1925,8 +1961,8 @@ impl InputFxManager {
         }
     }
 
-    pub fn close_editor(&mut self, track_id: &str) {
-        if let Some(slot) = self.slots.get_mut(track_id) {
+    pub fn close_editor(&mut self, track_id: &str, slot_index: usize) {
+        if let Some(slot) = self.get_slot_mut(track_id, slot_index) {
             match &mut slot.backend {
                 InputFxBackend::Vst2(vst_sess) => {
                     if let Some(mut ed) = vst_sess.instance.get_editor() {
@@ -1940,8 +1976,8 @@ impl InputFxManager {
         }
     }
 
-    pub fn idle_editor(&mut self, track_id: &str) {
-        if let Some(slot) = self.slots.get_mut(track_id) {
+    pub fn idle_editor(&mut self, track_id: &str, slot_index: usize) {
+        if let Some(slot) = self.get_slot_mut(track_id, slot_index) {
             match &mut slot.backend {
                 InputFxBackend::Vst2(vst_sess) => {
                     if let Some(mut ed) = vst_sess.instance.get_editor() {
@@ -1956,19 +1992,29 @@ impl InputFxManager {
     }
 
     pub fn process_stereo_all(&mut self, buf_l: &mut [f32], buf_r: &mut [f32]) {
-        for slot in self.slots.values_mut() {
-            if slot.enabled {
-                slot.process_stereo(buf_l, buf_r);
+        let has_active_filter = !self.active_monitoring_tracks.is_empty();
+        for (track_id, chain) in self.chains.iter_mut() {
+            if has_active_filter && !self.active_monitoring_tracks.contains(track_id) {
+                continue;
+            }
+            for slot in chain.iter_mut() {
+                if slot.enabled {
+                    slot.process_stereo(buf_l, buf_r);
+                }
             }
         }
     }
 
     pub fn process_wav_file(&mut self, track_id: &str, wav_path: &str) -> Result<String, String> {
         use std::io::Write;
-        let slot = match self.slots.get_mut(track_id) {
-            Some(s) if s.enabled => s,
-            _ => return Ok(wav_path.to_string()),
-        };
+        let has_enabled = self
+            .chains
+            .get(track_id)
+            .map(|chain| chain.iter().any(|s| s.enabled))
+            .unwrap_or(false);
+        if !has_enabled {
+            return Ok(wav_path.to_string());
+        }
 
         let bytes = std::fs::read(wav_path).map_err(|e| format!("Erro ao ler WAV: {}", e))?;
         if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -2035,12 +2081,20 @@ impl InputFxManager {
             return Ok(wav_path.to_string());
         }
 
+        let chain = match self.chains.get_mut(track_id) {
+            Some(c) => c,
+            None => return Ok(wav_path.to_string()),
+        };
         let total = left.len();
         let blk = 256usize;
         let mut offset = 0usize;
         while offset < total {
             let end = (offset + blk).min(total);
-            slot.process_stereo(&mut left[offset..end], &mut right[offset..end]);
+            for slot in chain.iter_mut() {
+                if slot.enabled {
+                    slot.process_stereo(&mut left[offset..end], &mut right[offset..end]);
+                }
+            }
             offset = end;
         }
 
@@ -2077,11 +2131,10 @@ impl InputFxManager {
         Ok(out_path)
     }
 
-    pub fn get_state_base64(&mut self, track_id: &str) -> Result<String, String> {
+    pub fn get_state_base64(&mut self, track_id: &str, slot_index: usize) -> Result<String, String> {
         let slot = self
-            .slots
-            .get_mut(track_id)
-            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+            .get_slot_mut(track_id, slot_index)
+            .ok_or_else(|| "Nenhum efeito VST carregado neste slot.".to_string())?;
         match &mut slot.backend {
             InputFxBackend::Vst2(vst_sess) => {
                 let bytes = extract_vst_chunk(&mut vst_sess.instance)
@@ -2097,15 +2150,14 @@ impl InputFxManager {
         }
     }
 
-    pub fn set_state_base64(&mut self, track_id: &str, state_b64: &str) -> Result<(), String> {
+    pub fn set_state_base64(&mut self, track_id: &str, slot_index: usize, state_b64: &str) -> Result<(), String> {
         if state_b64.trim().is_empty() {
             return Ok(());
         }
         let bytes = base64_decode(state_b64)?;
         let slot = self
-            .slots
-            .get_mut(track_id)
-            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+            .get_slot_mut(track_id, slot_index)
+            .ok_or_else(|| "Nenhum efeito VST carregado neste slot.".to_string())?;
         match &mut slot.backend {
             InputFxBackend::Vst2(vst_sess) => apply_vst_chunk(&mut vst_sess.instance, &bytes),
             InputFxBackend::Vst3 { plugin, .. } => plugin
@@ -2115,7 +2167,8 @@ impl InputFxManager {
     }
 
     pub fn retain_tracks(&mut self, active_track_ids: &[String]) {
-        self.slots.retain(|id, _| active_track_ids.iter().any(|a| a == id));
+        self.chains.retain(|id, _| active_track_ids.iter().any(|a| a == id));
+        self.active_monitoring_tracks.retain(|id| active_track_ids.iter().any(|a| a == id));
     }
 }
 

@@ -24,6 +24,7 @@ export interface AudioTrack {
   fxSends?: { targetTrackId: string; amount: number }[]; // Envios deste canal para Canais de Efeitos
   instrumentPlugin?: TrackInstrumentPlugin; // Instrumento virtual (VST2 / SoundFont .sf2) carregado no canal
   vstFxPlugin?: TrackInstrumentPlugin; // Efeito VST2/VST3 inserido no canal de entrada de áudio (ex: AmpliTube 4)
+  vstFxChain?: TrackInstrumentPlugin[]; // Cadeia com múltiplos efeitos VST2/VST3 em série
   plugins: TrackPlugins;
 }
 
@@ -35,6 +36,15 @@ export interface TrackInstrumentPlugin {
   enabled: boolean;
   parameters?: Record<number, number>;
   stateBase64?: string;
+}
+
+export interface MidiNoteEvent {
+  id: string;
+  note: number;
+  velocity: number;
+  startTime: number; // relative to clip start in seconds
+  duration: number;
+  channel?: number;
 }
 
 export interface AudioClip {
@@ -51,6 +61,8 @@ export interface AudioClip {
   fadeOut?: number; // Fade Out duration in seconds
   playbackRate?: number; // Taxa de reprodução (0.5 a 2.0, padrão 1.0)
   detune?: number; // Afinação em cents (-1200 a +1200, padrão 0)
+  isMidi?: boolean;
+  midiNotes?: MidiNoteEvent[];
 }
 
 export interface TrackPlugins {
@@ -299,6 +311,12 @@ export interface AudioDeviceSettings {
 
 export interface AIMixRecommendation {
   overallAssessment: string;
+  timingAdjustments?: {
+    trackId: string;
+    trackName: string;
+    offsetSeconds: number;
+    reason: string;
+  }[];
   trackSuggestions: {
     trackId: string;
     trackName: string;

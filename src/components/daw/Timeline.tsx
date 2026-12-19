@@ -39,7 +39,8 @@ import {
   Layers,
   Bookmark,
   Layout,
-  Film
+  Film,
+  Piano
 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
 import { videoSyncEngine } from '../../services/videoSyncEngine';
@@ -143,6 +144,9 @@ interface TimelineProps {
   onUpdateVideoTrack?: (updated: VideoTrackData | undefined) => void;
   onUpdateVideoTracks?: (updatedTracks: VideoTrackData[]) => void;
   onImportFiles?: (files: FileList | File[]) => void;
+  onOpenPianoRoll?: (track: AudioTrack, clip: AudioClip) => void;
+  midiOverdub?: boolean;
+  onToggleMidiOverdub?: () => void;
 }
 
 // ── Metronome Icon ─────────────────────────────────────────────────────────────
@@ -236,6 +240,9 @@ export const Timeline: React.FC<TimelineProps> = ({
   onUpdateVideoTrack,
   onUpdateVideoTracks,
   onImportFiles,
+  onOpenPianoRoll,
+  midiOverdub = false,
+  onToggleMidiOverdub,
 }) => {
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
@@ -3424,18 +3431,41 @@ export const Timeline: React.FC<TimelineProps> = ({
 
                     {/* Audio Upload Drop/Click Overlay if track has no clips */}
                     {track.clips.length === 0 && !(isRecording && track.isArmed) && (
-                      <button
-                        onClick={() => triggerAudioUpload(track.id)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleOpenContextMenu(e, track);
-                        }}
-                        className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
-                      >
-                        <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
-                        <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
-                      </button>
+                      (track.trackRole === 'instrument' || Boolean(track.instrumentPlugin)) && onOpenPianoRoll ? (
+                        <button
+                          onClick={() => {
+                            const newClip: AudioClip = {
+                              id: `midi-${Date.now()}`,
+                              trackId: track.id,
+                              name: `${track.name} MIDI`,
+                              startTime: 0,
+                              duration: (60 / Math.max(20, bpm || 120)) * 4 * 2,
+                              offset: 0,
+                              isMidi: true,
+                              midiNotes: [],
+                            };
+                            onUpdateTrack({ ...track, clips: [newClip] });
+                            onOpenPianoRoll(track, newClip);
+                          }}
+                          className="absolute inset-3 border-2 border-dashed border-indigo-500/30 hover:border-indigo-500/60 rounded-xl flex items-center justify-center gap-2 text-xs text-indigo-300 hover:text-white transition-all bg-indigo-950/15 group cursor-pointer"
+                        >
+                          <Piano className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
+                          <span>Clique para criar padrão MIDI (Piano Roll / Drum Map)</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => triggerAudioUpload(track.id)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenContextMenu(e, track);
+                          }}
+                          className="absolute inset-3 border-2 border-dashed border-zinc-800 hover:border-zinc-700 rounded-xl flex items-center justify-center gap-2 text-xs text-zinc-500 hover:text-zinc-300 transition-all bg-zinc-900/30 group"
+                        >
+                          <Upload className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
+                          <span>Clique para carregar áudio (.wav, .mp3) ou clique com botão direito para ferramentas</span>
+                        </button>
+                      )
                     )}
 
                     {/* Audio Clips */}
@@ -3443,12 +3473,19 @@ export const Timeline: React.FC<TimelineProps> = ({
                       const clipLeft = clip.startTime * pixelsPerSecond;
                       const clipWidth = Math.max(36, clip.duration * pixelsPerSecond);
                       const isClipSelected = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
+                      const isMidiClip = Boolean(clip.isMidi || track.trackRole === 'instrument' || track.instrumentPlugin);
 
                       return (
                         <div
                           key={clip.id}
                           data-clip-id={clip.id}
                           onMouseDown={(e) => handleClipMouseDown(e, clip, track.id)}
+                          onDoubleClick={(e) => {
+                            if (isMidiClip && onOpenPianoRoll) {
+                              e.stopPropagation();
+                              onOpenPianoRoll(track, clip);
+                            }
+                          }}
                           onContextMenu={(e) => {
                             if (hasDraggedMarqueeRef.current) {
                               e.preventDefault();

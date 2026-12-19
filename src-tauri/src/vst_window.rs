@@ -23,6 +23,7 @@ mod win32_impl {
     struct EditorWindowState {
         track_id: String,
         is_fx: bool,
+        slot_index: usize,
     }
 
     fn open_windows() -> &'static Mutex<HashMap<String, isize>> {
@@ -30,9 +31,9 @@ mod win32_impl {
         MAP.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    fn make_window_key(track_id: &str, is_fx: bool) -> String {
+    fn make_window_key(track_id: &str, is_fx: bool, slot_index: usize) -> String {
         if is_fx {
-            format!("fx:{}", track_id)
+            format!("fx:{}:{}", track_id, slot_index)
         } else {
             format!("inst:{}", track_id)
         }
@@ -55,7 +56,7 @@ mod win32_impl {
                     let state = &*ptr_raw;
                     if state.is_fx {
                         if let Ok(mut mgr) = get_global_input_fx_manager().try_lock() {
-                            mgr.idle_editor(&state.track_id);
+                            mgr.idle_editor(&state.track_id, state.slot_index);
                         }
                     } else if let Ok(mut mgr) = get_global_instrument_manager().try_lock() {
                         mgr.idle_editor(&state.track_id);
@@ -70,7 +71,7 @@ mod win32_impl {
                     let state = &*ptr_raw;
                     if state.is_fx {
                         if let Ok(mut mgr) = get_global_input_fx_manager().lock() {
-                            mgr.close_editor(&state.track_id);
+                            mgr.close_editor(&state.track_id, state.slot_index);
                         }
                     } else if let Ok(mut mgr) = get_global_instrument_manager().lock() {
                         mgr.close_editor(&state.track_id);
@@ -96,8 +97,9 @@ mod win32_impl {
         track_id: String,
         plugin_name: String,
         is_fx: bool,
+        slot_index: usize,
     ) -> Result<(), String> {
-        let win_key = make_window_key(&track_id, is_fx);
+        let win_key = make_window_key(&track_id, is_fx, slot_index);
         // Se já houver janela aberta para esta faixa, traz para frente
         if let Ok(map) = open_windows().lock() {
             if let Some(&existing_hwnd) = map.get(&win_key) {
@@ -162,12 +164,13 @@ mod win32_impl {
             let state_box = Box::into_raw(Box::new(EditorWindowState {
                 track_id: track_id.clone(),
                 is_fx,
+                slot_index,
             }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_box as isize);
 
             let open_res = if is_fx {
                 match get_global_input_fx_manager().lock() {
-                    Ok(mut mgr) => mgr.open_editor(&track_id, hwnd as *mut std::ffi::c_void),
+                    Ok(mut mgr) => mgr.open_editor(&track_id, slot_index, hwnd as *mut std::ffi::c_void),
                     Err(_) => Err("Motor de efeitos VST ocupado.".to_string()),
                 }
             } else {
@@ -230,14 +233,15 @@ pub fn open_native_vst_editor_window(
     track_id: String,
     plugin_name: String,
     is_fx: bool,
+    slot_index: usize,
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        win32_impl::open_native_vst_editor_window(track_id, plugin_name, is_fx)
+        win32_impl::open_native_vst_editor_window(track_id, plugin_name, is_fx, slot_index)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (track_id, plugin_name, is_fx);
+        let _ = (track_id, plugin_name, is_fx, slot_index);
         Err("Janela nativa VST disponível apenas no Windows.".to_string())
     }
 }

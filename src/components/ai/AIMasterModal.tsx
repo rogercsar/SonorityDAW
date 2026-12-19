@@ -296,6 +296,7 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
   const [recommendation, setRecommendation] = useState<AIMixRecommendation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [applyTimingSync, setApplyTimingSync] = useState<boolean>(true);
   const [referenceTrack, setReferenceTrack] = useState<ReferenceTrackFeatures | null>(null);
   const refInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -337,7 +338,11 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
 
   const handleApply = () => {
     if (recommendation) {
-      onApplyRecommendations(recommendation);
+      onApplyRecommendations(
+        applyTimingSync
+          ? recommendation
+          : { ...recommendation, timingAdjustments: [] }
+      );
       onClose();
     }
   };
@@ -568,11 +573,26 @@ export const AIMasterModal: React.FC<AIMasterModalProps> = ({
         </div>
 
         {/* ── Footer ──────────────────────────────────────────────────────── */}
-        <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between flex-shrink-0">
-          <div className="text-[11px] text-zinc-500">
-            {recommendation
-              ? `${recommendation.trackSuggestions.length} canais analisados · ${bpm} BPM · Target −14 LUFS`
-              : 'Análise DSP adaptativa com detecção automática de tonalidade e BPM-sync'}
+        <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950 flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+            <span>
+              {recommendation
+                ? `${recommendation.trackSuggestions.length} canais analisados · ${bpm} BPM · Target −14 LUFS`
+                : 'Análise DSP adaptativa com detecção automática de tonalidade e BPM-sync'}
+            </span>
+            {recommendation?.timingAdjustments && recommendation.timingAdjustments.length > 0 && (
+              <label className="flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer select-none bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-md">
+                <input
+                  type="checkbox"
+                  checked={applyTimingSync}
+                  onChange={(e) => setApplyTimingSync(e.target.checked)}
+                  className="rounded border-emerald-500/50 bg-zinc-900 text-emerald-500 focus:ring-0"
+                />
+                <span>
+                  Sincronizar tempo de {recommendation.timingAdjustments.length} faixa(s) ao BPM
+                </span>
+              </label>
+            )}
           </div>
           <div className="flex items-center gap-2.5">
             <button

@@ -486,8 +486,48 @@ export async function requestAIMixAnalysis(
     },
   };
 
+  // ── 6. Análise de Sincronização de Tempo (Beat Grid / Transient Alignment) ──
+  const timingAdjustments: NonNullable<AIMixRecommendation['timingAdjustments']> = [];
+  const sixteenthSec = (60 / Math.max(20, Math.min(300, bpm))) / 4;
+  for (const track of tracks) {
+    if (track.trackRole === 'fx-bus' || !track.clips || track.clips.length === 0) continue;
+    const firstClip = track.clips.find((c) => c.audioBuffer && c.audioBuffer.length > 0);
+    if (!firstClip?.audioBuffer) continue;
+    const buf = firstClip.audioBuffer;
+    const ch0 = buf.getChannelData(0);
+    const maxScan = Math.min(ch0.length, Math.floor(buf.sampleRate * 0.35));
+    let peak = 0;
+    for (let i = 0; i < maxScan; i++) {
+      const a = Math.abs(ch0[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak < 0.02) continue;
+    const threshold = peak * 0.28;
+    let onsetSample = 0;
+    for (let i = 0; i < maxScan; i++) {
+      if (Math.abs(ch0[i]) >= threshold) {
+        onsetSample = i;
+        break;
+      }
+    }
+    const onsetSec = onsetSample / buf.sampleRate;
+    const attackPos = firstClip.startTime + onsetSec;
+    const nearestGrid = Math.round(attackPos / sixteenthSec) * sixteenthSec;
+    const delta = nearestGrid - attackPos;
+    if (Math.abs(delta) >= 0.008 && Math.abs(delta) <= 0.12) {
+      const ms = Math.round(delta * 1000);
+      timingAdjustments.push({
+        trackId: track.id,
+        trackName: track.name,
+        offsetSeconds: Number(delta.toFixed(4)),
+        reason: `Alinhamento de ataque ao grid de ${bpm} BPM (${ms > 0 ? `+${ms}` : ms} ms)`,
+      });
+    }
+  }
+
   return {
-    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}.${referenceFeatures ? ` Reference Matching ativo com "${referenceFeatures.name}" (Alvo: ${targetLufs} LUFS).` : ''} Plugins internos${externalVsts.length > 0 ? ` + ${externalVsts.length} VST(s) externo(s)` : ''} consultados.`,
+    overallAssessment: `Análise DSP concluída para ${tracks.length} canais a ${bpm} BPM. RMS: ${audioFeatures.rmsDb.toFixed(1)} dBFS • Peak: ${audioFeatures.peakDb.toFixed(1)} dBFS. Tom detectado: ${detectedKey} ${detectedScale}.${timingAdjustments.length > 0 ? ` ${timingAdjustments.length} faixa(s) com ajuste de sincronia de tempo sugerido.` : ''}${referenceFeatures ? ` Reference Matching ativo com "${referenceFeatures.name}" (Alvo: ${targetLufs} LUFS).` : ''} Plugins internos${externalVsts.length > 0 ? ` + ${externalVsts.length} VST(s) externo(s)` : ''} consultados.`,
+    timingAdjustments,
     trackSuggestions,
     masterSuggestions: {
       targetLufs,

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
-import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, VideoTrackData, ProjectLayoutSettings } from './types/daw';
+import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, AIMixRecommendation, VSProject, VideoTrackData, ProjectLayoutSettings, MidiNoteEvent } from './types/daw';
 import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from './utils/pluginDefaults';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
@@ -23,6 +23,7 @@ const Timeline = lazy(() => import('./components/daw/Timeline').then((module) =>
 const Mixer = lazy(() => import('./components/daw/Mixer').then((module) => ({ default: module.Mixer })));
 const PluginRack = lazy(() => import('./components/plugins/PluginRack').then((module) => ({ default: module.PluginRack })));
 const AIMasterModal = lazy(() => import('./components/ai/AIMasterModal').then((module) => ({ default: module.AIMasterModal })));
+const MidiPianoRollModal = lazy(() => import('./components/modals/MidiPianoRollModal').then((module) => ({ default: module.MidiPianoRollModal })));
 const ExportModal = lazy(() => import('./components/export/ExportModal').then((module) => ({ default: module.ExportModal })));
 const AudioSettingsModal = lazy(() => import('./components/settings/AudioSettingsModal').then((module) => ({ default: module.AudioSettingsModal })));
 const MedusaRouterModal = lazy(() => import('./components/daw/MedusaRouterModal').then((module) => ({ default: module.MedusaRouterModal })));
@@ -405,12 +406,15 @@ export function App() {
 
   // Mantém o Direct Monitoring ASIO estritamente sincronizado com o botão de Monitor e Solo das faixas
   const anySoloedTrack = project.tracks.some((t) => Boolean(t.isSoloed));
-  const anyTrackMonitoring = project.tracks.some((t) =>
-    (anySoloedTrack ? Boolean(t.isSoloed) : !Boolean(t.isMuted)) && Boolean(t.isMonitoring)
-  );
+  const monitoringTrackIds = project.tracks
+    .filter((t) => (anySoloedTrack ? Boolean(t.isSoloed) : !Boolean(t.isMuted)) && Boolean(t.isMonitoring))
+    .map((t) => t.id);
+  const monitoringTrackKey = monitoringTrackIds.join(',');
+  const anyTrackMonitoring = monitoringTrackIds.length > 0;
   useEffect(() => {
     companionService.setDirectMonitoring(anyTrackMonitoring).catch(() => null);
-  }, [anyTrackMonitoring]);
+    companionService.setActiveMonitoringTracks(monitoringTrackKey ? monitoringTrackKey.split(',') : []).catch(() => null);
+  }, [anyTrackMonitoring, monitoringTrackKey]);
   const [asyncStatus, setAsyncStatus] = useState<{ kind: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [isImportingMedia, setIsImportingMedia] = useState(false);
@@ -546,17 +550,22 @@ export function App() {
             };
           }
         }
-        if (t.vstFxPlugin?.filePath) {
-          const fxState = await companionService.getTrackVstFxState(t.id);
-          if (fxState) {
-            updated = {
-              ...updated,
-              vstFxPlugin: {
-                ...t.vstFxPlugin,
-                stateBase64: fxState,
-              },
-            };
-          }
+        const fxChain = t.vstFxChain && t.vstFxChain.length > 0
+          ? t.vstFxChain
+          : (t.vstFxPlugin?.filePath ? [t.vstFxPlugin] : []);
+        if (fxChain.length > 0) {
+          const nextChain = await Promise.all(
+            fxChain.map(async (fx, slotIdx) => {
+              if (!fx.filePath) return fx;
+              const fxState = await companionService.getTrackVstFxState(t.id, slotIdx);
+              return fxState ? { ...fx, stateBase64: fxState } : fx;
+            })
+          );
+          updated = {
+            ...updated,
+            vstFxPlugin: nextChain[0],
+            vstFxChain: nextChain,
+          };
         }
         return updated;
       })
@@ -649,23 +658,29 @@ export function App() {
           }
         }
       }
-      if (t.vstFxPlugin?.filePath) {
+      const fxChain = t.vstFxChain && t.vstFxChain.length > 0
+        ? t.vstFxChain
+        : (t.vstFxPlugin?.filePath ? [t.vstFxPlugin] : []);
+      for (let slotIdx = 0; slotIdx < fxChain.length; slotIdx++) {
+        const fx = fxChain[slotIdx];
+        if (!fx?.filePath) continue;
         const fxRes = await companionService.loadTrackVstFx(
           t.id,
-          t.vstFxPlugin.filePath,
-          t.vstFxPlugin.format,
-          sr
+          fx.filePath,
+          fx.format,
+          sr,
+          slotIdx
         );
         if (fxRes.ok) {
-          if (t.vstFxPlugin.stateBase64) {
-            await companionService.setTrackVstFxState(t.id, t.vstFxPlugin.stateBase64);
+          if (fx.stateBase64) {
+            await companionService.setTrackVstFxState(t.id, fx.stateBase64, slotIdx);
           }
-          await companionService.setTrackVstFxEnabled(t.id, Boolean(t.vstFxPlugin.enabled));
-          if (!t.vstFxPlugin.stateBase64 && t.vstFxPlugin.parameters) {
-            Object.entries(t.vstFxPlugin.parameters).forEach(([idxStr, val]) => {
+          await companionService.setTrackVstFxEnabled(t.id, Boolean(fx.enabled), slotIdx);
+          if (!fx.stateBase64 && fx.parameters) {
+            Object.entries(fx.parameters).forEach(([idxStr, val]) => {
               const idx = Number(idxStr);
               if (!Number.isNaN(idx) && typeof val === 'number') {
-                companionService.setTrackVstFxParam(t.id, idx, val);
+                companionService.setTrackVstFxParam(t.id, idx, val, slotIdx);
               }
             });
           }
@@ -942,6 +957,11 @@ export function App() {
 
   // ─── Modals ───────────────────────────────────────────────────────────────────
   const [isAIMasterOpen, setIsAIMasterOpen] = useState(false);
+  const [pianoRollTarget, setPianoRollTarget] = useState<{ trackId: string; clipId: string } | null>(null);
+  const [midiOverdub, setMidiOverdub] = useState<boolean>(true);
+  const recordedMidiNotesRef = useRef<Record<string, MidiNoteEvent[]>>({});
+  const activeMidiNotesStartRef = useRef<Map<string, { startTime: number; velocity: number }>>(new Map());
+  const midiPlaybackTimersRef = useRef<number[]>([]);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMixerOpen, setIsMixerOpen] = useState<boolean>(() => project.layoutSettings?.isMixerOpen ?? true);
@@ -1065,12 +1085,17 @@ export function App() {
       nativeTargets.forEach((track) => {
         if (track.isMuted) return;
         if (anySoloed && !track.isSoloed) return;
+        const vel = Math.max(1, Math.min(127, Math.round(velocity)));
         companionService.sendTrackMidi(
           track.id,
           0x90,
           note,
-          Math.max(1, Math.min(127, Math.round(velocity)))
+          vel
         );
+        if (isRecordingRef.current) {
+          const relTime = Math.max(0, audioEngine.getCurrentTime() - (recordingStartTimeRef.current ?? 0));
+          activeMidiNotesStartRef.current.set(`${track.id}:${note}`, { startTime: relTime, velocity: vel });
+        }
       });
 
       const targetTracks = getTargetTracksForMidiEvent(deviceId);
@@ -1094,6 +1119,24 @@ export function App() {
       const nativeTargets = getTargetNativeInstrumentTracks(deviceId);
       nativeTargets.forEach((track) => {
         companionService.sendTrackMidi(track.id, 0x80, note, 0);
+        if (isRecordingRef.current) {
+          const key = `${track.id}:${note}`;
+          const active = activeMidiNotesStartRef.current.get(key);
+          if (active) {
+            activeMidiNotesStartRef.current.delete(key);
+            const relEnd = Math.max(active.startTime + 0.05, audioEngine.getCurrentTime() - (recordingStartTimeRef.current ?? 0));
+            const list = recordedMidiNotesRef.current[track.id] || [];
+            list.push({
+              id: `mn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              note,
+              velocity: active.velocity,
+              startTime: Number(active.startTime.toFixed(4)),
+              duration: Number((relEnd - active.startTime).toFixed(4)),
+              channel: 1,
+            });
+            recordedMidiNotesRef.current[track.id] = list;
+          }
+        }
       });
 
       const targetTracks = getTargetTracksForMidiEvent(deviceId);
@@ -1484,7 +1527,8 @@ export function App() {
               ? trackObj.inputChannel
               : 0;
             let wavPath = desktopNativeWavs.wavPaths[chIdx] || desktopNativeWavs.wavPaths.find(Boolean) || '';
-            if (wavPath && trackObj?.vstFxPlugin?.enabled) {
+            const hasEnabledFx = (trackObj?.vstFxChain?.some((s) => s.enabled) ?? false) || Boolean(trackObj?.vstFxPlugin?.enabled);
+            if (wavPath && hasEnabledFx) {
               wavPath = await companionService.processWavWithTrackVstFx(trackId, wavPath);
             }
             if (wavPath) {
@@ -1526,16 +1570,21 @@ export function App() {
             : undefined;
           const takeIndex = ((trackObj?.takes?.length || 0) + 1).toString().padStart(2, '0');
           const clipTitle = `audio_take_${takeIndex}_${timeTag}.wav`;
+          const capturedMidiNotes = recordedMidiNotesRef.current[trackId] || [];
+          delete recordedMidiNotesRef.current[trackId];
+          const isInstTrack = Boolean(trackObj && (trackObj.trackRole === 'instrument' || trackObj.instrumentPlugin?.enabled));
           clipsByTrack.set(trackId, {
             id: clipId,
             trackId,
-            name: clipTitle.toLowerCase(),
+            name: isInstTrack ? `midi_take_${takeIndex}_${timeTag}` : clipTitle.toLowerCase(),
             startTime: recStart,
             duration: trackBuffer.duration,
             offset: 0,
             audioBuffer: trackBuffer,
             audioUrl: audioUrl || undefined,
             peaks,
+            isMidi: isInstTrack,
+            midiNotes: isInstTrack ? capturedMidiNotes : undefined,
           });
         }
 
@@ -1548,6 +1597,27 @@ export function App() {
             const overlappingClips = track.clips.filter((clip) =>
               clip.startTime < recEnd && clip.startTime + clip.duration > recStart
             );
+            // Overdub MIDI: mescla as novas notas com o clipe MIDI existente na mesma faixa
+            if (midiOverdub && newClip.isMidi && overlappingClips.length > 0) {
+              const targetClip = overlappingClips[0];
+              const existingNotes = Array.isArray(targetClip.midiNotes) ? targetClip.midiNotes : [];
+              const offsetDiff = newClip.startTime - targetClip.startTime;
+              const shiftedNewNotes = (newClip.midiNotes || []).map((n) => ({
+                ...n,
+                startTime: Math.max(0, Number((n.startTime + offsetDiff).toFixed(4))),
+              }));
+              const mergedClip: AudioClip = {
+                ...targetClip,
+                isMidi: true,
+                duration: Math.max(targetClip.duration, recEnd - targetClip.startTime),
+                midiNotes: [...existingNotes, ...shiftedNewNotes],
+                // Limpa audioBuffer/audioUrl antigo para reproduzir o conjunto mesclado via MIDI em tempo real
+                audioBuffer: undefined,
+                audioUrl: undefined,
+              };
+              const updatedClips = track.clips.map((c) => (c.id === targetClip.id ? mergedClip : c));
+              return { ...track, clips: updatedClips };
+            }
             const updatedTakes = [...(track.takes || [])];
             if (overlappingClips.length > 0) updatedTakes.push(overlappingClips);
             const nonOverlapping = track.clips.filter((clip) => !overlappingClips.includes(clip));
@@ -1563,13 +1633,50 @@ export function App() {
       setRecordingStartTime(null);
       recordingStartTimeRef.current = null;
     }
-  }, [currentTime, project.tracks]);
+  }, [currentTime, project.tracks, midiOverdub]);
+
+  const clearMidiPlaybackTimers = useCallback(() => {
+    midiPlaybackTimersRef.current.forEach((id) => window.clearTimeout(id));
+    midiPlaybackTimersRef.current = [];
+  }, []);
 
   const handlePlay = useCallback(() => {
+    clearMidiPlaybackTimers();
+    const startOffset = audioEngine.getCurrentTime();
     audioEngine.play(project.tracks);
-    videoSyncEngine.onDAWPlay(audioEngine.getCurrentTime());
+    videoSyncEngine.onDAWPlay(startOffset);
     setIsPlaying(true);
-  }, [project.tracks]);
+
+    // Agenda notas MIDI de clipes editados no Piano Roll / Drum Map (ou sem áudio pré-renderizado)
+    const anySoloed = project.tracks.some((t) => t.isSoloed);
+    project.tracks.forEach((track) => {
+      if (track.isMuted) return;
+      if (anySoloed && !track.isSoloed) return;
+      if (!track.instrumentPlugin?.enabled) return;
+      (track.clips || []).forEach((clip) => {
+        if (!clip.midiNotes || clip.midiNotes.length === 0) return;
+        if (clip.audioBuffer || clip.audioUrl) return;
+        clip.midiNotes.forEach((mn) => {
+          const absOn = clip.startTime + mn.startTime;
+          const absOff = absOn + Math.max(0.05, mn.duration);
+          if (absOn >= startOffset) {
+            const delayOn = (absOn - startOffset) * 1000;
+            const delayOff = (absOff - startOffset) * 1000;
+            midiPlaybackTimersRef.current.push(
+              window.setTimeout(() => {
+                companionService.sendTrackMidi(track.id, 0x90, mn.note, mn.velocity);
+              }, delayOn)
+            );
+            midiPlaybackTimersRef.current.push(
+              window.setTimeout(() => {
+                companionService.sendTrackMidi(track.id, 0x80, mn.note, 0);
+              }, delayOff)
+            );
+          }
+        });
+      });
+    });
+  }, [project.tracks, clearMidiPlaybackTimers]);
 
   // Cancela contagem regressiva em andamento
   const cancelCountIn = useCallback(() => {
@@ -1592,6 +1699,7 @@ export function App() {
 
   const handleStop = useCallback(async () => {
     cancelCountIn();
+    clearMidiPlaybackTimers();
     videoSyncEngine.onDAWStop();
     audioEngine.stop();
     setIsPlaying(false);
@@ -1600,7 +1708,7 @@ export function App() {
     if (isRecordingRef.current) {
       void stopAndSaveRecording();
     }
-  }, [cancelCountIn, stopAndSaveRecording]);
+  }, [cancelCountIn, clearMidiPlaybackTimers, stopAndSaveRecording]);
 
   // Always stop audio when navigating away from studio
   const navigateTo = useCallback((view: AppView) => {
@@ -2456,8 +2564,17 @@ export function App() {
   // ─── AI Mix & Master ──────────────────────────────────────────────────────────
   const handleApplyAIMixRecommendations = (rec: AIMixRecommendation) => {
     const updatedTracks = project.tracks.map((track) => {
+      const timingAdj = rec.timingAdjustments?.find((a) => a.trackId === track.id);
+      const nextClips = timingAdj && timingAdj.offsetSeconds !== 0
+        ? track.clips.map((c) => ({
+            ...c,
+            startTime: Math.max(0, Number((c.startTime + timingAdj.offsetSeconds).toFixed(4))),
+          }))
+        : track.clips;
       const sug = rec.trackSuggestions.find((s) => s.trackId === track.id);
-      if (!sug) return track;
+      if (!sug) {
+        return timingAdj ? { ...track, clips: nextClips } : track;
+      }
       const gainMultiplier = Math.pow(10, sug.gainAdjustmentDb / 20);
 
       const ep = track.plugins;
@@ -2527,6 +2644,7 @@ export function App() {
         ...track,
         volume: Number(Math.min(1.5, Math.max(0, track.volume * gainMultiplier)).toFixed(2)),
         pan: sug.recommendedPan !== undefined ? sug.recommendedPan : track.pan,
+        clips: nextClips,
         plugins: newPlugins,
       };
     });
@@ -3068,6 +3186,9 @@ export function App() {
             onOpenAIMaster={() => setIsAIMasterOpen(true)}
             onOpenExport={() => setIsExportOpen(true)}
             onOpenMedusaRouter={() => setIsMedusaRouterOpen(true)}
+            onOpenPianoRoll={(track, clip) => setPianoRollTarget({ trackId: track.id, clipId: clip.id })}
+            midiOverdub={midiOverdub}
+            onToggleMidiOverdub={() => setMidiOverdub((v) => !v)}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onOpenProfile={() => navigateTo('profile')}
             onGoHome={() => navigateTo('dashboard')}
@@ -3289,6 +3410,30 @@ export function App() {
               setAiTargetTrack(null);
             }}
             onApplyRecommendations={handleApplyAIMixRecommendations}
+          />
+
+          <MidiPianoRollModal
+            isOpen={Boolean(pianoRollTarget)}
+            track={pianoRollTarget ? (project.tracks.find((t) => t.id === pianoRollTarget.trackId) || null) : null}
+            clip={pianoRollTarget ? (project.tracks.find((t) => t.id === pianoRollTarget.trackId)?.clips.find((c) => c.id === pianoRollTarget.clipId) || null) : null}
+            bpm={project.bpm}
+            onClose={() => setPianoRollTarget(null)}
+            onSaveClipNotes={(trackId, clipId, notes) => {
+              setProject((prev) => ({
+                ...prev,
+                tracks: prev.tracks.map((t) => {
+                  if (t.id !== trackId) return t;
+                  return {
+                    ...t,
+                    clips: t.clips.map((c) =>
+                      c.id === clipId
+                        ? { ...c, isMidi: true, midiNotes: notes, audioBuffer: undefined, audioUrl: undefined }
+                        : c
+                    ),
+                  };
+                }),
+              }));
+            }}
           />
 
           <ExportModal

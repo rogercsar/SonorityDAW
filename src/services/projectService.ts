@@ -290,6 +290,7 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
         fxSends: t.fxSends,
         instrumentPlugin: t.instrumentPlugin,
         vstFxPlugin: t.vstFxPlugin,
+        vstFxChain: t.vstFxChain,
         plugins: t.plugins,
         clips: (t.clips || []).map((c) => ({
           id: c.id,
@@ -300,6 +301,8 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
           audioUrl: c.audioUrl,
           fadeIn: c.fadeIn,
           fadeOut: c.fadeOut,
+          isMidi: c.isMidi,
+          midiNotes: c.midiNotes,
         })),
         takes: (t.takes || []).map((take) =>
           take.map((c) => ({

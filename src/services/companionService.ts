@@ -1088,7 +1088,8 @@ class CompanionService {
     trackId: string,
     filePath: string,
     format: string,
-    sampleRate = 48000
+    sampleRate = 48000,
+    slotIndex = 0
   ): Promise<{ ok: boolean; message?: string; error?: string }> {
     if (!this.isTauriAvailable()) {
       return { ok: false, error: 'Disponível apenas no aplicativo Desktop.' };
@@ -1099,6 +1100,7 @@ class CompanionService {
         filePath,
         format,
         sampleRate,
+        slotIndex,
       });
       return { ok: true, message: msg };
     } catch (err: any) {
@@ -1106,22 +1108,22 @@ class CompanionService {
     }
   }
 
-  async unloadTrackVstFx(trackId: string): Promise<void> {
+  async unloadTrackVstFx(trackId: string, slotIndex?: number): Promise<void> {
     if (!this.isTauriAvailable()) return;
-    await window.__TAURI__!.invoke('unload_track_vst_fx', { trackId }).catch(() => null);
+    await window.__TAURI__!.invoke('unload_track_vst_fx', { trackId, slotIndex: slotIndex ?? null }).catch(() => null);
   }
 
-  async setTrackVstFxEnabled(trackId: string, enabled: boolean): Promise<void> {
+  async setTrackVstFxEnabled(trackId: string, enabled: boolean, slotIndex = 0): Promise<void> {
     if (!this.isTauriAvailable()) return;
-    await window.__TAURI__!.invoke('set_track_vst_fx_enabled', { trackId, enabled }).catch(() => null);
+    await window.__TAURI__!.invoke('set_track_vst_fx_enabled', { trackId, enabled, slotIndex }).catch(() => null);
   }
 
-  async setTrackVstFxParam(trackId: string, index: number, value: number): Promise<void> {
+  async setTrackVstFxParam(trackId: string, index: number, value: number, slotIndex = 0): Promise<void> {
     if (!this.isTauriAvailable()) return;
-    await window.__TAURI__!.invoke('set_track_vst_fx_param', { trackId, index, value }).catch(() => null);
+    await window.__TAURI__!.invoke('set_track_vst_fx_param', { trackId, index, value, slotIndex }).catch(() => null);
   }
 
-  async openTrackVstFxEditor(trackId: string, pluginName?: string): Promise<{ ok: boolean; error?: string }> {
+  async openTrackVstFxEditor(trackId: string, pluginName?: string, slotIndex = 0): Promise<{ ok: boolean; error?: string }> {
     if (!this.isTauriAvailable()) {
       return { ok: false, error: 'Disponível apenas no aplicativo Desktop.' };
     }
@@ -1129,6 +1131,7 @@ class CompanionService {
       await window.__TAURI__!.invoke('open_track_vst_fx_editor', {
         trackId,
         pluginName: pluginName || null,
+        slotIndex,
       });
       return { ok: true };
     } catch (err: any) {
@@ -1150,6 +1153,20 @@ class CompanionService {
     }
   }
 
+  async setActiveMonitoringTracks(trackIds: string[]): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('set_active_monitoring_tracks', { trackIds }).catch(() => null);
+  }
+
+  async getNativeInputPitch(): Promise<{ freq: number; note: string; cents: number; clarity: number } | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      return await window.__TAURI__!.invoke('get_native_input_pitch');
+    } catch {
+      return null;
+    }
+  }
+
   async getTrackInstrumentState(trackId: string): Promise<string | null> {
     if (!this.isTauriAvailable()) return null;
     try {
@@ -1165,19 +1182,19 @@ class CompanionService {
     await window.__TAURI__!.invoke('set_track_instrument_state', { trackId, stateB64 }).catch(() => null);
   }
 
-  async getTrackVstFxState(trackId: string): Promise<string | null> {
+  async getTrackVstFxState(trackId: string, slotIndex = 0): Promise<string | null> {
     if (!this.isTauriAvailable()) return null;
     try {
-      const res = await window.__TAURI__!.invoke<string>('get_track_vst_fx_state', { trackId });
+      const res = await window.__TAURI__!.invoke<string>('get_track_vst_fx_state', { trackId, slotIndex });
       return res || null;
     } catch {
       return null;
     }
   }
 
-  async setTrackVstFxState(trackId: string, stateB64: string): Promise<void> {
+  async setTrackVstFxState(trackId: string, stateB64: string, slotIndex = 0): Promise<void> {
     if (!this.isTauriAvailable() || !stateB64) return;
-    await window.__TAURI__!.invoke('set_track_vst_fx_state', { trackId, stateB64 }).catch(() => null);
+    await window.__TAURI__!.invoke('set_track_vst_fx_state', { trackId, stateB64, slotIndex }).catch(() => null);
   }
 
   async syncActiveVstTracks(activeTrackIds: string[]): Promise<void> {

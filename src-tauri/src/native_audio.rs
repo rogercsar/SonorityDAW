@@ -408,6 +408,8 @@ impl NativeAudioEngine {
         f32: FromSample<T>,
     {
         let ch_usize = (in_config.channels as usize).max(1);
+        let in_sr = in_config.sample_rate.0;
+        let mut tuner_scratch: Vec<f32> = Vec::with_capacity(512);
         in_device
             .build_input_stream(
                 in_config,
@@ -419,6 +421,7 @@ impl NativeAudioEngine {
                     let is_rec = is_rec_clone.load(Ordering::Relaxed);
                     let mut rec_guard = if is_rec { rec_buffer_clone.try_lock().ok() } else { None };
                     let mut rec_ch_guard = if is_rec { rec_channels_clone.try_lock().ok() } else { None };
+                    tuner_scratch.clear();
 
                     if !direct_mon {
                         in_mon_ring.clear();
@@ -470,8 +473,20 @@ impl NativeAudioEngine {
                         if direct_mon {
                             in_mon_ring.push(s);
                         }
+                        tuner_scratch.push(s);
                         if let Some(ref mut rec) = rec_guard {
                             rec.push(s);
+                        }
+                    }
+
+                    if !tuner_scratch.is_empty() {
+                        if let Ok(mut tb) = global_tuner_buffer().try_lock() {
+                            tb.1 = in_sr;
+                            tb.0.extend_from_slice(&tuner_scratch);
+                            if tb.0.len() > 2048 {
+                                let excess = tb.0.len() - 2048;
+                                tb.0.drain(0..excess);
+                            }
                         }
                     }
 
@@ -1164,6 +1179,156 @@ impl NativeAudioEngine {
 // Singleton global protegido por Mutex
 use std::sync::OnceLock;
 static NATIVE_AUDIO_ENGINE: OnceLock<Mutex<NativeAudioEngine>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeTunerResult {
+    pub freq: f32,
+    pub note: String,
+    pub cents: f32,
+    pub clarity: f32,
+}
+
+fn global_tuner_buffer() -> &'static Mutex<(Vec<f32>, u32)> {
+    static BUF: OnceLock<Mutex<(Vec<f32>, u32)>> = OnceLock::new();
+    BUF.get_or_init(|| Mutex::new((Vec::with_capacity(2048), 48000)))
+}
+
+pub fn detect_input_pitch() -> NativeTunerResult {
+    let (samples, sr) = match global_tuner_buffer().lock() {
+        Ok(g) => (g.0.clone(), g.1.max(8000)),
+        Err(_) => {
+            return NativeTunerResult {
+                freq: 0.0,
+                note: "--".to_string(),
+                cents: 0.0,
+                clarity: 0.0,
+            }
+        }
+    };
+    if samples.len() < 1024 {
+        return NativeTunerResult {
+            freq: 0.0,
+            note: "--".to_string(),
+            cents: 0.0,
+            clarity: 0.0,
+        };
+    }
+
+    let n = samples.len();
+    let mean: f32 = samples.iter().sum::<f32>() / (n as f32);
+    let mut centered: Vec<f32> = samples.iter().map(|&x| x - mean).collect();
+    let energy: f32 = centered.iter().map(|&x| x * x).sum();
+    let rms = (energy / (n as f32)).sqrt();
+    if rms < 0.002 {
+        return NativeTunerResult {
+            freq: 0.0,
+            note: "--".to_string(),
+            cents: 0.0,
+            clarity: 0.0,
+        };
+    }
+
+    // Autocorrelation normalized (YIN-style CMNDF / NSDF) for 55 Hz - 1000 Hz
+    let min_lag = ((sr as f32) / 1000.0).floor().max(16.0) as usize;
+    let max_lag = ((sr as f32) / 55.0).ceil().min((n / 2) as f32) as usize;
+    if max_lag <= min_lag + 2 {
+        return NativeTunerResult {
+            freq: 0.0,
+            note: "--".to_string(),
+            cents: 0.0,
+            clarity: 0.0,
+        };
+    }
+
+    let mut nsdf = vec![0.0f32; max_lag + 1];
+    for lag in min_lag..=max_lag {
+        let len = n - lag;
+        let mut acf = 0.0f32;
+        let mut norm = 0.0f32;
+        for i in 0..len {
+            let a = centered[i];
+            let b = centered[i + lag];
+            acf += a * b;
+            norm += a * a + b * b;
+        }
+        nsdf[lag] = if norm > 1e-9 { (2.0 * acf) / norm } else { 0.0 };
+    }
+
+    // Find first strong peak above 0.45
+    let mut best_lag = 0usize;
+    let mut best_val = 0.0f32;
+    let mut in_pos = false;
+    let mut local_best_lag = 0usize;
+    let mut local_best_val = 0.0f32;
+    let overall_max = nsdf[min_lag..=max_lag].iter().copied().fold(0.0f32, f32::max);
+    let thresh = (overall_max * 0.85).max(0.45);
+
+    for lag in min_lag..=max_lag {
+        let v = nsdf[lag];
+        if v > 0.0 {
+            if !in_pos {
+                in_pos = true;
+                local_best_lag = lag;
+                local_best_val = v;
+            } else if v > local_best_val {
+                local_best_val = v;
+                local_best_lag = lag;
+            }
+        } else if in_pos {
+            in_pos = false;
+            if local_best_val >= thresh {
+                best_lag = local_best_lag;
+                best_val = local_best_val;
+                break;
+            }
+        }
+    }
+    if best_lag == 0 && local_best_val >= thresh {
+        best_lag = local_best_lag;
+        best_val = local_best_val;
+    }
+
+    if best_lag == 0 || best_val < 0.4 {
+        return NativeTunerResult {
+            freq: 0.0,
+            note: "--".to_string(),
+            cents: 0.0,
+            clarity: best_val.max(0.0),
+        };
+    }
+
+    // Parabolic interpolation
+    let refined_lag = if best_lag > min_lag && best_lag < max_lag {
+        let y0 = nsdf[best_lag - 1];
+        let y1 = nsdf[best_lag];
+        let y2 = nsdf[best_lag + 1];
+        let denom = 2.0 * (y0 - 2.0 * y1 + y2);
+        if denom.abs() > 1e-6 {
+            (best_lag as f32) + (y0 - y2) / denom
+        } else {
+            best_lag as f32
+        }
+    } else {
+        best_lag as f32
+    };
+
+    let freq = (sr as f32) / refined_lag.max(1.0);
+    let midi_float = 69.0 + 12.0 * (freq / 440.0).log2();
+    let midi_round = midi_float.round() as i32;
+    let cents = (midi_float - (midi_round as f32)) * 100.0;
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let note_idx = ((midi_round % 12) + 12) % 12;
+    let octave = (midi_round / 12) - 1;
+    let note = format!("{}{}", NAMES[note_idx as usize], octave);
+
+    let _ = &mut centered;
+    NativeTunerResult {
+        freq,
+        note,
+        cents,
+        clarity: best_val.clamp(0.0, 1.0),
+    }
+}
 
 pub fn get_native_audio_engine() -> &'static Mutex<NativeAudioEngine> {
     NATIVE_AUDIO_ENGINE.get_or_init(|| Mutex::new(NativeAudioEngine::new()))
