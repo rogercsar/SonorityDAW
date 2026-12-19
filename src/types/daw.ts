@@ -23,6 +23,7 @@ export interface AudioTrack {
   trackRole?: 'audio' | 'fx-bus' | 'instrument'; // 'fx-bus' = Canal de Efeitos; 'instrument' = Instrumento Virtual (VSTi / SF2)
   fxSends?: { targetTrackId: string; amount: number }[]; // Envios deste canal para Canais de Efeitos
   instrumentPlugin?: TrackInstrumentPlugin; // Instrumento virtual (VST2 / SoundFont .sf2) carregado no canal
+  vstFxPlugin?: TrackInstrumentPlugin; // Efeito VST2/VST3 inserido no canal de entrada de áudio (ex: AmpliTube 4)
   plugins: TrackPlugins;
 }
 

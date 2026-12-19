@@ -260,6 +260,8 @@ impl NativeAudioEngine {
         let mut mon_primed: bool = false;
         let mut inst_l = vec![0.0f32; 2048];
         let mut inst_r = vec![0.0f32; 2048];
+        let mut mon_l = vec![0.0f32; 2048];
+        let mut mon_r = vec![0.0f32; 2048];
         out_device
             .build_output_stream(
                 out_config,
@@ -290,16 +292,15 @@ impl NativeAudioEngine {
                         inst_mgr.render_all(il, ir);
                     }
 
-                    let mut voices_opt = voices_clone.try_lock().ok();
-
+                    if mon_l.len() < num_frames {
+                        mon_l.resize(num_frames, 0.0);
+                    }
+                    if mon_r.len() < num_frames {
+                        mon_r.resize(num_frames, 0.0);
+                    }
+                    let ml = &mut mon_l[..num_frames];
+                    let mr = &mut mon_r[..num_frames];
                     for frame_idx in 0..num_frames {
-                        let mut synth_sample = 0.0f32;
-                        if let Some(ref mut voices) = voices_opt {
-                            for voice in voices.iter_mut() {
-                                synth_sample += voice.render_sample();
-                            }
-                        }
-
                         let in_monitor = if direct_mon && mon_primed {
                             match mon_ring_clone.pop() {
                                 Some(s) => {
@@ -319,9 +320,28 @@ impl NativeAudioEngine {
                             }
                             last_mon_sample
                         };
+                        ml[frame_idx] = in_monitor;
+                        mr[frame_idx] = in_monitor;
+                    }
 
-                        let mut mixed_l = (synth_sample + il[frame_idx] + in_monitor) * master_vol;
-                        let mut mixed_r = (synth_sample + ir[frame_idx] + in_monitor) * master_vol;
+                    if direct_mon {
+                        if let Ok(mut fx_mgr) = crate::vst_host::get_global_input_fx_manager().try_lock() {
+                            fx_mgr.process_stereo_all(ml, mr);
+                        }
+                    }
+
+                    let mut voices_opt = voices_clone.try_lock().ok();
+
+                    for frame_idx in 0..num_frames {
+                        let mut synth_sample = 0.0f32;
+                        if let Some(ref mut voices) = voices_opt {
+                            for voice in voices.iter_mut() {
+                                synth_sample += voice.render_sample();
+                            }
+                        }
+
+                        let mut mixed_l = (synth_sample + il[frame_idx] + ml[frame_idx]) * master_vol;
+                        let mut mixed_r = (synth_sample + ir[frame_idx] + mr[frame_idx]) * master_vol;
 
                         if mixed_l.is_nan() || mixed_l.is_infinite() {
                             mixed_l = 0.0;

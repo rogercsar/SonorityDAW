@@ -18,11 +18,24 @@ mod win32_impl {
         WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
-    use crate::vst_host::get_global_instrument_manager;
+    use crate::vst_host::{get_global_input_fx_manager, get_global_instrument_manager};
+
+    struct EditorWindowState {
+        track_id: String,
+        is_fx: bool,
+    }
 
     fn open_windows() -> &'static Mutex<HashMap<String, isize>> {
         static MAP: OnceLock<Mutex<HashMap<String, isize>>> = OnceLock::new();
         MAP.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn make_window_key(track_id: &str, is_fx: bool) -> String {
+        if is_fx {
+            format!("fx:{}", track_id)
+        } else {
+            format!("inst:{}", track_id)
+        }
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -37,29 +50,37 @@ mod win32_impl {
     ) -> LRESULT {
         match msg {
             WM_TIMER => {
-                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut String;
+                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut EditorWindowState;
                 if !ptr_raw.is_null() {
-                    let track_id = &*ptr_raw;
-                    if let Ok(mut mgr) = get_global_instrument_manager().try_lock() {
-                        mgr.idle_editor(track_id);
+                    let state = &*ptr_raw;
+                    if state.is_fx {
+                        if let Ok(mut mgr) = get_global_input_fx_manager().try_lock() {
+                            mgr.idle_editor(&state.track_id);
+                        }
+                    } else if let Ok(mut mgr) = get_global_instrument_manager().try_lock() {
+                        mgr.idle_editor(&state.track_id);
                     }
                 }
                 0
             }
             WM_CLOSE => {
                 let _ = KillTimer(hwnd, 1);
-                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut String;
+                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut EditorWindowState;
                 if !ptr_raw.is_null() {
-                    let track_id = &*ptr_raw;
-                    if let Ok(mut mgr) = get_global_instrument_manager().lock() {
-                        mgr.close_editor(track_id);
+                    let state = &*ptr_raw;
+                    if state.is_fx {
+                        if let Ok(mut mgr) = get_global_input_fx_manager().lock() {
+                            mgr.close_editor(&state.track_id);
+                        }
+                    } else if let Ok(mut mgr) = get_global_instrument_manager().lock() {
+                        mgr.close_editor(&state.track_id);
                     }
                 }
                 DestroyWindow(hwnd);
                 0
             }
             WM_DESTROY => {
-                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut String;
+                let ptr_raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut EditorWindowState;
                 if !ptr_raw.is_null() {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                     drop(Box::from_raw(ptr_raw));
@@ -74,10 +95,12 @@ mod win32_impl {
     pub fn open_native_vst_editor_window(
         track_id: String,
         plugin_name: String,
+        is_fx: bool,
     ) -> Result<(), String> {
+        let win_key = make_window_key(&track_id, is_fx);
         // Se já houver janela aberta para esta faixa, traz para frente
         if let Ok(map) = open_windows().lock() {
-            if let Some(&existing_hwnd) = map.get(&track_id) {
+            if let Some(&existing_hwnd) = map.get(&win_key) {
                 if existing_hwnd != 0 {
                     unsafe {
                         let hwnd = existing_hwnd as HWND;
@@ -136,10 +159,18 @@ mod win32_impl {
                 return;
             }
 
-            let track_box = Box::into_raw(Box::new(track_id.clone()));
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, track_box as isize);
+            let state_box = Box::into_raw(Box::new(EditorWindowState {
+                track_id: track_id.clone(),
+                is_fx,
+            }));
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_box as isize);
 
-            let open_res = {
+            let open_res = if is_fx {
+                match get_global_input_fx_manager().lock() {
+                    Ok(mut mgr) => mgr.open_editor(&track_id, hwnd as *mut std::ffi::c_void),
+                    Err(_) => Err("Motor de efeitos VST ocupado.".to_string()),
+                }
+            } else {
                 match get_global_instrument_manager().lock() {
                     Ok(mut mgr) => mgr.open_editor(&track_id, hwnd as *mut std::ffi::c_void),
                     Err(_) => Err("Motor de instrumentos ocupado.".to_string()),
@@ -176,7 +207,7 @@ mod win32_impl {
             SetTimer(hwnd, 1, 40, None);
 
             if let Ok(mut map) = open_windows().lock() {
-                map.insert(track_id.clone(), hwnd as isize);
+                map.insert(win_key.clone(), hwnd as isize);
             }
             let _ = tx.send(Ok(()));
 
@@ -187,7 +218,7 @@ mod win32_impl {
             }
 
             if let Ok(mut map) = open_windows().lock() {
-                map.remove(&track_id);
+                map.remove(&win_key);
             }
         });
 
@@ -195,14 +226,18 @@ mod win32_impl {
     }
 }
 
-pub fn open_native_vst_editor_window(track_id: String, plugin_name: String) -> Result<(), String> {
+pub fn open_native_vst_editor_window(
+    track_id: String,
+    plugin_name: String,
+    is_fx: bool,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        win32_impl::open_native_vst_editor_window(track_id, plugin_name)
+        win32_impl::open_native_vst_editor_window(track_id, plugin_name, is_fx)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (track_id, plugin_name);
+        let _ = (track_id, plugin_name, is_fx);
         Err("Janela nativa VST disponível apenas no Windows.".to_string())
     }
 }

@@ -289,6 +289,7 @@ export function getProjectFingerprint(project: ProjectData | null | undefined): 
         trackRole: t.trackRole,
         fxSends: t.fxSends,
         instrumentPlugin: t.instrumentPlugin,
+        vstFxPlugin: t.vstFxPlugin,
         plugins: t.plugins,
         clips: (t.clips || []).map((c) => ({
           id: c.id,

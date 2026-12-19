@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AudioTrack, TrackPlugins } from '../../types/daw';
 import { UserInstrumentRecord, UiControl, isPluginEffect } from '../../types/companion';
+import { companionService } from '../../services/companionService';
 import { Knob } from '../plugins/common/Knob';
 import {
   Cpu,
@@ -8,6 +9,11 @@ import {
   ChevronDown,
   Bookmark,
   Piano,
+  ExternalLink,
+  Trash2,
+  Headphones,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { useMIDIDevices } from '../../hooks/useMIDI';
 
@@ -78,34 +84,94 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 }) => {
   const { devices } = useMIDIDevices();
   const [effects, setEffects] = useState<UserInstrumentRecord[]>([]);
-  const [selectedEffectId, setSelectedEffectId] = useState<string>('');
+  const [allScannedPlugins, setAllScannedPlugins] = useState<UserInstrumentRecord[]>([]);
+  const [showAllPlugins, setShowAllPlugins] = useState<boolean>(false);
+  const [selectedEffectId, setSelectedEffectId] = useState<string>(track.vstFxPlugin?.id || '');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('flat');
   const [localEnabled, setLocalEnabled] = useState(true);
   const [paramValues, setParamValues] = useState<Record<string, number>>({});
+  const [isLoadingFx, setIsLoadingFx] = useState(false);
+  const [fxError, setFxError] = useState<string | null>(null);
 
-  const isEnabled = propIsEnabled !== undefined ? propIsEnabled : localEnabled;
-  const toggleEnabled = () => {
+  const isEnabled = track.vstFxPlugin
+    ? track.vstFxPlugin.enabled
+    : propIsEnabled !== undefined
+    ? propIsEnabled
+    : localEnabled;
+
+  const toggleEnabled = async () => {
+    const next = !isEnabled;
+    if (track.vstFxPlugin) {
+      await companionService.setTrackVstFxEnabled(track.id, next);
+      onUpdateTrack?.({
+        ...track,
+        vstFxPlugin: {
+          ...track.vstFxPlugin,
+          enabled: next,
+        },
+      });
+    }
     if (onToggleEnabled) {
-      onToggleEnabled(!isEnabled);
+      onToggleEnabled(next);
     } else {
-      setLocalEnabled(!localEnabled);
+      setLocalEnabled(next);
     }
   };
 
   useEffect(() => {
+    if (track.vstFxPlugin?.id) {
+      setSelectedEffectId(track.vstFxPlugin.id);
+    }
+  }, [track.vstFxPlugin?.id]);
+
+  useEffect(() => {
     const loadLibrary = () => {
       try {
-        const raw = localStorage.getItem('sonority_user_vst_effects');
-        if (raw) {
-          const list: UserInstrumentRecord[] = JSON.parse(raw);
-          const effectList = list.filter((i) => isPluginEffect(i));
-          setEffects(effectList);
-          if (effectList.length > 0) {
-            setSelectedEffectId((prev) =>
-              prev && effectList.some((e) => e.id === prev) ? prev : effectList[0].id
-            );
+        const merged = new Map<string, UserInstrumentRecord>();
+
+        const rawEffects = localStorage.getItem('sonority_user_vst_effects');
+        if (rawEffects) {
+          const list: UserInstrumentRecord[] = JSON.parse(rawEffects);
+          for (const item of list) {
+            const fp = item.file_path || (item as any).filePath || '';
+            const key = fp ? fp.toLowerCase() : item.id;
+            if (!merged.has(key)) merged.set(key, item);
           }
         }
+
+        const rawScanned = localStorage.getItem('sonority_scanned_plugins');
+        if (rawScanned) {
+          const scanned: any[] = JSON.parse(rawScanned);
+          for (const s of scanned) {
+            const fp: string = s.file_path || s.file_url || '';
+            if (!fp) continue;
+            const lowerFp = fp.toLowerCase();
+            if (lowerFp.includes('.lv2') || s.format === 'sample_pack') continue;
+            const key = lowerFp;
+            if (!merged.has(key)) {
+              merged.set(key, {
+                id: s.id || fp,
+                name: s.name || 'Plugin VST',
+                vendor: s.vendor || 'VST',
+                format: (s.format || (lowerFp.endsWith('.vst3') ? 'vst3' : 'vst2')) as any,
+                category: s.category === 'instrument' ? 'instrument' : 'effect',
+                file_path: fp,
+                ui_schema: {
+                  plugin_name: s.name || 'Plugin VST',
+                  category: s.category === 'instrument' ? 'instrument' : 'effect',
+                  format: (s.format || (lowerFp.endsWith('.vst3') ? 'vst3' : 'vst2')) as any,
+                  sections: [],
+                  controls: [],
+                },
+              } as UserInstrumentRecord);
+            }
+          }
+        }
+
+        const allList = Array.from(merged.values());
+        const effectList = allList.filter((i) => isPluginEffect(i));
+        setAllScannedPlugins(allList);
+        setEffects(effectList);
       } catch {}
     };
 
@@ -114,9 +180,83 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
     return () => window.removeEventListener('sonority:vst-library-updated', loadLibrary);
   }, []);
 
+  const visibleEffects = useMemo(() => {
+    return showAllPlugins ? allScannedPlugins : effects;
+  }, [showAllPlugins, allScannedPlugins, effects]);
+
   const activeEffect = useMemo(() => {
-    return effects.find((e) => e.id === selectedEffectId) || effects[0];
-  }, [effects, selectedEffectId]);
+    return (
+      allScannedPlugins.find((e) => e.id === selectedEffectId || e.file_path === track.vstFxPlugin?.filePath) ||
+      visibleEffects[0]
+    );
+  }, [allScannedPlugins, visibleEffects, selectedEffectId, track.vstFxPlugin?.filePath]);
+
+  const handleLoadVstEffect = async (eff: UserInstrumentRecord) => {
+    const filePath = eff.file_path || (eff as any).filePath || '';
+    if (!filePath) {
+      setFxError('Caminho do arquivo do plugin não encontrado.');
+      return;
+    }
+    setSelectedEffectId(eff.id);
+    setFxError(null);
+    setIsLoadingFx(true);
+    try {
+      if (!companionService.isNativeRunning()) {
+        try {
+          const rawSettings = localStorage.getItem('sonority_native_audio_settings');
+          const saved = rawSettings ? JSON.parse(rawSettings) : {};
+          await companionService.startNativeAudio({
+            host_api: saved?.hostApi || 'ASIO',
+            output_device_name: saved?.outputDevice,
+            input_device_name: saved?.inputDevice,
+            sample_rate: saved?.sampleRate || 48000,
+            buffer_size: saved?.bufferSize || 256,
+            direct_monitoring: Boolean(track.isMonitoring),
+          }).catch(() => null);
+        } catch {}
+      }
+      const sr = companionService.getCurrentNativeStatus()?.sample_rate || 48000;
+      const res = await companionService.loadTrackVstFx(track.id, filePath, eff.format || 'vst2', sr);
+      if (!res.ok) {
+        setFxError(res.error || 'Falha ao carregar efeito VST.');
+        return;
+      }
+      await companionService.setTrackVstFxEnabled(track.id, true);
+      onUpdateTrack?.({
+        ...track,
+        vstFxPlugin: {
+          id: eff.id,
+          name: eff.name,
+          filePath,
+          format: eff.format || 'vst2',
+          enabled: true,
+        },
+      });
+    } catch (err: any) {
+      setFxError(err?.message || 'Erro ao inicializar efeito VST.');
+    } finally {
+      setIsLoadingFx(false);
+    }
+  };
+
+  const handleUnloadVstEffect = async () => {
+    await companionService.unloadTrackVstFx(track.id);
+    setSelectedEffectId('');
+    setFxError(null);
+    onUpdateTrack?.({
+      ...track,
+      vstFxPlugin: undefined,
+    });
+  };
+
+  const handleOpenVstGui = async () => {
+    if (!track.vstFxPlugin) return;
+    setFxError(null);
+    const res = await companionService.openTrackVstFxEditor(track.id, track.vstFxPlugin.name);
+    if (!res.ok) {
+      setFxError(res.error || 'Este plugin não possui interface gráfica nativa compatível.');
+    }
+  };
 
   // Lista de presets para o efeito ativo
   const presets = useMemo(() => {
@@ -259,13 +399,13 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
     };
   }, []);
 
-  if (effects.length === 0) {
+  if (allScannedPlugins.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center p-8 text-center bg-zinc-950/40 border border-zinc-900 rounded-2xl">
         <Cpu className="w-8 h-8 text-zinc-500 mb-3" />
         <h3 className="text-xs font-semibold text-zinc-200">Nenhum Efeito VST Sincronizado</h3>
         <p className="text-[11px] text-zinc-500 mt-1 max-w-md">
-          Faça a varredura das pastas locais do seu computador para importar plugins de efeito VST2/VST3 (.dll) com suporte a presets dinâmicos.
+          Faça a varredura das pastas locais do seu computador para importar plugins de efeito VST2/VST3 (.dll / .vst3) como AmpliTube 4, compressores e reverbs.
         </p>
         {onOpenScanner && (
           <button
@@ -285,8 +425,8 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
     <div className="flex flex-col gap-4">
       {/* ── Top Bar do Efeito (Organizada e Responsiva) ────────────────────── */}
       <div className="bg-zinc-950/50 border border-zinc-800/80 rounded-xl p-3 flex flex-col gap-3">
-        {/* Linha 1: Power + Título/Status + Gerenciar VSTs */}
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-900/80">
+        {/* Linha 1: Power + Título/Status + Abrir GUI + Remover + Gerenciar VSTs */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-900/80">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -312,45 +452,100 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
 
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-zinc-200 truncate">
-                {activeEffect?.name || 'Nenhum VST Selecionado'}
+                {track.vstFxPlugin?.name || 'Nenhum VST Inserido na Faixa'}
               </span>
-              {activeEffect?.format && (
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 flex-shrink-0">
-                  {activeEffect.format.toUpperCase()}
+              {track.vstFxPlugin?.format && (
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 flex-shrink-0">
+                  {track.vstFxPlugin.format.toUpperCase()}
                 </span>
+              )}
+              {isLoadingFx && (
+                <Loader2 className="w-3.5 h-3.5 text-indigo-400 animate-spin flex-shrink-0" />
               )}
             </div>
           </div>
 
-          {onOpenScanner && (
-            <button
-              type="button"
-              onClick={onOpenScanner}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 transition-colors cursor-pointer flex-shrink-0"
-              title="Escanear mais plugins de efeito no computador"
-            >
-              <FolderSearch className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Gerenciar VSTs</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {track.vstFxPlugin && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenVstGui}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition-colors cursor-pointer"
+                  title="Abrir janela gráfica nativa do plugin (GUI)"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Abrir Interface (GUI)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnloadVstEffect}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-red-950/60 text-zinc-400 hover:text-red-300 border border-zinc-800 hover:border-red-500/40 transition-colors cursor-pointer"
+                  title="Remover efeito VST desta faixa"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+
+            {onOpenScanner && (
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-800 transition-colors cursor-pointer"
+                title="Escanear mais plugins de efeito no computador"
+              >
+                <FolderSearch className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Gerenciar VSTs</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {fxError && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-950/40 border border-red-500/30 text-xs text-red-300">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-400" />
+            <span>{fxError}</span>
+          </div>
+        )}
+
+        {track.vstFxPlugin && (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/60 border border-zinc-800/80 text-[11px] text-zinc-400">
+            <Headphones className={`w-3.5 h-3.5 flex-shrink-0 ${track.isMonitoring ? 'text-emerald-400' : 'text-zinc-500'}`} />
+            <span>
+              {track.isMonitoring
+                ? 'Monitoramento ao vivo ativo — você já está ouvindo o processamento deste plugin na entrada.'
+                : 'Dica: ative o ícone de Monitor (🎧) no cabeçalho da faixa para ouvir o efeito ao vivo enquanto toca. A gravação já aplica o efeito automaticamente.'}
+            </span>
+          </div>
+        )}
 
         {/* Linha 2: Seletores alinhados em grade uniforme */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {/* Seletor de Plugin VST */}
           <div className="flex flex-col gap-1 min-w-0">
             <span className="text-[9px] text-zinc-500 font-mono uppercase tracking-wider">
-              Plugin VST Inserido
+              Plugin VST Inserido ({visibleEffects.length} disponíveis)
             </span>
             <div className="relative">
               <select
-                value={selectedEffectId}
-                onChange={(e) => setSelectedEffectId(e.target.value)}
+                value={track.vstFxPlugin?.id || selectedEffectId}
+                onChange={(e) => {
+                  const eff = visibleEffects.find((item) => item.id === e.target.value);
+                  if (eff) {
+                    handleLoadVstEffect(eff);
+                  } else {
+                    handleUnloadVstEffect();
+                  }
+                }}
                 className="w-full h-8 bg-zinc-900/70 border border-zinc-800 text-xs text-zinc-200 rounded-lg pl-2.5 pr-7 appearance-none cursor-pointer focus:outline-none focus:border-indigo-500/60 truncate"
               >
-                {effects.map((eff) => (
+                <option value="" className="bg-zinc-900 text-zinc-400">
+                  -- Selecione um Efeito VST (ex: AmpliTube 4) --
+                </option>
+                {visibleEffects.map((eff) => (
                   <option key={eff.id} value={eff.id} className="bg-zinc-900 text-zinc-200">
-                    {eff.name} ({eff.vendor || 'VST FX'})
+                    {eff.name} ({eff.format?.toUpperCase() || 'VST'})
                   </option>
                 ))}
               </select>
@@ -404,6 +599,20 @@ export const VstEffectSlot: React.FC<VstEffectSlotProps> = ({
             </div>
           </div>
         </div>
+
+        {allScannedPlugins.length > effects.length && (
+          <label className="flex items-center gap-2 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer select-none pt-1">
+            <input
+              type="checkbox"
+              checked={showAllPlugins}
+              onChange={(e) => setShowAllPlugins(e.target.checked)}
+              className="rounded border-zinc-700 bg-zinc-900 text-indigo-500 focus:ring-0"
+            />
+            <span>
+              Mostrar todos os plugins escaneados ({allScannedPlugins.length})
+            </span>
+          </label>
+        )}
       </div>
 
       {/* ── Painel de Controles Dinâmicos do Efeito ───────────────────────── */}

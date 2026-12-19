@@ -559,28 +559,48 @@ export function App() {
   const syncProjectInstruments = useCallback((tracks: AudioTrack[], sampleRate?: number) => {
     const sr = sampleRate || audioEngine.getContext()?.sampleRate || 48000;
     tracks.forEach(async (t) => {
-      if (!t.instrumentPlugin?.filePath) return;
-      const res = await companionService.loadTrackInstrument(
-        t.id,
-        t.instrumentPlugin.filePath,
-        t.instrumentPlugin.format,
-        sr
-      );
-      if (res.ok) {
-        await companionService.setTrackInstrumentMix(
+      if (t.instrumentPlugin?.filePath) {
+        const res = await companionService.loadTrackInstrument(
           t.id,
-          t.volume,
-          t.pan,
-          t.isMuted,
-          Boolean(t.instrumentPlugin.enabled)
+          t.instrumentPlugin.filePath,
+          t.instrumentPlugin.format,
+          sr
         );
-        if (t.instrumentPlugin.parameters) {
-          Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
-            const idx = Number(idxStr);
-            if (!Number.isNaN(idx) && typeof val === 'number') {
-              companionService.setTrackInstrumentParam(t.id, idx, val);
-            }
-          });
+        if (res.ok) {
+          await companionService.setTrackInstrumentMix(
+            t.id,
+            t.volume,
+            t.pan,
+            t.isMuted,
+            Boolean(t.instrumentPlugin.enabled)
+          );
+          if (t.instrumentPlugin.parameters) {
+            Object.entries(t.instrumentPlugin.parameters).forEach(([idxStr, val]) => {
+              const idx = Number(idxStr);
+              if (!Number.isNaN(idx) && typeof val === 'number') {
+                companionService.setTrackInstrumentParam(t.id, idx, val);
+              }
+            });
+          }
+        }
+      }
+      if (t.vstFxPlugin?.filePath) {
+        const fxRes = await companionService.loadTrackVstFx(
+          t.id,
+          t.vstFxPlugin.filePath,
+          t.vstFxPlugin.format,
+          sr
+        );
+        if (fxRes.ok) {
+          await companionService.setTrackVstFxEnabled(t.id, Boolean(t.vstFxPlugin.enabled));
+          if (t.vstFxPlugin.parameters) {
+            Object.entries(t.vstFxPlugin.parameters).forEach(([idxStr, val]) => {
+              const idx = Number(idxStr);
+              if (!Number.isNaN(idx) && typeof val === 'number') {
+                companionService.setTrackVstFxParam(t.id, idx, val);
+              }
+            });
+          }
         }
       }
     });
@@ -1395,7 +1415,10 @@ export function App() {
             const chIdx = typeof trackObj?.inputChannel === 'number' && trackObj.inputChannel >= 0
               ? trackObj.inputChannel
               : 0;
-            const wavPath = desktopNativeWavs.wavPaths[chIdx] || desktopNativeWavs.wavPaths.find(Boolean) || '';
+            let wavPath = desktopNativeWavs.wavPaths[chIdx] || desktopNativeWavs.wavPaths.find(Boolean) || '';
+            if (wavPath && trackObj?.vstFxPlugin?.enabled) {
+              wavPath = await companionService.processWavWithTrackVstFx(trackId, wavPath);
+            }
             if (wavPath) {
               try {
                 const { readBinaryFile } = await import('@tauri-apps/api/fs');

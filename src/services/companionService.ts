@@ -1082,6 +1082,74 @@ class CompanionService {
     }
   }
 
+  // ==================== EFEITOS VST DE ENTRADA (GUITARRA / ÁUDIO AO VIVO) ====================
+
+  async loadTrackVstFx(
+    trackId: string,
+    filePath: string,
+    format: string,
+    sampleRate = 48000
+  ): Promise<{ ok: boolean; message?: string; error?: string }> {
+    if (!this.isTauriAvailable()) {
+      return { ok: false, error: 'Disponível apenas no aplicativo Desktop.' };
+    }
+    try {
+      const msg = await window.__TAURI__!.invoke<string>('load_track_vst_fx', {
+        trackId,
+        filePath,
+        format,
+        sampleRate,
+      });
+      return { ok: true, message: msg };
+    } catch (err: any) {
+      return { ok: false, error: typeof err === 'string' ? err : (err?.message || 'Falha ao carregar efeito VST') };
+    }
+  }
+
+  async unloadTrackVstFx(trackId: string): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('unload_track_vst_fx', { trackId }).catch(() => null);
+  }
+
+  async setTrackVstFxEnabled(trackId: string, enabled: boolean): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('set_track_vst_fx_enabled', { trackId, enabled }).catch(() => null);
+  }
+
+  async setTrackVstFxParam(trackId: string, index: number, value: number): Promise<void> {
+    if (!this.isTauriAvailable()) return;
+    await window.__TAURI__!.invoke('set_track_vst_fx_param', { trackId, index, value }).catch(() => null);
+  }
+
+  async openTrackVstFxEditor(trackId: string, pluginName?: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isTauriAvailable()) {
+      return { ok: false, error: 'Disponível apenas no aplicativo Desktop.' };
+    }
+    try {
+      await window.__TAURI__!.invoke('open_track_vst_fx_editor', {
+        trackId,
+        pluginName: pluginName || null,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: typeof err === 'string' ? err : (err?.message || 'Falha ao abrir interface do efeito VST') };
+    }
+  }
+
+  async processWavWithTrackVstFx(trackId: string, wavPath: string): Promise<string> {
+    if (!this.isTauriAvailable()) return wavPath;
+    try {
+      const res = await window.__TAURI__!.invoke<string>('process_wav_with_track_vst_fx', {
+        trackId,
+        wavPath,
+      });
+      return res || wavPath;
+    } catch (err) {
+      console.warn('[CompanionService] Falha ao processar WAV com VST FX:', err);
+      return wavPath;
+    }
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */

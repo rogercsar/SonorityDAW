@@ -262,7 +262,61 @@ fn open_track_instrument_editor(
     plugin_name: Option<String>,
 ) -> Result<(), String> {
     let title_name = plugin_name.unwrap_or_else(|| "Instrumento VST".to_string());
-    vst_window::open_native_vst_editor_window(track_id, title_name)
+    vst_window::open_native_vst_editor_window(track_id, title_name, false)
+}
+
+#[tauri::command]
+fn load_track_vst_fx(
+    track_id: String,
+    file_path: String,
+    format: String,
+    sample_rate: Option<f32>,
+) -> Result<String, String> {
+    let sr = sample_rate.unwrap_or(48000.0);
+    let mut mgr = vst_host::get_global_input_fx_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+    mgr.load_fx(&track_id, &file_path, &format, sr)
+}
+
+#[tauri::command]
+fn unload_track_vst_fx(track_id: String) -> Result<(), String> {
+    let mut mgr = vst_host::get_global_input_fx_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+    mgr.unload_fx(&track_id);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_track_vst_fx_enabled(track_id: String, enabled: bool) {
+    if let Ok(mut mgr) = vst_host::get_global_input_fx_manager().lock() {
+        mgr.set_enabled(&track_id, enabled);
+    }
+}
+
+#[tauri::command]
+fn set_track_vst_fx_param(track_id: String, index: i32, value: f32) {
+    if let Ok(mut mgr) = vst_host::get_global_input_fx_manager().try_lock() {
+        mgr.set_parameter(&track_id, index, value);
+    }
+}
+
+#[tauri::command]
+fn open_track_vst_fx_editor(
+    track_id: String,
+    plugin_name: Option<String>,
+) -> Result<(), String> {
+    let title_name = plugin_name.unwrap_or_else(|| "Efeito VST".to_string());
+    vst_window::open_native_vst_editor_window(track_id, title_name, true)
+}
+
+#[tauri::command]
+fn process_wav_with_track_vst_fx(track_id: String, wav_path: String) -> Result<String, String> {
+    let mut mgr = vst_host::get_global_input_fx_manager()
+        .lock()
+        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+    mgr.process_wav_file(&track_id, &wav_path)
 }
 
 // 4. Comandos de Varredura de Diretórios
@@ -362,6 +416,12 @@ async fn main() {
             start_instrument_recording,
             stop_instrument_recording_wavs,
             open_track_instrument_editor,
+            load_track_vst_fx,
+            unload_track_vst_fx,
+            set_track_vst_fx_enabled,
+            set_track_vst_fx_param,
+            open_track_vst_fx_editor,
+            process_wav_with_track_vst_fx,
             scan_local_directories,
             get_default_vst_paths,
             generate_soundfont_schema,

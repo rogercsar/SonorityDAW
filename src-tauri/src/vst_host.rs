@@ -1547,3 +1547,478 @@ static GLOBAL_INSTRUMENT_MANAGER: std::sync::OnceLock<Mutex<InstrumentManager>> 
 pub fn get_global_instrument_manager() -> &'static Mutex<InstrumentManager> {
     GLOBAL_INSTRUMENT_MANAGER.get_or_init(|| Mutex::new(InstrumentManager::new()))
 }
+
+// ─── Motor de Efeitos VST2/VST3 ao Vivo na Entrada de Áudio (ex: AmpliTube 4) ─────────
+
+pub enum InputFxBackend {
+    Vst2(VstActiveSession),
+    Vst3 {
+        plugin: vst3_host::Plugin,
+        buffers: vst3_host::audio::BusAudioBuffers,
+        block_size: usize,
+        sample_rate: f64,
+    },
+}
+
+unsafe impl Send for InputFxBackend {}
+
+pub struct InputFxSlot {
+    pub backend: InputFxBackend,
+    pub enabled: bool,
+    pub name: String,
+}
+
+impl InputFxSlot {
+    pub fn process_stereo(&mut self, buf_l: &mut [f32], buf_r: &mut [f32]) {
+        if !self.enabled {
+            return;
+        }
+        let frames = buf_l.len().min(buf_r.len());
+        if frames == 0 {
+            return;
+        }
+        match &mut self.backend {
+            InputFxBackend::Vst2(vst_sess) => {
+                if frames != vst_sess.config.block_size && frames <= 4096 {
+                    vst_sess.instance.set_block_size(frames as i64);
+                    vst_sess.config.block_size = frames;
+                }
+                if let Ok(out) = vst_sess.process_block(&buf_l[..frames], &buf_r[..frames]) {
+                    let n = frames.min(out.left_channel.len()).min(out.right_channel.len());
+                    buf_l[..n].copy_from_slice(&out.left_channel[..n]);
+                    buf_r[..n].copy_from_slice(&out.right_channel[..n]);
+                }
+            }
+            InputFxBackend::Vst3 {
+                plugin,
+                buffers,
+                block_size,
+                sample_rate,
+            } => {
+                if frames != *block_size && frames <= 4096 {
+                    let _ = plugin.stop_processing();
+                    if plugin.reconfigure(*sample_rate, frames).is_ok() {
+                        if let Ok(new_bufs) = plugin.create_bus_audio_buffers(frames) {
+                            *buffers = new_bufs;
+                            *block_size = frames;
+                        }
+                    }
+                    let _ = plugin.start_processing();
+                }
+                let blk = (*block_size).max(1);
+                let mut offset = 0;
+                while offset < frames {
+                    let chunk = (frames - offset).min(blk);
+                    buffers.clear();
+                    if let Some(in_bus) = buffers.inputs.first_mut() {
+                        if let Some(c0) = in_bus.channels.get_mut(0) {
+                            let n = chunk.min(c0.len());
+                            c0[..n].copy_from_slice(&buf_l[offset..offset + n]);
+                        }
+                        if let Some(c1) = in_bus.channels.get_mut(1) {
+                            let n = chunk.min(c1.len());
+                            c1[..n].copy_from_slice(&buf_r[offset..offset + n]);
+                        }
+                    }
+                    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        plugin.process_bus_audio(buffers)
+                    }))
+                    .map(|r| r.is_ok())
+                    .unwrap_or(false);
+                    if ok {
+                        if let Some(out_bus) = buffers.outputs.first() {
+                            if let Some(c0) = out_bus.channels.first() {
+                                let n = chunk.min(c0.len());
+                                for i in 0..n {
+                                    let s = c0[i];
+                                    buf_l[offset + i] = if s.is_nan() || s.is_infinite() { 0.0 } else { s };
+                                }
+                            }
+                            let c1_opt = out_bus.channels.get(1).or_else(|| out_bus.channels.first());
+                            if let Some(c1) = c1_opt {
+                                let n = chunk.min(c1.len());
+                                for i in 0..n {
+                                    let s = c1[i];
+                                    buf_r[offset + i] = if s.is_nan() || s.is_infinite() { 0.0 } else { s };
+                                }
+                            }
+                        }
+                    }
+                    offset += chunk;
+                }
+            }
+        }
+    }
+}
+
+pub struct InputFxManager {
+    pub slots: HashMap<String, InputFxSlot>,
+}
+
+impl InputFxManager {
+    pub fn new() -> Self {
+        Self {
+            slots: HashMap::new(),
+        }
+    }
+
+    pub fn load_fx(
+        &mut self,
+        track_id: &str,
+        file_path: &str,
+        format: &str,
+        sample_rate: f32,
+    ) -> Result<String, String> {
+        let path = Path::new(file_path);
+        if !path.exists() {
+            return Err(format!("Arquivo do plugin não encontrado: {}", file_path));
+        }
+
+        let fmt_lower = format.to_lowercase();
+        let ext_lower = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+
+        if fmt_lower == "vst3" || ext_lower == "vst3" {
+            let block_size = 256usize;
+            let sr = sample_rate.max(8000.0) as f64;
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, vst3_host::Plugin, vst3_host::audio::BusAudioBuffers), String> {
+                let mut host = vst3_host::Vst3Host::builder()
+                    .sample_rate(sr)
+                    .block_size(block_size)
+                    .input_channels(2)
+                    .output_channels(2)
+                    .build()
+                    .map_err(|e| format!("Falha ao inicializar host VST3: {}", e))?;
+                let mut plugin = host
+                    .load_plugin(path)
+                    .map_err(|e| format!("Falha ao carregar VST3: {}", e))?;
+                let _ = plugin.set_bus_active(
+                    vst3_host::audio::MediaType::Audio,
+                    vst3_host::audio::BusDirection::Input,
+                    0,
+                    true,
+                );
+                let _ = plugin.set_bus_active(
+                    vst3_host::audio::MediaType::Audio,
+                    vst3_host::audio::BusDirection::Output,
+                    0,
+                    true,
+                );
+                let buffers = plugin
+                    .create_bus_audio_buffers(block_size)
+                    .map_err(|e| format!("Falha ao alocar buffers VST3: {}", e))?;
+                plugin
+                    .start_processing()
+                    .map_err(|e| format!("Falha ao iniciar processamento VST3: {}", e))?;
+                let name = {
+                    let info_name = plugin.info().name.trim();
+                    if info_name.is_empty() {
+                        path.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("VST3 FX")
+                            .to_string()
+                    } else {
+                        info_name.to_string()
+                    }
+                };
+                Ok((name, plugin, buffers))
+            }));
+            let (name, plugin, buffers) = match res {
+                Ok(Ok(tuple)) => tuple,
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
+            };
+            self.slots.insert(
+                track_id.to_string(),
+                InputFxSlot {
+                    backend: InputFxBackend::Vst3 {
+                        plugin,
+                        buffers,
+                        block_size,
+                        sample_rate: sr,
+                    },
+                    enabled: true,
+                    name: name.clone(),
+                },
+            );
+            return Ok(name);
+        }
+
+        if path.is_file() {
+            if let Ok(mut f) = File::open(path) {
+                let mut hdr = [0u8; 4096];
+                if let Ok(n) = f.read(&mut hdr) {
+                    if n >= 64 && hdr[0] == b'M' && hdr[1] == b'Z' {
+                        let pe_off = u32::from_le_bytes([hdr[0x3c], hdr[0x3d], hdr[0x3e], hdr[0x3f]]) as usize;
+                        if pe_off + 6 <= n && &hdr[pe_off..pe_off + 4] == b"PE\0\0" {
+                            let machine = u16::from_le_bytes([hdr[pe_off + 4], hdr[pe_off + 5]]);
+                            if machine == 0x014c {
+                                return Err("Plugin 32-bit (x86) não é compatível com o Sonority DAW 64-bit.".to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let config = AudioEngineConfig {
+            sample_rate: sample_rate.max(8000.0),
+            block_size: 256,
+        };
+        let host = Arc::new(Mutex::new(LocalAudioHost {
+            sample_rate: config.sample_rate,
+            block_size: config.block_size as isize,
+        }));
+        let mut loader = PluginLoader::load(path, host)
+            .map_err(|e| format!("Falha ao carregar VST2: {}", e))?;
+        let mut instance = loader
+            .instance()
+            .map_err(|e| format!("Falha ao instanciar VST2: {}", e))?;
+        instance.set_sample_rate(config.sample_rate);
+        instance.set_block_size(config.block_size as i64);
+        instance.init();
+        instance.resume();
+        instance.start_process();
+        let info = instance.get_info();
+        let name = if info.name.trim().is_empty() {
+            path.file_stem().and_then(|s| s.to_str()).unwrap_or("VST2 FX").to_string()
+        } else {
+            info.name.clone()
+        };
+        let vst_session = VstActiveSession {
+            instance,
+            config,
+            name: name.clone(),
+            inputs_count: info.inputs as usize,
+            outputs_count: info.outputs as usize,
+            pending_midi: Vec::new(),
+            event_buffer: SendEventBuffer::default(),
+        };
+        self.slots.insert(
+            track_id.to_string(),
+            InputFxSlot {
+                backend: InputFxBackend::Vst2(vst_session),
+                enabled: true,
+                name: name.clone(),
+            },
+        );
+        Ok(name)
+    }
+
+    pub fn unload_fx(&mut self, track_id: &str) {
+        self.slots.remove(track_id);
+    }
+
+    pub fn set_enabled(&mut self, track_id: &str, enabled: bool) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            slot.enabled = enabled;
+        }
+    }
+
+    pub fn set_parameter(&mut self, track_id: &str, index: i32, value: f32) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            match &mut slot.backend {
+                InputFxBackend::Vst2(vst_sess) => {
+                    let params = vst_sess.instance.get_parameter_object();
+                    params.set_parameter(index, value.clamp(0.0, 1.0));
+                }
+                InputFxBackend::Vst3 { plugin, .. } => {
+                    let param_id = plugin
+                        .get_parameters()
+                        .ok()
+                        .and_then(|list| list.get(index as usize).map(|p| p.id))
+                        .unwrap_or(index.max(0) as u32);
+                    let _ = plugin.set_parameter(param_id, value.clamp(0.0, 1.0) as f64);
+                }
+            }
+        }
+    }
+
+    pub fn open_editor(&mut self, track_id: &str, hwnd: *mut std::ffi::c_void) -> Result<(i32, i32), String> {
+        let slot = self
+            .slots
+            .get_mut(track_id)
+            .ok_or_else(|| "Nenhum efeito VST carregado nesta faixa.".to_string())?;
+        match &mut slot.backend {
+            InputFxBackend::Vst2(vst_sess) => {
+                let mut ed = vst_sess
+                    .instance
+                    .get_editor()
+                    .ok_or_else(|| "Este plugin VST2 não possui interface gráfica.".to_string())?;
+                let (w, h) = ed.size();
+                if !ed.open(hwnd) {
+                    return Err("Falha ao abrir interface gráfica do plugin VST2.".to_string());
+                }
+                Ok((w.max(320), h.max(240)))
+            }
+            InputFxBackend::Vst3 { plugin, .. } => {
+                if !plugin.has_editor() {
+                    return Err("Este plugin VST3 não possui interface gráfica.".to_string());
+                }
+                let (w, h) = plugin.get_editor_size().unwrap_or((800, 600));
+                let handle = unsafe { vst3_host::plugin::WindowHandle::from_hwnd(hwnd) };
+                plugin
+                    .open_editor(handle)
+                    .map_err(|e| format!("Falha ao abrir interface gráfica VST3: {}", e))?;
+                Ok((w.max(320), h.max(240)))
+            }
+        }
+    }
+
+    pub fn close_editor(&mut self, track_id: &str) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            match &mut slot.backend {
+                InputFxBackend::Vst2(vst_sess) => {
+                    if let Some(mut ed) = vst_sess.instance.get_editor() {
+                        ed.close();
+                    }
+                }
+                InputFxBackend::Vst3 { plugin, .. } => {
+                    let _ = plugin.close_editor();
+                }
+            }
+        }
+    }
+
+    pub fn idle_editor(&mut self, track_id: &str) {
+        if let Some(slot) = self.slots.get_mut(track_id) {
+            match &mut slot.backend {
+                InputFxBackend::Vst2(vst_sess) => {
+                    if let Some(mut ed) = vst_sess.instance.get_editor() {
+                        ed.idle();
+                    }
+                }
+                InputFxBackend::Vst3 { plugin, .. } => {
+                    plugin.service_run_loop();
+                }
+            }
+        }
+    }
+
+    pub fn process_stereo_all(&mut self, buf_l: &mut [f32], buf_r: &mut [f32]) {
+        for slot in self.slots.values_mut() {
+            if slot.enabled {
+                slot.process_stereo(buf_l, buf_r);
+            }
+        }
+    }
+
+    pub fn process_wav_file(&mut self, track_id: &str, wav_path: &str) -> Result<String, String> {
+        use std::io::Write;
+        let slot = match self.slots.get_mut(track_id) {
+            Some(s) if s.enabled => s,
+            _ => return Ok(wav_path.to_string()),
+        };
+
+        let bytes = std::fs::read(wav_path).map_err(|e| format!("Erro ao ler WAV: {}", e))?;
+        if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+            return Ok(wav_path.to_string());
+        }
+
+        let channels = u16::from_le_bytes([bytes[22], bytes[23]]) as usize;
+        let sr = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+        let bits = u16::from_le_bytes([bytes[34], bytes[35]]);
+        let audio_fmt = u16::from_le_bytes([bytes[20], bytes[21]]);
+
+        // Localiza chunk "data"
+        let mut pos = 12usize;
+        let mut data_start = 44usize;
+        let mut data_len = bytes.len().saturating_sub(44);
+        while pos + 8 <= bytes.len() {
+            let chunk_id = &bytes[pos..pos + 4];
+            let chunk_sz = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+            if chunk_id == b"data" {
+                data_start = pos + 8;
+                data_len = chunk_sz.min(bytes.len().saturating_sub(data_start));
+                break;
+            }
+            pos += 8 + chunk_sz + (chunk_sz % 2);
+        }
+
+        let data = &bytes[data_start..data_start + data_len];
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+
+        if audio_fmt == 3 && bits == 32 && channels >= 1 {
+            let frame_bytes = channels * 4;
+            let frames = data.len() / frame_bytes;
+            left.reserve(frames);
+            right.reserve(frames);
+            for i in 0..frames {
+                let off = i * frame_bytes;
+                let s0 = f32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+                let s1 = if channels >= 2 {
+                    f32::from_le_bytes([data[off + 4], data[off + 5], data[off + 6], data[off + 7]])
+                } else {
+                    s0
+                };
+                left.push(s0);
+                right.push(s1);
+            }
+        } else if audio_fmt == 1 && bits == 16 && channels >= 1 {
+            let frame_bytes = channels * 2;
+            let frames = data.len() / frame_bytes;
+            left.reserve(frames);
+            right.reserve(frames);
+            for i in 0..frames {
+                let off = i * frame_bytes;
+                let s0 = i16::from_le_bytes([data[off], data[off + 1]]) as f32 / 32768.0;
+                let s1 = if channels >= 2 {
+                    i16::from_le_bytes([data[off + 2], data[off + 3]]) as f32 / 32768.0
+                } else {
+                    s0
+                };
+                left.push(s0);
+                right.push(s1);
+            }
+        } else {
+            return Ok(wav_path.to_string());
+        }
+
+        let total = left.len();
+        let blk = 256usize;
+        let mut offset = 0usize;
+        while offset < total {
+            let end = (offset + blk).min(total);
+            slot.process_stereo(&mut left[offset..end], &mut right[offset..end]);
+            offset = end;
+        }
+
+        let out_path = format!("{}.fx.wav", wav_path);
+        let num_channels: u16 = 2;
+        let bits_per_sample: u16 = 32;
+        let byte_rate: u32 = sr * (num_channels as u32) * (bits_per_sample as u32 / 8);
+        let block_align: u16 = num_channels * (bits_per_sample / 8);
+        let out_data_size: u32 = (total as u32) * (block_align as u32);
+        let riff_size: u32 = 36 + out_data_size;
+
+        let mut file = File::create(&out_path).map_err(|e| format!("Erro ao criar WAV processado: {}", e))?;
+        let mut hdr = Vec::with_capacity(44);
+        hdr.extend_from_slice(b"RIFF");
+        hdr.extend_from_slice(&riff_size.to_le_bytes());
+        hdr.extend_from_slice(b"WAVEfmt ");
+        hdr.extend_from_slice(&16u32.to_le_bytes());
+        hdr.extend_from_slice(&3u16.to_le_bytes());
+        hdr.extend_from_slice(&num_channels.to_le_bytes());
+        hdr.extend_from_slice(&sr.to_le_bytes());
+        hdr.extend_from_slice(&byte_rate.to_le_bytes());
+        hdr.extend_from_slice(&block_align.to_le_bytes());
+        hdr.extend_from_slice(&bits_per_sample.to_le_bytes());
+        hdr.extend_from_slice(b"data");
+        hdr.extend_from_slice(&out_data_size.to_le_bytes());
+        file.write_all(&hdr).map_err(|e| e.to_string())?;
+
+        let mut pcm = Vec::with_capacity(out_data_size as usize);
+        for i in 0..total {
+            pcm.extend_from_slice(&left[i].to_le_bytes());
+            pcm.extend_from_slice(&right[i].to_le_bytes());
+        }
+        file.write_all(&pcm).map_err(|e| e.to_string())?;
+        Ok(out_path)
+    }
+}
+
+static GLOBAL_INPUT_FX_MANAGER: std::sync::OnceLock<Mutex<InputFxManager>> = std::sync::OnceLock::new();
+
+pub fn get_global_input_fx_manager() -> &'static Mutex<InputFxManager> {
+    GLOBAL_INPUT_FX_MANAGER.get_or_init(|| Mutex::new(InputFxManager::new()))
+}
