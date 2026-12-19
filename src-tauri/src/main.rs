@@ -510,17 +510,10 @@ async fn main() {
     // 3. Execução do app Desktop Tauri
     tauri::Builder::default()
         .setup(|app| {
-            #[cfg(not(target_os = "windows"))]
-            {
-                let handle = app.handle();
-                std::thread::spawn(move || {
-                    native_midi::init_native_midi_monitoring(handle);
-                });
-            }
-            #[cfg(target_os = "windows")]
-            {
-                let _ = app;
-            }
+            let handle = app.handle();
+            std::thread::spawn(move || {
+                native_midi::init_native_midi_monitoring(handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

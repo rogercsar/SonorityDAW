@@ -155,11 +155,14 @@ class MidiService {
         if (typeof window === 'undefined') return false;
 
         let nativeSuccess = false;
-        let webMidiSuccess = false;
+        if (isTauriDesktop()) {
+          nativeSuccess = await this.initNativeTauriMidi();
+        }
 
-        // No Windows (WebView2), inicializa WebMidi.js / requestMIDIAccess PRIMEIRO sem abrir WinMM exclusivo no Rust,
-        // evitando que o midir bloqueie controladores multi-porta como Oxygen 61 MKV antes do WebMidi.enable().
-        if (typeof (navigator as any)?.requestMIDIAccess === 'function') {
+        // No Desktop Tauri, se o subsistema nativo WinMM/CoreMIDI já abriu as portas,
+        // NÃO inicializa WebMidi/requestMIDIAccess para evitar que a WebView2 dispute handles exclusivos com o midir.
+        let webMidiSuccess = false;
+        if ((!isTauriDesktop() || this.nativeInputs.length === 0) && typeof (navigator as any)?.requestMIDIAccess === 'function') {
           try {
             if (!WebMidi.enabled) {
               try {
@@ -224,11 +227,6 @@ class MidiService {
           } catch (rawErr) {
             console.warn('[Native Web MIDI] Acesso direto:', rawErr);
           }
-        }
-
-        // Fallback para subsistema nativo Rust caso WebMidi não tenha detectado entradas (ex: macOS CoreMIDI ou Linux ALSA)
-        if (isTauriDesktop() && (!webMidiSuccess || !WebMidi.enabled || WebMidi.inputs.length === 0)) {
-          nativeSuccess = await this.initNativeTauriMidi();
         }
 
         const success = nativeSuccess || webMidiSuccess;
@@ -825,22 +823,24 @@ class MidiService {
 
   /** Re-lê as portas MIDI atuais (nativas CoreMIDI/WinMM e WebMidi) e notifica a UI */
   public refreshInputs(): MIDIDeviceInfo[] {
-    const webMidiActive = WebMidi.enabled && WebMidi.inputs.length > 0;
-    if (isTauriDesktop() && !webMidiActive) {
+    if (isTauriDesktop()) {
       const tauri = (window as any).__TAURI__;
       if (tauri?.invoke) {
         tauri.invoke('refresh_native_midi_devices').then((ports: any[]) => {
           this.nativeInputs = (ports || []).map((p) => ({
             id: p.id,
             name: p.name,
-            manufacturer: 'Hardware Nativo (CoreMIDI/WinMM)',
+            manufacturer: p.error ? `Ocupado/Erro: ${p.error}` : 'Hardware Nativo (CoreMIDI/WinMM)',
             type: 'input' as const,
-            state: 'connected',
-            connection: 'open',
+            state: p.is_connected === false ? 'disconnected' : 'connected',
+            connection: p.is_connected === false ? 'closed' : 'open',
             isNative: true,
           }));
           this.notifyDevicesChange();
         }).catch(() => {});
+      }
+      if (this.nativeInputs.length > 0) {
+        return this.getInputs();
       }
     }
 
