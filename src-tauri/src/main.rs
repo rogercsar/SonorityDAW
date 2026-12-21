@@ -542,9 +542,13 @@ fn release_native_midi_ports() {
 
 #[tauri::command]
 fn get_launch_snt_file() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .find(|arg| arg.to_lowercase().ends_with(".snt") && std::path::Path::new(arg).is_file())
+    for raw in std::env::args().skip(1) {
+        let cleaned = raw.trim().trim_matches('"').to_string();
+        if cleaned.to_lowercase().ends_with(".snt") && std::path::Path::new(&cleaned).exists() {
+            return Some(cleaned);
+        }
+    }
+    None
 }
 
 #[tauri::command]

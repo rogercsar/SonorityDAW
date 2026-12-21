@@ -626,18 +626,6 @@ export function App() {
       if (updated) {
         window.dispatchEvent(new Event('sonority:vst-library-updated'));
       }
-      const launchSntPath = await companionService.getLaunchSntFile();
-      if (launchSntPath) {
-        const res = await importProjectFromSnt(launchSntPath);
-        if (res.ok && res.project) {
-          activateProjectTab(res.project);
-          setCurrentView('studio');
-          setSavedProjectsList((prev) => {
-            const exists = prev.some((p) => p.id === res.project!.id);
-            return exists ? prev.map((p) => (p.id === res.project!.id ? res.project! : p)) : [res.project!, ...prev];
-          });
-        }
-      }
     })();
   }, []);
 
@@ -2362,8 +2350,7 @@ export function App() {
       showAlert('Erro ao abrir (.snt)', res.error || 'Não foi possível carregar o arquivo .snt.', 'error');
       return;
     }
-    activateProjectTab(res.project);
-    setCurrentView('studio');
+    openProjectInStudio(res.project);
     setSavedProjectsList((prev) => {
       const exists = prev.some((p) => p.id === res.project!.id);
       return exists ? prev.map((p) => (p.id === res.project!.id ? res.project! : p)) : [res.project!, ...prev];
@@ -2572,6 +2559,32 @@ export function App() {
       console.warn('[Project] Falha ao restaurar áudio em segundo plano:', error);
     });
   };
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let cancelled = false;
+    (async () => {
+      const launchSntPath = await companionService.getLaunchSntFile();
+      if (!launchSntPath || cancelled) return;
+      setAsyncStatus({ kind: 'info', message: 'Abrindo arquivo .snt…' });
+      const res = await importProjectFromSnt(launchSntPath);
+      if (cancelled) return;
+      if (res.ok && res.project) {
+        openProjectInStudio(res.project);
+        setSavedProjectsList((prev) => {
+          const exists = prev.some((p) => p.id === res.project!.id);
+          return exists ? prev.map((p) => (p.id === res.project!.id ? res.project! : p)) : [res.project!, ...prev];
+        });
+        setAsyncStatus({ kind: 'success', message: `Projeto "${res.project.name}" aberto.` });
+      } else {
+        setAsyncStatus({ kind: 'error', message: res.error || 'Falha ao abrir arquivo .snt' });
+        showAlert('Erro ao abrir (.snt)', res.error || 'Não foi possível abrir o arquivo .snt.', 'error');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleOpenProjectFromList = (p: ProjectData) => {
     openProjectInStudio(p);
