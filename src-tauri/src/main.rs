@@ -565,6 +565,45 @@ async fn load_snt_file(file_path: String) -> Result<String, String> {
     .map_err(|e| format!("Erro na thread de leitura .snt: {}", e))?
 }
 
+fn register_snt_file_association() {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Ok(exe_path) = std::env::current_exe() {
+            let exe_str = exe_path.to_string_lossy().to_string();
+            let open_cmd = format!("\"{}\" \"%1\"", exe_str);
+            let icon_val = format!("\"{}\",0", exe_str);
+
+            let default_entries: &[(&str, &str)] = &[
+                (r"HKCU\Software\Classes\.snt", "SonorityDAW.Project"),
+                (r"HKCU\Software\Classes\SonorityDAW.Project", "Projeto Sonority DAW (.snt)"),
+                (r"HKCU\Software\Classes\SonorityDAW.Project\DefaultIcon", &icon_val),
+                (r"HKCU\Software\Classes\SonorityDAW.Project\shell\open\command", &open_cmd),
+            ];
+            for (key, data) in default_entries {
+                let _ = std::process::Command::new("reg")
+                    .args(["add", key, "/ve", "/d", data, "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
+
+            let _ = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Classes\.snt\OpenWithProgids",
+                    "/v",
+                    "SonorityDAW.Project",
+                    "/t",
+                    "REG_NONE",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     // 1. Inicia o bridge HTTP local (127.0.0.1:4848)
@@ -587,6 +626,7 @@ async fn main() {
         .setup(|app| {
             let handle = app.handle();
             std::thread::spawn(move || {
+                register_snt_file_association();
                 native_midi::init_native_midi_monitoring(handle);
             });
             Ok(())
