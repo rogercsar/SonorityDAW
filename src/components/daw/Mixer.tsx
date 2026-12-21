@@ -824,7 +824,18 @@ const MetronomeStrip: React.FC = () => {
   const [pan, setPan] = useState(audioEngine.getMetronomePan());
   const [isMuted, setIsMuted] = useState(audioEngine.getIsMetronomeMuted());
   const [isSoloed, setIsSoloed] = useState(audioEngine.getIsMetronomeSoloed());
+  const [timeSig, setTimeSig] = useState(audioEngine.getTimeSignature());
   const volDb = isMuted || vol === 0 ? '-∞' : (20 * Math.log10(vol || 0.0001)).toFixed(1);
+
+  useEffect(() => {
+    return audioEngine.subscribeMetronomeState(() => {
+      setVol(audioEngine.getMetronomeVolume());
+      setPan(audioEngine.getMetronomePan());
+      setIsMuted(audioEngine.getIsMetronomeMuted());
+      setIsSoloed(audioEngine.getIsMetronomeSoloed());
+      setTimeSig(audioEngine.getTimeSignature());
+    });
+  }, []);
 
   return (
     <div className="flex flex-col flex-shrink-0 cursor-pointer h-full max-h-full min-h-0"
@@ -891,9 +902,26 @@ const MetronomeStrip: React.FC = () => {
         </div>
       </div>
       <div className="flex-shrink-0 text-center font-mono text-[8.5px] font-bold pb-0.5" style={{ color: '#aaa' }}>{volDb} dB</div>
-      <div className="flex-shrink-0 flex items-center gap-1.5 px-1.5 pb-1 border-t" style={{ borderColor: '#1a261e' }}>
-        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
-        <span className="text-[8px] font-bold truncate" style={{ color: '#5a9a7a' }}>Click</span>
+      <div className="flex-shrink-0 flex items-center justify-between gap-1 px-1.5 pb-1 border-t" style={{ borderColor: '#1a261e' }}>
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse flex-shrink-0" />
+          <span className="text-[8px] font-bold truncate" style={{ color: '#5a9a7a' }}>Click</span>
+        </div>
+        <select
+          value={timeSig}
+          onChange={(e) => {
+            const val = e.target.value;
+            setTimeSig(val);
+            audioEngine.setTimeSignature(val);
+          }}
+          onClick={(e) => e.stopPropagation()}
+          title="Compasso do Click"
+          className="text-[8px] font-mono font-bold rounded px-0.5 py-0 bg-[#0a0b0e] text-cyan-300 border border-[#1a261e] cursor-pointer focus:outline-none"
+        >
+          {['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8'].map((ts) => (
+            <option key={ts} value={ts} className="bg-zinc-950 text-cyan-200">{ts}</option>
+          ))}
+        </select>
       </div>
     </div>
   );

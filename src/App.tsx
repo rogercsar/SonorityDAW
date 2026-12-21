@@ -1361,6 +1361,17 @@ export function App() {
     audioEngine.setBpm(project.bpm);
   }, [project.bpm]);
 
+  useEffect(() => {
+    audioEngine.setTimeSignature(project.timeSignature || '4/4');
+  }, [project.timeSignature]);
+
+  useEffect(() => {
+    return audioEngine.subscribeMetronomeState(() => {
+      const ts = audioEngine.getTimeSignature();
+      setProject((prev) => (prev.timeSignature || '4/4') === ts ? prev : { ...prev, timeSignature: ts });
+    });
+  }, []);
+
   // ─── Undo / Redo History ──────────────────────────────────────────────────────
   const [undoStack, setUndoStack] = useState<ProjectData[]>([]);
   const [redoStack, setRedoStack] = useState<ProjectData[]>([]);
@@ -3301,6 +3312,8 @@ export function App() {
             onToggleCountIn={() => setIsCountInEnabled((v) => !v)}
             countInBeat={countInBeat}
             onChangeBpm={(bpm) => setProject((prev) => ({ ...prev, bpm }))}
+            timeSignature={project.timeSignature || '4/4'}
+            onChangeTimeSignature={(ts) => setProject((prev) => ({ ...prev, timeSignature: ts }))}
             onToggleMetronome={handleToggleMetronome}
             isGridVisible={isGridVisible}
             onToggleGrid={() => setIsGridVisible((v) => !v)}

@@ -1238,14 +1238,14 @@ export class AudioEngine {
   public updateSoloMuteRouting(tracks: AudioTrack[], immediate: boolean = false) {
     this.lastPlayedTracks = tracks;
     if (!this.ctx) return;
-    const anySoloed = tracks.some((t) => t.isSoloed);
+    const anySoloed = tracks.some((t) => t.isSoloed) || this.isMetronomeSoloed;
     tracks.forEach((track) => {
       const nodes = this.trackNodesMap.get(track.id);
       if (!nodes?.gainNode) return;
       // A track is audible if:
-      // - it is soloed (regardless of mute), OR
-      // - no track is soloed AND it is not muted
-      const audible = anySoloed ? Boolean(track.isSoloed) : !track.isMuted;
+      // - it is soloed AND not muted, OR
+      // - no track (and not the metronome) is soloed AND it is not muted
+      const audible = anySoloed ? (Boolean(track.isSoloed) && !track.isMuted) : !track.isMuted;
       const targetGain = audible ? (track.volume ?? 1) : 0;
       if (immediate) {
         nodes.gainNode.gain.cancelScheduledValues(this.ctx!.currentTime);
@@ -1254,6 +1254,19 @@ export class AudioEngine {
         nodes.gainNode.gain.setTargetAtTime(targetGain, this.ctx!.currentTime, 0.02);
       }
     });
+
+    if (this.metronomeGain) {
+      const metronomeAudible = anySoloed
+        ? (this.isMetronomeSoloed && !this.isMetronomeMuted)
+        : !this.isMetronomeMuted;
+      const targetMetronomeGain = metronomeAudible ? this.metronomeVolume : 0;
+      if (immediate) {
+        this.metronomeGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.metronomeGain.gain.setValueAtTime(targetMetronomeGain, this.ctx.currentTime);
+      } else {
+        this.metronomeGain.gain.setTargetAtTime(targetMetronomeGain, this.ctx.currentTime, 0.02);
+      }
+    }
   }
 
   // ── Distortion curve helper ────────────────────────────────────────────────
@@ -1683,12 +1696,43 @@ export class AudioEngine {
     this.bpm = bpm;
   }
 
+  private timeSignature: string = '4/4';
+  private beatsPerMeasure: number = 4;
+  private beatUnit: number = 4;
+  private metronomeListeners: Set<() => void> = new Set();
+
+  public subscribeMetronomeState(cb: () => void): () => void {
+    this.metronomeListeners.add(cb);
+    return () => {
+      this.metronomeListeners.delete(cb);
+    };
+  }
+
+  private notifyMetronomeState() {
+    this.metronomeListeners.forEach((cb) => {
+      try { cb(); } catch {}
+    });
+  }
+
+  public setTimeSignature(ts: string) {
+    const match = String(ts || '4/4').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+    const num = match ? Math.max(1, Math.min(16, parseInt(match[1], 10))) : 4;
+    const den = match ? Math.max(1, Math.min(16, parseInt(match[2], 10))) : 4;
+    this.timeSignature = `${num}/${den}`;
+    this.beatsPerMeasure = num;
+    this.beatUnit = den;
+    this.currentBeat = 0;
+    this.notifyMetronomeState();
+  }
+
+  public getTimeSignature(): string {
+    return this.timeSignature;
+  }
+
   public setMetronomeVolume(volume: number) {
     this.metronomeVolume = Math.max(0, Math.min(2, volume));
-    if (this.metronomeGain && this.ctx) {
-      const target = this.isMetronomeMuted ? 0 : this.metronomeVolume;
-      this.metronomeGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
-    }
+    this.updateSoloMuteRouting(this.lastPlayedTracks, false);
+    this.notifyMetronomeState();
   }
 
   public getMetronomeVolume(): number {
@@ -1697,10 +1741,8 @@ export class AudioEngine {
 
   public setMetronomeMute(muted: boolean) {
     this.isMetronomeMuted = muted;
-    if (this.metronomeGain && this.ctx) {
-      const target = this.isMetronomeMuted ? 0 : this.metronomeVolume;
-      this.metronomeGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
-    }
+    this.updateSoloMuteRouting(this.lastPlayedTracks, true);
+    this.notifyMetronomeState();
   }
 
   public getIsMetronomeMuted(): boolean {
@@ -1709,6 +1751,8 @@ export class AudioEngine {
 
   public setMetronomeSolo(soloed: boolean) {
     this.isMetronomeSoloed = soloed;
+    this.updateSoloMuteRouting(this.lastPlayedTracks, true);
+    this.notifyMetronomeState();
   }
 
   public getIsMetronomeSoloed(): boolean {
@@ -1720,6 +1764,7 @@ export class AudioEngine {
     if (this.metronomePanner && this.ctx) {
       this.metronomePanner.pan.setTargetAtTime(this.metronomePan, this.ctx.currentTime, 0.02);
     }
+    this.notifyMetronomeState();
   }
 
   public getMetronomePan(): number {
@@ -1755,12 +1800,12 @@ export class AudioEngine {
 
   private scheduleMetronomeBeats = () => {
     if (!this.isMetronomeActive || !this.isPlaying || !this.ctx) return;
-    const secondsPerBeat = 60.0 / this.bpm;
+    const secondsPerBeat = (60.0 / this.bpm) * (4 / this.beatUnit);
 
     while (this.nextNoteTime < this.ctx.currentTime + 0.1) {
       this.playMetronomeClick(this.nextNoteTime, this.currentBeat === 0);
       this.nextNoteTime += secondsPerBeat;
-      this.currentBeat = (this.currentBeat + 1) % 4;
+      this.currentBeat = (this.currentBeat + 1) % this.beatsPerMeasure;
     }
 
     this.metronomeTimer = window.setTimeout(this.scheduleMetronomeBeats, 25);

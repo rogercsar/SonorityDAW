@@ -107,6 +107,8 @@ interface TimelineProps {
   recordingStartTime?: number | null;
   isMetronomeActive?: boolean;
   onChangeBpm?: (bpm: number) => void;
+  timeSignature?: string;
+  onChangeTimeSignature?: (ts: string) => void;
   onToggleMetronome?: () => void;
   isCountInActive?: boolean;
   onToggleCountIn?: () => void;
@@ -206,6 +208,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   recordingStartTime = null,
   isMetronomeActive = false,
   onChangeBpm,
+  timeSignature = '4/4',
+  onChangeTimeSignature,
   onToggleMetronome,
   isCountInActive = false,
   onToggleCountIn,
@@ -453,6 +457,21 @@ export const Timeline: React.FC<TimelineProps> = ({
   // Metronome Mute & Solo state
   const [isMetronomeMuted, setIsMetronomeMuted] = useState(audioEngine.getIsMetronomeMuted());
   const [isMetronomeSoloed, setIsMetronomeSoloed] = useState(audioEngine.getIsMetronomeSoloed());
+  const [clickTimeSignature, setClickTimeSignature] = useState(timeSignature || audioEngine.getTimeSignature());
+
+  useEffect(() => {
+    setClickTimeSignature(timeSignature || audioEngine.getTimeSignature());
+  }, [timeSignature]);
+
+  useEffect(() => {
+    return audioEngine.subscribeMetronomeState(() => {
+      setIsMetronomeMuted(audioEngine.getIsMetronomeMuted());
+      setIsMetronomeSoloed(audioEngine.getIsMetronomeSoloed());
+      setMetronomeVol(audioEngine.getMetronomeVolume());
+      setMetronomePan(audioEngine.getMetronomePan());
+      setClickTimeSignature(audioEngine.getTimeSignature());
+    });
+  }, []);
 
   const getTrackHeight = useCallback((trackId: string) => {
     return trackHeights[trackId] ?? defaultTrackHeight;
@@ -2766,9 +2785,21 @@ export const Timeline: React.FC<TimelineProps> = ({
                         }`}
                       title="Solo do Metrônomo"
                     >S</button>
-                    <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 uppercase tracking-widest font-black">
-                      4/4
-                    </span>
+                    <select
+                      value={clickTimeSignature}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setClickTimeSignature(val);
+                        audioEngine.setTimeSignature(val);
+                        onChangeTimeSignature?.(val);
+                      }}
+                      title="Compasso do Metrônomo"
+                      className="text-[9px] font-mono px-1 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-800/60 font-black cursor-pointer focus:outline-none focus:border-cyan-400"
+                    >
+                      {['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8'].map((ts) => (
+                        <option key={ts} value={ts} className="bg-zinc-950 text-cyan-200">{ts}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
