@@ -1,5 +1,5 @@
 [build]
 # Direciona os artefatos de compilação para fora da pasta Documents (evitando travamentos por OneDrive e indexador do Windows)
-target-dir = "C:/Users/Home/.recdaw-target"
+target-dir = "D:/.recdaw-target"
 incremental = false
 jobs = 2

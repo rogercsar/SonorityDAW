@@ -626,7 +626,14 @@ async fn main() {
         .expect("Erro ao construir aplicativo Tauri Sonority.DAW")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                let _ = native_audio::get_native_audio_engine().lock().map(|mut eng| eng.stop());
+                // Desliga ASIO/áudio com watchdog de 450ms para nunca travar o Windows ao fechar
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(450));
+                    std::process::exit(0);
+                });
+                if let Ok(mut eng) = native_audio::get_native_audio_engine().try_lock() {
+                    eng.stop();
+                }
                 std::process::exit(0);
             }
         });

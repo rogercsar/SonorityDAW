@@ -267,41 +267,43 @@ export function App() {
       try {
         const raw = localStorage.getItem('sonority_native_audio_settings');
         const saved = raw ? JSON.parse(raw) : {};
-        const devs = await companionService.getNativeAudioDevices().catch(() => []);
-        const hwAsio = devs.find((d) => {
-          const n = d.name.toLowerCase();
-          return (
-            d.host_api === 'ASIO' &&
-            !n.includes('asio4all') &&
-            !n.includes('flexasio') &&
-            !n.includes('jack') &&
-            (n.includes('umc') || n.includes('behringer') || d.max_input_channels >= 4)
-          );
-        });
-
-        let outDev = saved?.outputDevice || null;
-        let inDev = saved?.inputDevice || null;
+        let outDev: string | null = saved?.outputDevice || null;
+        let inDev: string | null = saved?.inputDevice || null;
+        let activeHostApi: string = saved?.hostApi || 'ASIO';
         const isGenericOrWdm = (name?: string | null) => {
           if (!name) return true;
           const nl = name.toLowerCase();
           return nl.includes('asio4all') || nl.includes('flexasio') || nl.includes('linha (') || nl.includes('alto-falantes');
         };
-        let activeHostApi = saved?.hostApi || 'ASIO';
-        if (hwAsio && (!saved?.hostApi || saved.hostApi === 'ASIO') && (isGenericOrWdm(inDev) || isGenericOrWdm(outDev))) {
-          outDev = hwAsio.name;
-          inDev = hwAsio.name;
-          activeHostApi = 'ASIO';
-          localStorage.setItem(
-            'sonority_native_audio_settings',
-            JSON.stringify({
-              ...saved,
-              hostApi: 'ASIO',
-              outputDevice: hwAsio.name,
-              outputDeviceId: hwAsio.name,
-              inputDevice: hwAsio.name,
-              inputDeviceId: hwAsio.name,
-            })
-          );
+
+        if (!outDev || !inDev || isGenericOrWdm(outDev) || isGenericOrWdm(inDev)) {
+          const devs = await companionService.getNativeAudioDevices().catch(() => []);
+          const hwAsio = devs.find((d) => {
+            const n = d.name.toLowerCase();
+            return (
+              d.host_api === 'ASIO' &&
+              !n.includes('asio4all') &&
+              !n.includes('flexasio') &&
+              !n.includes('jack') &&
+              (n.includes('umc') || n.includes('behringer') || d.max_input_channels >= 4)
+            );
+          });
+          if (hwAsio && (!saved?.hostApi || saved.hostApi === 'ASIO')) {
+            outDev = hwAsio.name;
+            inDev = hwAsio.name;
+            activeHostApi = 'ASIO';
+            localStorage.setItem(
+              'sonority_native_audio_settings',
+              JSON.stringify({
+                ...saved,
+                hostApi: 'ASIO',
+                outputDevice: hwAsio.name,
+                outputDeviceId: hwAsio.name,
+                inputDevice: hwAsio.name,
+                inputDeviceId: hwAsio.name,
+              })
+            );
+          }
         }
 
         if (inDev || outDev || activeHostApi) {
@@ -313,7 +315,9 @@ export function App() {
             buffer_size: saved?.bufferSize || 256,
             direct_monitoring: false,
           }).then(() => {
-            syncProjectInstruments(project.tracks, saved?.sampleRate || 48000);
+            if (currentView === 'studio') {
+              syncProjectInstruments(project.tracks, saved?.sampleRate || 48000);
+            }
           }).catch(() => null);
         }
       } catch {}
