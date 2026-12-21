@@ -608,6 +608,24 @@ fn register_snt_file_association() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn cleanup_orphaned_webview2_on_windows() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let ps_script = r#"
+$dawCount = @(Get-Process -Name 'Sonority.DAW','sonority-daw' -ErrorAction SilentlyContinue).Count
+if ($dawCount -le 1) {
+  Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*com.sonority.daw*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+"#;
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
 #[tokio::main]
 async fn main() {
     // 1. Inicia o bridge HTTP local (127.0.0.1:4848)
@@ -626,6 +644,9 @@ async fn main() {
     }
 
     // 3. Execução do app Desktop Tauri
+    #[cfg(target_os = "windows")]
+    cleanup_orphaned_webview2_on_windows();
+
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle();
@@ -698,15 +719,15 @@ async fn main() {
         .expect("Erro ao construir aplicativo Tauri Sonority.DAW")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
-                // Desliga ASIO/áudio com watchdog de 450ms para nunca travar o Windows ao fechar
+                // Watchdog de segurança caso ASIO/WebView2 demore para encerrar
                 std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(450));
+                    std::thread::sleep(std::time::Duration::from_millis(1200));
                     std::process::exit(0);
                 });
                 if let Ok(mut eng) = native_audio::get_native_audio_engine().try_lock() {
                     eng.stop();
                 }
-                std::process::exit(0);
+                native_midi::release_midi_connections();
             }
         });
 }
