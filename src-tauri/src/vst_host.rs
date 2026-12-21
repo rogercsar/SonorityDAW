@@ -1403,7 +1403,7 @@ impl InstrumentManager {
                     return Err("Este plugin VST3 não possui interface gráfica.".to_string());
                 }
                 let (w, h) = plugin.get_editor_size().unwrap_or((800, 600));
-                let handle = unsafe { vst3_host::plugin::WindowHandle::from_hwnd(hwnd) };
+                let handle = unsafe { vst3_host::plugin::WindowHandle::from_raw(hwnd) };
                 plugin
                     .open_editor(handle)
                     .map_err(|e| format!("Falha ao abrir interface gráfica VST3: {}", e))?;
@@ -1952,7 +1952,7 @@ impl InputFxManager {
                     return Err("Este plugin VST3 não possui interface gráfica.".to_string());
                 }
                 let (w, h) = plugin.get_editor_size().unwrap_or((800, 600));
-                let handle = unsafe { vst3_host::plugin::WindowHandle::from_hwnd(hwnd) };
+                let handle = unsafe { vst3_host::plugin::WindowHandle::from_raw(hwnd) };
                 plugin
                     .open_editor(handle)
                     .map_err(|e| format!("Falha ao abrir interface gráfica VST3: {}", e))?;
