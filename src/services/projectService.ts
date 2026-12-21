@@ -3,6 +3,7 @@ import { retryWithBackoff, getErrorMessage } from '../utils/retry';
 import { supabase, isSupabaseConfigured, getSupabaseStatus } from './supabase';
 import { audioEngine } from './audioEngine';
 import { deleteDesktopProject, isDesktopMediaUrl, isTauriDesktop, loadDesktopDocuments, saveDesktopDocument } from './desktopStorage';
+import { companionService } from './companionService';
 
 import { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl, LOCAL_AUDIO_PREFIX } from './audioStorage';
 export { storeLocalAudio, loadAudioFromStorage, isLocalAudioUrl };
@@ -874,5 +875,221 @@ export async function uploadAudioToStorage(file: Blob, fileName: string): Promis
   } catch (e) {
     console.warn('[Audio] Falha ao salvar áudio localmente:', e);
     return URL.createObjectURL(file);
+  }
+}
+
+interface SntEmbeddedAudioEntry {
+  mimeType: string;
+  dataBase64: string;
+}
+
+interface SntProjectPackage {
+  format: 'sonority-snt';
+  version: number;
+  exportedAt: string;
+  project: ProjectData;
+  embeddedAudio?: Record<string, SntEmbeddedAudioEntry>;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Falha ao ler Blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(dataBase64: string, mimeType = 'audio/wav'): Blob {
+  const binary = atob(dataBase64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+/** Exporta o projeto atual (metadados, estados de VST e áudios) para um arquivo portátil .snt */
+export async function exportProjectToSnt(
+  project: ProjectData
+): Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }> {
+  try {
+    const serialized = serializeProject(project);
+    const embeddedAudio: Record<string, SntEmbeddedAudioEntry> = {};
+
+    const uniqueAudioUrls = new Set<string>();
+    for (const track of serialized.tracks || []) {
+      for (const clip of track.clips || []) {
+        if (clip.audioUrl && typeof clip.audioUrl === 'string') {
+          uniqueAudioUrls.add(clip.audioUrl);
+        }
+      }
+    }
+
+    for (const audioUrl of uniqueAudioUrls) {
+      try {
+        const blob = await loadAudioFromStorage(audioUrl);
+        if (blob && blob.size > 0) {
+          const dataBase64 = await blobToBase64(blob);
+          embeddedAudio[audioUrl] = {
+            mimeType: blob.type || 'audio/wav',
+            dataBase64,
+          };
+        }
+      } catch (err) {
+        console.warn('[SNT] Falha ao embutir áudio:', audioUrl, err);
+      }
+    }
+
+    const pkg: SntProjectPackage = {
+      format: 'sonority-snt',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      project: serialized,
+      embeddedAudio,
+    };
+
+    const jsonData = JSON.stringify(pkg);
+    const safeName = (serialized.name || 'Projeto_Sonority').replace(/[<>:"/\\|?*]+/g, '_').trim() || 'Projeto_Sonority';
+
+    if (isTauriDesktop()) {
+      const { save } = await import('@tauri-apps/api/dialog');
+      const selected = await save({
+        title: 'Salvar Projeto Sonority (.snt)',
+        defaultPath: `${safeName}.snt`,
+        filters: [{ name: 'Projeto Sonority DAW', extensions: ['snt'] }],
+      });
+      if (!selected) {
+        return { ok: false, canceled: true };
+      }
+      const targetPath = selected.toLowerCase().endsWith('.snt') ? selected : `${selected}.snt`;
+      await companionService.saveSntFile(targetPath, jsonData);
+      return { ok: true, filePath: targetPath };
+    }
+
+    const blob = new Blob([jsonData], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.snt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true, filePath: `${safeName}.snt` };
+  } catch (err) {
+    return { ok: false, error: getErrorMessage(err) };
+  }
+}
+
+/** Importa um projeto a partir de um arquivo .snt (ou caminho passado na inicialização) */
+export async function importProjectFromSnt(
+  explicitFilePath?: string
+): Promise<{ ok: boolean; project?: ProjectData; filePath?: string; canceled?: boolean; error?: string }> {
+  try {
+    let rawJson = '';
+    let resolvedPath = explicitFilePath;
+
+    if (isTauriDesktop()) {
+      if (!resolvedPath) {
+        const { open } = await import('@tauri-apps/api/dialog');
+        const selected = await open({
+          title: 'Abrir Projeto Sonority (.snt)',
+          multiple: false,
+          filters: [{ name: 'Projeto Sonority DAW', extensions: ['snt'] }],
+        });
+        if (!selected || Array.isArray(selected)) {
+          return { ok: false, canceled: true };
+        }
+        resolvedPath = selected;
+      }
+      rawJson = await companionService.loadSntFile(resolvedPath);
+    } else {
+      const picked = await new Promise<{ name: string; text: string } | null>((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.snt,application/json';
+        input.onchange = async () => {
+          const file = input.files?.[0];
+          if (!file) {
+            resolve(null);
+            return;
+          }
+          resolve({ name: file.name, text: await file.text() });
+        };
+        input.oncancel = () => resolve(null);
+        input.click();
+      });
+      if (!picked) {
+        return { ok: false, canceled: true };
+      }
+      resolvedPath = picked.name;
+      rawJson = picked.text;
+    }
+
+    const parsed = JSON.parse(rawJson) as Partial<SntProjectPackage> | ProjectData;
+    const isEnvelope =
+      parsed &&
+      typeof parsed === 'object' &&
+      'project' in parsed &&
+      (parsed as SntProjectPackage).project;
+
+    const rawProject = isEnvelope
+      ? (parsed as SntProjectPackage).project
+      : (parsed as ProjectData);
+
+    if (!rawProject || !Array.isArray(rawProject.tracks)) {
+      return { ok: false, error: 'Arquivo .snt inválido ou corrompido.' };
+    }
+
+    const embeddedAudio = isEnvelope ? (parsed as SntProjectPackage).embeddedAudio || {} : {};
+    const projectId = rawProject.id || `proj-${Date.now()}`;
+    const remappedUrls = new Map<string, string>();
+
+    for (const [oldUrl, entry] of Object.entries(embeddedAudio)) {
+      if (!entry?.dataBase64) continue;
+      try {
+        const blob = base64ToBlob(entry.dataBase64, entry.mimeType || 'audio/wav');
+        const ext = (entry.mimeType || '').includes('ogg')
+          ? 'ogg'
+          : (entry.mimeType || '').includes('mpeg')
+            ? 'mp3'
+            : 'wav';
+        const storedUrl = await storeLocalAudio(blob, projectId, ext);
+        if (storedUrl) {
+          remappedUrls.set(oldUrl, storedUrl);
+        }
+      } catch (err) {
+        console.warn('[SNT] Falha ao restaurar áudio embutido:', oldUrl, err);
+      }
+    }
+
+    const restoredTracks: AudioTrack[] = rawProject.tracks.map((track) => ({
+      ...track,
+      clips: (track.clips || []).map((clip) => ({
+        ...clip,
+        audioUrl: clip.audioUrl && remappedUrls.has(clip.audioUrl)
+          ? remappedUrls.get(clip.audioUrl)!
+          : clip.audioUrl,
+      })),
+    }));
+
+    const restoredProject: ProjectData = {
+      ...rawProject,
+      id: projectId,
+      name: rawProject.name || 'Projeto Importado',
+      tracks: restoredTracks,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await storeLocalProject(restoredProject);
+    return { ok: true, project: restoredProject, filePath: resolvedPath };
+  } catch (err) {
+    return { ok: false, error: getErrorMessage(err) };
   }
 }

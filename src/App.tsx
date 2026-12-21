@@ -3,7 +3,7 @@ import { ProjectData, AudioTrack, AudioClip, TrackPlugins, AudioDeviceSettings, 
 import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from './utils/pluginDefaults';
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
-import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage, getProjectFingerprint } from './services/projectService';
+import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage, getProjectFingerprint, exportProjectToSnt, importProjectFromSnt } from './services/projectService';
 import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 import { isTauriDesktop, listDesktopUserProfiles, saveDesktopUserProfile } from './services/desktopStorage';
@@ -200,7 +200,6 @@ export function App() {
       }
 
       if (storedUser) {
-        if (storedView && storedView !== 'landing' && storedView !== 'telao') return storedView;
         return 'dashboard';
       }
 
@@ -626,6 +625,18 @@ export function App() {
       }
       if (updated) {
         window.dispatchEvent(new Event('sonority:vst-library-updated'));
+      }
+      const launchSntPath = await companionService.getLaunchSntFile();
+      if (launchSntPath) {
+        const res = await importProjectFromSnt(launchSntPath);
+        if (res.ok && res.project) {
+          activateProjectTab(res.project);
+          setCurrentView('studio');
+          setSavedProjectsList((prev) => {
+            const exists = prev.some((p) => p.id === res.project!.id);
+            return exists ? prev.map((p) => (p.id === res.project!.id ? res.project! : p)) : [res.project!, ...prev];
+          });
+        }
       }
     })();
   }, []);
@@ -2322,6 +2333,44 @@ export function App() {
     }
   }, [project, showAlert, snapshotProjectVstStates]);
 
+  const handleSaveAsSnt = useCallback(async () => {
+    setAsyncStatus({ kind: 'info', message: 'Exportando projeto (.snt)…' });
+    const projectToExport = await snapshotProjectVstStates(project);
+    const res = await exportProjectToSnt(projectToExport);
+    if (res.canceled) {
+      setAsyncStatus(null);
+      return;
+    }
+    if (!res.ok) {
+      setAsyncStatus({ kind: 'error', message: res.error || 'Erro ao salvar arquivo .snt' });
+      showAlert('Erro ao salvar (.snt)', res.error || 'Não foi possível exportar o arquivo .snt.', 'error');
+      return;
+    }
+    setAsyncStatus({ kind: 'success', message: 'Arquivo .snt salvo com sucesso.' });
+    showAlert('Arquivo .snt salvo', `Projeto exportado com sucesso${res.filePath ? ` em:\n${res.filePath}` : '.'}`);
+  }, [project, showAlert, snapshotProjectVstStates]);
+
+  const handleOpenSntFile = useCallback(async (explicitPath?: string) => {
+    setAsyncStatus({ kind: 'info', message: 'Abrindo arquivo .snt…' });
+    const res = await importProjectFromSnt(explicitPath);
+    if (res.canceled) {
+      setAsyncStatus(null);
+      return;
+    }
+    if (!res.ok || !res.project) {
+      setAsyncStatus({ kind: 'error', message: res.error || 'Erro ao abrir arquivo .snt' });
+      showAlert('Erro ao abrir (.snt)', res.error || 'Não foi possível carregar o arquivo .snt.', 'error');
+      return;
+    }
+    activateProjectTab(res.project);
+    setCurrentView('studio');
+    setSavedProjectsList((prev) => {
+      const exists = prev.some((p) => p.id === res.project!.id);
+      return exists ? prev.map((p) => (p.id === res.project!.id ? res.project! : p)) : [res.project!, ...prev];
+    });
+    setAsyncStatus({ kind: 'success', message: `Projeto "${res.project.name}" aberto.` });
+  }, [showAlert]);
+
   // ─── Keyboard shortcuts & Virtual Computer Piano (A-P keys, Z/X octave, Spacebar, Ctrl+Z, etc.) ──
   useEffect(() => {
     const isInstActive = Boolean(
@@ -3053,6 +3102,8 @@ export function App() {
           }}
           onNewProject={handleNewProjectRequested}
           onOpenProject={handleOpenProjectRequested}
+          onOpenSntFile={() => { void handleOpenSntFile(); }}
+          onSaveAsSnt={() => { void handleSaveAsSnt(); }}
           recentProjects={(savedProjectsList.length > 0 ? savedProjectsList : getStoredLocalProjects())
             .slice()
             .sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))

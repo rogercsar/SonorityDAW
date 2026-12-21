@@ -16,6 +16,8 @@ export interface MenuBarProps {
   onSaveAsProject?: () => void;
   onNewProject?: () => void;
   onOpenProject?: () => void;
+  onOpenSntFile?: () => void;
+  onSaveAsSnt?: () => void;
   recentProjects?: RecentProjectItem[];
   onOpenRecentProject?: (projectId: string) => void;
   onOpenExport?: () => void;
@@ -222,6 +224,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onSaveAsProject,
   onNewProject,
   onOpenProject,
+  onOpenSntFile,
+  onSaveAsSnt,
   recentProjects = [],
   onOpenRecentProject,
   onOpenExport,
@@ -335,10 +339,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       items: [
         { label: "Novo projeto", shortcut: "Ctrl+N", action: onNewProject },
         { label: "Abrir projeto...", shortcut: "Ctrl+O", action: onOpenProject },
+        { label: "Abrir arquivo (.snt)...", action: onOpenSntFile },
         { label: "Abrir recentes", submenu: recentSubmenu },
         { separator: true },
         { label: "Salvar projeto", shortcut: "Ctrl+S", action: onSaveProject },
         { label: "Salvar como...", shortcut: "Ctrl+Shift+S", action: onSaveAsProject || onSaveProject },
+        { label: "Salvar arquivo como (.snt)...", action: onSaveAsSnt },
         { separator: true },
         { label: "Importar vídeo para sincronização...", action: onOpenImportVideo },
         { label: "Exportar áudio / renderizar...", shortcut: "Ctrl+Alt+R", action: onOpenExport },

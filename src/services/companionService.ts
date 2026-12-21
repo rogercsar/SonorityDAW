@@ -1297,6 +1297,30 @@ class CompanionService {
     return restored;
   }
 
+  async getLaunchSntFile(): Promise<string | null> {
+    if (!this.isTauriAvailable()) return null;
+    try {
+      const res = await window.__TAURI__!.invoke<string | null>('get_launch_snt_file');
+      return res || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveSntFile(filePath: string, jsonData: string): Promise<void> {
+    if (!this.isTauriAvailable()) {
+      throw new Error('saveSntFile disponível apenas no aplicativo Desktop.');
+    }
+    await window.__TAURI__!.invoke('save_snt_file', { filePath, jsonData });
+  }
+
+  async loadSntFile(filePath: string): Promise<string> {
+    if (!this.isTauriAvailable()) {
+      throw new Error('loadSntFile disponível apenas no aplicativo Desktop.');
+    }
+    return window.__TAURI__!.invoke<string>('load_snt_file', { filePath });
+  }
+
   /**
    * Indica se o motor de áudio nativo de hardware está atualmente ativo
    */

@@ -540,6 +540,31 @@ fn release_native_midi_ports() {
     native_midi::release_midi_connections();
 }
 
+#[tauri::command]
+fn get_launch_snt_file() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .find(|arg| arg.to_lowercase().ends_with(".snt") && std::path::Path::new(arg).is_file())
+}
+
+#[tauri::command]
+async fn save_snt_file(file_path: String, json_data: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        std::fs::write(&file_path, json_data).map_err(|e| format!("Erro ao salvar arquivo .snt: {}", e))
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de gravação .snt: {}", e))?
+}
+
+#[tauri::command]
+async fn load_snt_file(file_path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        std::fs::read_to_string(&file_path).map_err(|e| format!("Erro ao ler arquivo .snt: {}", e))
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de leitura .snt: {}", e))?
+}
+
 #[tokio::main]
 async fn main() {
     // 1. Inicia o bridge HTTP local (127.0.0.1:4848)
@@ -621,6 +646,9 @@ async fn main() {
             get_native_midi_devices,
             refresh_native_midi_devices,
             release_native_midi_ports,
+            get_launch_snt_file,
+            save_snt_file,
+            load_snt_file,
         ])
         .build(tauri::generate_context!())
         .expect("Erro ao construir aplicativo Tauri Sonority.DAW")
