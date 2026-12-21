@@ -1027,14 +1027,32 @@ class CompanionService {
     }).catch(() => null);
   }
 
+  private lastInstrumentPeaks: Record<string, number> = {};
+  private lastInstrumentPeaksAt = 0;
+  private instrumentPeaksInFlight: Promise<Record<string, number>> | null = null;
+
   async getTrackInstrumentPeaks(): Promise<Record<string, number>> {
     if (!this.isTauriAvailable()) return {};
-    try {
-      const res = await window.__TAURI__!.invoke<Record<string, number>>('get_track_instrument_peaks');
-      return res || {};
-    } catch {
-      return {};
+    const now = performance.now();
+    if (now - this.lastInstrumentPeaksAt < 60) {
+      return this.lastInstrumentPeaks;
     }
+    if (this.instrumentPeaksInFlight) {
+      return this.instrumentPeaksInFlight;
+    }
+    this.instrumentPeaksInFlight = (async () => {
+      try {
+        const res = await window.__TAURI__!.invoke<Record<string, number>>('get_track_instrument_peaks');
+        this.lastInstrumentPeaks = res || {};
+        this.lastInstrumentPeaksAt = performance.now();
+        return this.lastInstrumentPeaks;
+      } catch {
+        return {};
+      } finally {
+        this.instrumentPeaksInFlight = null;
+      }
+    })();
+    return this.instrumentPeaksInFlight;
   }
 
   async getTrackInstrumentDebug(trackId: string): Promise<{

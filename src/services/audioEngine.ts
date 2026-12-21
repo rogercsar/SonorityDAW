@@ -1579,14 +1579,30 @@ export class AudioEngine {
     this.animFrameId = requestAnimationFrame(tick);
   }
 
+  private masterPeakData: Uint8Array<ArrayBuffer> | null = null;
+  private masterPeakDataL: Uint8Array<ArrayBuffer> | null = null;
+  private masterPeakDataR: Uint8Array<ArrayBuffer> | null = null;
+  private trackPeakScratch: Uint8Array<ArrayBuffer> | null = null;
+
+  private getScratchBuffer(
+    current: Uint8Array<ArrayBuffer> | null,
+    size: number
+  ): Uint8Array<ArrayBuffer> {
+    if (!current || current.length !== size) {
+      return new Uint8Array(size);
+    }
+    return current;
+  }
+
   // --- Real-time Metering ---
   public getMasterPeak(): number {
     if (!this.masterAnalyser) return 0;
-    const data = new Uint8Array(this.masterAnalyser.frequencyBinCount);
-    this.masterAnalyser.getByteTimeDomainData(data);
+    const len = this.masterAnalyser.frequencyBinCount;
+    this.masterPeakData = this.getScratchBuffer(this.masterPeakData, len);
+    this.masterAnalyser.getByteTimeDomainData(this.masterPeakData);
     let max = 0;
-    for (let i = 0; i < data.length; i++) {
-      const val = Math.abs(data[i] - 128) / 128;
+    for (let i = 0; i < len; i++) {
+      const val = Math.abs(this.masterPeakData[i] - 128) / 128;
       if (val > max) max = val;
     }
     return max;
@@ -1596,18 +1612,20 @@ export class AudioEngine {
     let maxL = 0;
     let maxR = 0;
     if (this.masterAnalyserL) {
-      const dataL = new Uint8Array(this.masterAnalyserL.frequencyBinCount);
-      this.masterAnalyserL.getByteTimeDomainData(dataL);
-      for (let i = 0; i < dataL.length; i++) {
-        const val = Math.abs(dataL[i] - 128) / 128;
+      const lenL = this.masterAnalyserL.frequencyBinCount;
+      this.masterPeakDataL = this.getScratchBuffer(this.masterPeakDataL, lenL);
+      this.masterAnalyserL.getByteTimeDomainData(this.masterPeakDataL);
+      for (let i = 0; i < lenL; i++) {
+        const val = Math.abs(this.masterPeakDataL[i] - 128) / 128;
         if (val > maxL) maxL = val;
       }
     }
     if (this.masterAnalyserR) {
-      const dataR = new Uint8Array(this.masterAnalyserR.frequencyBinCount);
-      this.masterAnalyserR.getByteTimeDomainData(dataR);
-      for (let i = 0; i < dataR.length; i++) {
-        const val = Math.abs(dataR[i] - 128) / 128;
+      const lenR = this.masterAnalyserR.frequencyBinCount;
+      this.masterPeakDataR = this.getScratchBuffer(this.masterPeakDataR, lenR);
+      this.masterAnalyserR.getByteTimeDomainData(this.masterPeakDataR);
+      for (let i = 0; i < lenR; i++) {
+        const val = Math.abs(this.masterPeakDataR[i] - 128) / 128;
         if (val > maxR) maxR = val;
       }
     }
@@ -1622,19 +1640,21 @@ export class AudioEngine {
     let max = 0;
     const nodes = this.trackNodesMap.get(trackId);
     if (nodes) {
-      const data = new Uint8Array(nodes.analyserNode.frequencyBinCount);
-      nodes.analyserNode.getByteTimeDomainData(data);
-      for (let i = 0; i < data.length; i++) {
-        const val = Math.abs(data[i] - 128) / 128;
+      const len = nodes.analyserNode.frequencyBinCount;
+      this.trackPeakScratch = this.getScratchBuffer(this.trackPeakScratch, len);
+      nodes.analyserNode.getByteTimeDomainData(this.trackPeakScratch);
+      for (let i = 0; i < len; i++) {
+        const val = Math.abs(this.trackPeakScratch[i] - 128) / 128;
         if (val > max) max = val;
       }
     }
     const inputAnalyser = this.trackInputAnalysers.get(trackId);
     if (inputAnalyser) {
-      const data = new Uint8Array(inputAnalyser.frequencyBinCount);
-      inputAnalyser.getByteTimeDomainData(data);
-      for (let i = 0; i < data.length; i++) {
-        const val = Math.abs(data[i] - 128) / 128;
+      const len = inputAnalyser.frequencyBinCount;
+      this.trackPeakScratch = this.getScratchBuffer(this.trackPeakScratch, len);
+      inputAnalyser.getByteTimeDomainData(this.trackPeakScratch);
+      for (let i = 0; i < len; i++) {
+        const val = Math.abs(this.trackPeakScratch[i] - 128) / 128;
         if (val > max) max = val;
       }
     }

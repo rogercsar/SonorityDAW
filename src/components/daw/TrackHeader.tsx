@@ -429,13 +429,19 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({
     if (!hasInstrument) return;
 
     let cancelled = false;
+    let inFlight = false;
     const timer = window.setInterval(async () => {
-      if (cancelled) return;
-      const peaks = await companionService.getTrackInstrumentPeaks();
-      if (cancelled) return;
-      const p = peaks[track.id] || 0;
-      audioEngine.setTrackLivePeak(track.id, p);
-    }, 50);
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const peaks = await companionService.getTrackInstrumentPeaks();
+        if (cancelled) return;
+        const p = peaks[track.id] || 0;
+        audioEngine.setTrackLivePeak(track.id, p);
+      } finally {
+        inFlight = false;
+      }
+    }, 75);
 
     return () => {
       cancelled = true;
