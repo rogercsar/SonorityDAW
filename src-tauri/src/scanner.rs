@@ -176,7 +176,7 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                             "zebra", "bazille", "hive", "monark", "razor", "dsk", "4front",
                             "moog", "juno", "jupiter", "prophet", "dx7", "polysix", "wavestation",
                             "monster", "keyz", "ethnica", "octachord", "chord", "soundscape",
-                            "ukulele", "toys",
+                            "ukulele", "toys", "general",
                         ];
                         let path_keywords = [
                             "\\vsti\\", "/vsti/", "\\instruments\\", "/instruments/",

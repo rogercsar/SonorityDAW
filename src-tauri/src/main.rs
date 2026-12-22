@@ -111,9 +111,13 @@ fn get_native_audio_devices() -> Vec<NativeDeviceInfo> {
 }
 
 #[tauri::command]
-fn start_native_audio_engine(settings: NativeAudioSettings) -> Result<NativeEngineStatus, String> {
-    let mut engine = get_native_audio_engine().lock().map_err(|e| e.to_string())?;
-    engine.start(settings)
+async fn start_native_audio_engine(settings: NativeAudioSettings) -> Result<NativeEngineStatus, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut engine = get_native_audio_engine().lock().map_err(|e| e.to_string())?;
+        engine.start(settings)
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de áudio: {}", e))?
 }
 
 #[tauri::command]
@@ -217,38 +221,41 @@ async fn load_track_instrument(track_id: String, file_path: String, format: Stri
 }
 
 #[tauri::command]
-fn unload_track_instrument(track_id: String) {
-    let old_slot = vst_host::get_global_instrument_manager()
-        .lock()
-        .ok()
-        .and_then(|mut mgr| mgr.slots.remove(&track_id));
-    drop(old_slot);
+async fn unload_track_instrument(track_id: String) {
+    let _ = tokio::task::spawn_blocking(move || {
+        let old_slot = vst_host::get_global_instrument_manager()
+            .lock()
+            .ok()
+            .and_then(|mut mgr| mgr.slots.remove(&track_id));
+        drop(old_slot);
+    })
+    .await;
 }
 
 #[tauri::command]
 fn send_track_midi(track_id: String, status: u8, data1: u8, data2: u8) {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().try_lock() {
         mgr.send_midi(&track_id, status, data1, data2);
     }
 }
 
 #[tauri::command]
 fn set_track_instrument_param(track_id: String, index: i32, value: f32) {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().try_lock() {
         mgr.set_parameter(&track_id, index, value);
     }
 }
 
 #[tauri::command]
 fn set_track_instrument_mix(track_id: String, volume: f32, pan: f32, muted: bool, enabled: bool) {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().try_lock() {
         mgr.set_track_mix(&track_id, volume, pan, muted, enabled);
     }
 }
 
 #[tauri::command]
 fn get_track_instrument_peaks() -> std::collections::HashMap<String, f32> {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().try_lock() {
         return mgr.get_peaks();
     }
     std::collections::HashMap::new()
@@ -265,7 +272,7 @@ struct TrackInstrumentDebugInfo {
 
 #[tauri::command]
 fn get_track_instrument_debug(track_id: String) -> Option<TrackInstrumentDebugInfo> {
-    if let Ok(mgr) = vst_host::get_global_instrument_manager().lock() {
+    if let Ok(mgr) = vst_host::get_global_instrument_manager().try_lock() {
         return mgr.get_debug_info(&track_id).map(|(backend, render_calls, midi_rx_count, last_peak, last_error)| {
             TrackInstrumentDebugInfo {
                 backend,
