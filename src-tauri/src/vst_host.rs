@@ -10,6 +10,23 @@ use vst::plugin::Plugin;
 use vst::buffer::{AudioBuffer, SendEventBuffer};
 use vst::event::MidiEvent;
 
+/// Garante inicialização COM STA (Single-Threaded Apartment) em threads de trabalho no Windows
+/// antes de carregar ou interagir com DLLs VST2/VST3.
+#[inline]
+pub fn ensure_com_sta() {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "ole32")]
+        extern "system" {
+            fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+        }
+        const COINIT_APARTMENTTHREADED: u32 = 0x2;
+        unsafe {
+            let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        }
+    }
+}
+
 // ─── 1. Configuração Rígida de Áudio (Sample Rate e Buffer) ──────────────────────────
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;
 pub const STUDIO_SAMPLE_RATE: f32 = 48000.0;
@@ -894,6 +911,8 @@ unsafe impl Send for InstrumentBackend {}
 
 pub struct TrackInstrumentSlot {
     pub backend: InstrumentBackend,
+    pub file_path: String,
+    pub name: String,
     pub volume: f32,
     pub pan: f32,
     pub muted: bool,
@@ -1132,13 +1151,12 @@ impl InstrumentManager {
         }
     }
 
-    pub fn load_track_instrument(
-        &mut self,
-        track_id: &str,
+    pub fn build_instrument_slot(
         file_path: &str,
         format: &str,
         sample_rate: f32,
-    ) -> Result<String, String> {
+    ) -> Result<(String, TrackInstrumentSlot), String> {
+        ensure_com_sta();
         let path = Path::new(file_path);
         if !path.exists() {
             return Err(format!("Arquivo do instrumento não encontrado: {}", file_path));
@@ -1157,10 +1175,12 @@ impl InstrumentManager {
             let synth = rustysynth::Synthesizer::new(&sf, &settings)
                 .map_err(|e| format!("Erro ao inicializar sintetizador SoundFont: {:?}", e))?;
             let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("SoundFont").to_string();
-            self.slots.insert(
-                track_id.to_string(),
+            return Ok((
+                name.clone(),
                 TrackInstrumentSlot {
                     backend: InstrumentBackend::SoundFont(synth),
+                    file_path: file_path.to_string(),
+                    name,
                     volume: 1.0,
                     pan: 0.0,
                     muted: false,
@@ -1176,8 +1196,7 @@ impl InstrumentManager {
                     midi_rx_count: 0,
                     last_error: None,
                 },
-            );
-            return Ok(name);
+            ));
         }
 
         if fmt_lower == "vst3" || ext_lower == "vst3" {
@@ -1243,8 +1262,8 @@ impl InstrumentManager {
                 Ok(Err(e)) => return Err(e),
                 Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
             };
-            self.slots.insert(
-                track_id.to_string(),
+            return Ok((
+                name.clone(),
                 TrackInstrumentSlot {
                     backend: InstrumentBackend::Vst3 {
                         plugin,
@@ -1255,6 +1274,8 @@ impl InstrumentManager {
                         carry_pos: 0,
                         carry_len: 0,
                     },
+                    file_path: file_path.to_string(),
+                    name,
                     volume: 1.0,
                     pan: 0.0,
                     muted: false,
@@ -1270,8 +1291,7 @@ impl InstrumentManager {
                     midi_rx_count: 0,
                     last_error: None,
                 },
-            );
-            return Ok(name);
+            ));
         }
 
         if path.is_file() {
@@ -1310,19 +1330,26 @@ impl InstrumentManager {
         instance.resume();
         instance.start_process();
         let info = instance.get_info();
+        let name = if info.name.trim().is_empty() {
+            path.file_stem().and_then(|s| s.to_str()).unwrap_or("VST2 Instrument").to_string()
+        } else {
+            info.name.clone()
+        };
         let vst_session = VstActiveSession {
             instance,
             config,
-            name: info.name.clone(),
+            name: name.clone(),
             inputs_count: info.inputs as usize,
             outputs_count: info.outputs as usize,
             pending_midi: Vec::with_capacity(64),
             event_buffer: SendEventBuffer::default(),
         };
-        self.slots.insert(
-            track_id.to_string(),
+        Ok((
+            name.clone(),
             TrackInstrumentSlot {
                 backend: InstrumentBackend::Vst2(vst_session),
+                file_path: file_path.to_string(),
+                name,
                 volume: 1.0,
                 pan: 0.0,
                 muted: false,
@@ -1338,8 +1365,24 @@ impl InstrumentManager {
                 midi_rx_count: 0,
                 last_error: None,
             },
-        );
-        Ok(info.name)
+        ))
+    }
+
+    pub fn load_track_instrument(
+        &mut self,
+        track_id: &str,
+        file_path: &str,
+        format: &str,
+        sample_rate: f32,
+    ) -> Result<String, String> {
+        if let Some(existing) = self.slots.get(track_id) {
+            if existing.file_path.eq_ignore_ascii_case(file_path) {
+                return Ok(existing.name.clone());
+            }
+        }
+        let (name, slot) = Self::build_instrument_slot(file_path, format, sample_rate)?;
+        self.slots.insert(track_id.to_string(), slot);
+        Ok(name)
     }
 
     pub fn unload_track_instrument(&mut self, track_id: &str) {
@@ -1609,6 +1652,7 @@ pub struct InputFxSlot {
     pub backend: InputFxBackend,
     pub enabled: bool,
     pub name: String,
+    pub file_path: String,
 }
 
 impl InputFxSlot {
@@ -1701,26 +1745,30 @@ impl InputFxManager {
         self.active_monitoring_tracks = track_ids.into_iter().collect();
     }
 
-    fn set_slot(&mut self, track_id: &str, slot_index: usize, slot: InputFxSlot) {
+    pub fn set_slot_and_take_old(&mut self, track_id: &str, slot_index: usize, slot: InputFxSlot) -> Option<InputFxSlot> {
         let chain = self.chains.entry(track_id.to_string()).or_default();
         if slot_index < chain.len() {
-            chain[slot_index] = slot;
+            Some(std::mem::replace(&mut chain[slot_index], slot))
         } else {
             chain.push(slot);
+            None
         }
+    }
+
+    fn set_slot(&mut self, track_id: &str, slot_index: usize, slot: InputFxSlot) {
+        let _ = self.set_slot_and_take_old(track_id, slot_index, slot);
     }
 
     fn get_slot_mut(&mut self, track_id: &str, slot_index: usize) -> Option<&mut InputFxSlot> {
         self.chains.get_mut(track_id).and_then(|c| c.get_mut(slot_index))
     }
 
-    fn load_vst3_fx(
-        &mut self,
-        track_id: &str,
-        slot_index: usize,
+    fn build_vst3_fx_slot(
         path: &Path,
+        orig_file_path: &str,
         sample_rate: f32,
-    ) -> Result<String, String> {
+    ) -> Result<(String, InputFxSlot), String> {
+        ensure_com_sta();
         let block_size = 256usize;
         let sr = sample_rate.max(8000.0) as f64;
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, vst3_host::Plugin, vst3_host::audio::BusAudioBuffers), String> {
@@ -1770,9 +1818,8 @@ impl InputFxManager {
             Ok(Err(e)) => return Err(e),
             Err(_) => return Err("O plugin VST3 gerou uma exceção interna ao carregar.".to_string()),
         };
-        self.set_slot(
-            track_id,
-            slot_index,
+        Ok((
+            name.clone(),
             InputFxSlot {
                 backend: InputFxBackend::Vst3 {
                     plugin,
@@ -1781,20 +1828,18 @@ impl InputFxManager {
                     sample_rate: sr,
                 },
                 enabled: true,
-                name: name.clone(),
+                name,
+                file_path: orig_file_path.to_string(),
             },
-        );
-        Ok(name)
+        ))
     }
 
-    pub fn load_fx(
-        &mut self,
-        track_id: &str,
-        slot_index: usize,
+    pub fn build_fx_slot(
         file_path: &str,
         format: &str,
         sample_rate: f32,
-    ) -> Result<String, String> {
+    ) -> Result<(String, InputFxSlot), String> {
+        ensure_com_sta();
         let path = Path::new(file_path);
         if !path.exists() {
             return Err(format!("Arquivo do plugin não encontrado: {}", file_path));
@@ -1804,7 +1849,7 @@ impl InputFxManager {
         let ext_lower = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
         if fmt_lower == "vst3" || ext_lower == "vst3" {
-            return self.load_vst3_fx(track_id, slot_index, path, sample_rate);
+            return Self::build_vst3_fx_slot(path, file_path, sample_rate);
         }
 
         if path.is_file() {
@@ -1844,8 +1889,8 @@ impl InputFxManager {
                     for cand in vst3_candidates {
                         let cand_path = Path::new(&cand);
                         if cand_path.exists() {
-                            if let Ok(name) = self.load_vst3_fx(track_id, slot_index, cand_path, sample_rate) {
-                                return Ok(name);
+                            if let Ok(res) = Self::build_vst3_fx_slot(cand_path, file_path, sample_rate) {
+                                return Ok(res);
                             }
                         }
                     }
@@ -1876,24 +1921,42 @@ impl InputFxManager {
             pending_midi: Vec::new(),
             event_buffer: SendEventBuffer::default(),
         };
-        self.set_slot(
-            track_id,
-            slot_index,
+        Ok((
+            name.clone(),
             InputFxSlot {
                 backend: InputFxBackend::Vst2(vst_session),
                 enabled: true,
-                name: name.clone(),
+                name,
+                file_path: file_path.to_string(),
             },
-        );
+        ))
+    }
+
+    pub fn load_fx(
+        &mut self,
+        track_id: &str,
+        slot_index: usize,
+        file_path: &str,
+        format: &str,
+        sample_rate: f32,
+    ) -> Result<String, String> {
+        if let Some(existing) = self.get_slot_mut(track_id, slot_index) {
+            if existing.file_path.eq_ignore_ascii_case(file_path) {
+                return Ok(existing.name.clone());
+            }
+        }
+        let (name, slot) = Self::build_fx_slot(file_path, format, sample_rate)?;
+        self.set_slot(track_id, slot_index, slot);
         Ok(name)
     }
 
-    pub fn unload_fx(&mut self, track_id: &str, slot_index: Option<usize>) {
+    pub fn unload_fx_and_take(&mut self, track_id: &str, slot_index: Option<usize>) -> Vec<InputFxSlot> {
+        let mut removed = Vec::new();
         match slot_index {
             Some(idx) => {
                 if let Some(chain) = self.chains.get_mut(track_id) {
                     if idx < chain.len() {
-                        chain.remove(idx);
+                        removed.push(chain.remove(idx));
                     }
                     if chain.is_empty() {
                         self.chains.remove(track_id);
@@ -1901,9 +1964,16 @@ impl InputFxManager {
                 }
             }
             None => {
-                self.chains.remove(track_id);
+                if let Some(chain) = self.chains.remove(track_id) {
+                    removed.extend(chain);
+                }
             }
         }
+        removed
+    }
+
+    pub fn unload_fx(&mut self, track_id: &str, slot_index: Option<usize>) {
+        let _ = self.unload_fx_and_take(track_id, slot_index);
     }
 
     pub fn set_enabled(&mut self, track_id: &str, slot_index: usize, enabled: bool) {

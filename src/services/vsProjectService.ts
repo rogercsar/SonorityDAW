@@ -24,6 +24,10 @@ export function getVSBufferCache(id: string): AudioBuffer | undefined {
   return vsBufferMemoryCache.get(id);
 }
 
+export function clearVSBufferCache(): void {
+  vsBufferMemoryCache.clear();
+}
+
 export const STEM_TYPE_CONFIG: Record<
   VSSubTrackType, 
   { label: string; color: string; defaultPan: number }

@@ -4,7 +4,7 @@ import { DEFAULT_HARMONY_AI_SETTINGS, DEFAULT_VOCAL_MIX_SETTINGS } from './utils
 import { audioEngine } from './services/audioEngine';
 import { videoSyncEngine } from './services/videoSyncEngine';
 import { getDefaultDemoProject, createEmptyProject, saveProject, getStoredLocalProjects, loadUserProjects, saveUserProfile, fetchUserProfile, deleteProject, storeProjectAudio, loadAudioFromStorage, getProjectFingerprint, exportProjectToSnt, importProjectFromSnt } from './services/projectService';
-import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache } from './services/vsProjectService';
+import { convertVSProjectToDAW, getVSBufferCache, setVSBufferCache, clearVSBufferCache } from './services/vsProjectService';
 import { supabase, isSupabaseConfigured } from './services/supabase';
 import { isTauriDesktop, listDesktopUserProfiles, saveDesktopUserProfile } from './services/desktopStorage';
 import { storeLocalVideo } from './services/videoStorageService';
@@ -89,41 +89,58 @@ function getProjectEndTime(project: ProjectData): number {
 
 async function restoreProjectAudioBuffers(project: ProjectData): Promise<ProjectData> {
   const demo = project.id === 'demo-project-01' ? getDefaultDemoProject() : null;
-  const tracks = await Promise.all((project.tracks || []).map(async (track, trackIndex) => {
-    const restoreClips = async (clips: AudioClip[], fallbackClips: AudioClip[] = []) => Promise.all(clips.map(async (clip, clipIndex) => {
-      let audioBuffer = clip.audioBuffer || getVSBufferCache(clip.id) || getVSBufferCache(clip.trackId);
-      if (!audioBuffer && clip.audioUrl) {
-        try {
-          const blob = await loadAudioFromStorage(clip.audioUrl);
-          if (blob) {
-            const arrayBuf = await blob.arrayBuffer();
-            audioBuffer = await audioEngine.getAudioContext().decodeAudioData(arrayBuf);
-            setVSBufferCache(clip.id, audioBuffer);
-            setVSBufferCache(clip.trackId, audioBuffer);
+  const restoreClips = async (clips: AudioClip[], fallbackClips: AudioClip[] = []): Promise<AudioClip[]> => {
+    const out: AudioClip[] = [];
+    for (let idx = 0; idx < clips.length; idx += 2) {
+      const batch = clips.slice(idx, idx + 2);
+      const restoredBatch = await Promise.all(batch.map(async (clip, batchOffset) => {
+        const clipIndex = idx + batchOffset;
+        let audioBuffer = clip.audioBuffer || getVSBufferCache(clip.id) || getVSBufferCache(clip.trackId);
+        if (!audioBuffer && clip.audioUrl) {
+          try {
+            const blob = await loadAudioFromStorage(clip.audioUrl);
+            if (blob) {
+              const arrayBuf = await blob.arrayBuffer();
+              audioBuffer = await audioEngine.getAudioContext().decodeAudioData(arrayBuf);
+              setVSBufferCache(clip.id, audioBuffer);
+              setVSBufferCache(clip.trackId, audioBuffer);
+            }
+          } catch (err) {
+            console.warn(`[Project] Falha ao carregar áudio do clip "${clip.name}":`, err);
           }
-        } catch (err) {
-          console.warn(`[Project] Falha ao carregar áudio do clip "${clip.name}":`, err);
         }
-      }
-      const finalBuffer = audioBuffer || fallbackClips[clipIndex]?.audioBuffer;
-      const peaks = (clip.peaks && clip.peaks.length > 0)
-        ? clip.peaks
-        : finalBuffer
-          ? audioEngine.extractPeaks(finalBuffer, 400)
-          : fallbackClips[clipIndex]?.peaks || [];
+        const finalBuffer = audioBuffer || fallbackClips[clipIndex]?.audioBuffer;
+        const peaks = (clip.peaks && clip.peaks.length > 0)
+          ? clip.peaks
+          : finalBuffer
+            ? audioEngine.extractPeaks(finalBuffer, 400)
+            : fallbackClips[clipIndex]?.peaks || [];
 
-      return {
-        ...clip,
-        audioBuffer: finalBuffer,
-        peaks,
-      };
-    }));
+        return {
+          ...clip,
+          audioBuffer: finalBuffer,
+          peaks,
+        };
+      }));
+      out.push(...restoredBatch);
+    }
+    return out;
+  };
+
+  const tracks: AudioTrack[] = [];
+  const rawTracks = project.tracks || [];
+  for (let trackIndex = 0; trackIndex < rawTracks.length; trackIndex++) {
+    const track = rawTracks[trackIndex];
     const clips = await restoreClips(track.clips || [], demo?.tracks[trackIndex]?.clips || []);
-    const takes = track.takes
-      ? await Promise.all(track.takes.map((take) => restoreClips(take)))
-      : undefined;
-    return { ...track, isArmed: false, clips, takes };
-  }));
+    let takes: AudioClip[][] | undefined = undefined;
+    if (track.takes) {
+      takes = [];
+      for (const take of track.takes) {
+        takes.push(await restoreClips(take));
+      }
+    }
+    tracks.push({ ...track, isArmed: false, clips, takes });
+  }
   return { ...project, tracks };
 }
 
@@ -698,6 +715,9 @@ export function App() {
 
   const activateProjectTab = (nextProject: ProjectData) => {
     handleStop();
+    if (projectRef.current?.id && projectRef.current.id !== nextProject.id) {
+      clearVSBufferCache();
+    }
     audioEngine.cleanupAllTracks();
     syncProjectInstruments(nextProject.tracks);
     setOpenProjectTabs((tabs) => {

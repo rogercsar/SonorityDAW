@@ -174,11 +174,24 @@ fn stop_native_recording_wavs() -> (Vec<String>, u32) {
 #[tauri::command]
 async fn load_track_instrument(track_id: String, file_path: String, format: String, sample_rate: f32) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
-            mgr.load_track_instrument(&track_id, &file_path, &format, sample_rate)
-        } else {
-            Err("Motor de instrumentos ocupado.".to_string())
+        // 1. Verifica sob lock rápido se o mesmo instrumento já está carregado nesta faixa
+        if let Ok(mgr) = vst_host::get_global_instrument_manager().lock() {
+            if let Some(existing) = mgr.slots.get(&track_id) {
+                if existing.file_path.eq_ignore_ascii_case(&file_path) {
+                    return Ok(existing.name.clone());
+                }
+            }
         }
+        // 2. Carrega e inicializa a DLL/VST3/SF2 FORA do mutex global (evita travar áudio e IPC)
+        let (name, new_slot) = vst_host::InstrumentManager::build_instrument_slot(&file_path, &format, sample_rate)?;
+        // 3. Troca rápida sob lock e descarta o plugin antigo fora do lock
+        let old_slot = if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
+            mgr.slots.insert(track_id, new_slot)
+        } else {
+            return Err("Motor de instrumentos ocupado.".to_string());
+        };
+        drop(old_slot);
+        Ok(name)
     })
     .await
     .map_err(|e| format!("Erro na thread de instrumento: {}", e))?
@@ -186,9 +199,11 @@ async fn load_track_instrument(track_id: String, file_path: String, format: Stri
 
 #[tauri::command]
 fn unload_track_instrument(track_id: String) {
-    if let Ok(mut mgr) = vst_host::get_global_instrument_manager().lock() {
-        mgr.unload_track_instrument(&track_id);
-    }
+    let old_slot = vst_host::get_global_instrument_manager()
+        .lock()
+        .ok()
+        .and_then(|mut mgr| mgr.slots.remove(&track_id));
+    drop(old_slot);
 }
 
 #[tauri::command]
@@ -280,10 +295,25 @@ async fn load_track_vst_fx(
     tokio::task::spawn_blocking(move || {
         let sr = sample_rate.unwrap_or(48000.0);
         let idx = slot_index.unwrap_or(0);
-        let mut mgr = vst_host::get_global_input_fx_manager()
-            .lock()
-            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-        mgr.load_fx(&track_id, idx, &file_path, &format, sr)
+        // 1. Verifica sob lock rápido se o mesmo plugin já está carregado nesse slot
+        if let Ok(mgr) = vst_host::get_global_input_fx_manager().lock() {
+            if let Some(existing) = mgr.chains.get(&track_id).and_then(|c| c.get(idx)) {
+                if existing.file_path.eq_ignore_ascii_case(&file_path) {
+                    return Ok(existing.name.clone());
+                }
+            }
+        }
+        // 2. Carrega e inicializa o plugin FORA do mutex global
+        let (name, new_slot) = vst_host::InputFxManager::build_fx_slot(&file_path, &format, sr)?;
+        // 3. Troca rápida sob lock e descarta o plugin antigo fora do lock
+        let old_slot = {
+            let mut mgr = vst_host::get_global_input_fx_manager()
+                .lock()
+                .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+            mgr.set_slot_and_take_old(&track_id, idx, new_slot)
+        };
+        drop(old_slot);
+        Ok(name)
     })
     .await
     .map_err(|e| format!("Erro na thread de FX: {}", e))?
@@ -291,10 +321,13 @@ async fn load_track_vst_fx(
 
 #[tauri::command]
 fn unload_track_vst_fx(track_id: String, slot_index: Option<usize>) -> Result<(), String> {
-    let mut mgr = vst_host::get_global_input_fx_manager()
-        .lock()
-        .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
-    mgr.unload_fx(&track_id, slot_index);
+    let removed = {
+        let mut mgr = vst_host::get_global_input_fx_manager()
+            .lock()
+            .map_err(|_| "Erro de lock no InputFxManager".to_string())?;
+        mgr.unload_fx_and_take(&track_id, slot_index)
+    };
+    drop(removed);
     Ok(())
 }
 
