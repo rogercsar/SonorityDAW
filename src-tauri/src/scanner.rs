@@ -41,6 +41,7 @@ pub fn get_default_vst_directories() -> Vec<String> {
             r"C:\Vstplugins",
             r"C:\Program Files\Common Files\LV2",
             r"C:\SoundFonts",
+            r"J:\Plugins & Daws\Plugins",
         ];
 
         for dir in common_dirs {
@@ -174,6 +175,8 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                             "ob-xd", "obxd", "noisemaker", "elek7ro", "helm", "odin", "tyrell",
                             "zebra", "bazille", "hive", "monark", "razor", "dsk", "4front",
                             "moog", "juno", "jupiter", "prophet", "dx7", "polysix", "wavestation",
+                            "monster", "keyz", "ethnica", "octachord", "chord", "soundscape",
+                            "ukulele", "toys",
                         ];
                         let path_keywords = [
                             "\\vsti\\", "/vsti/", "\\instruments\\", "/instruments/",
