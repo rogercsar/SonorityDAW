@@ -624,6 +624,24 @@ pub fn inspect_vst_dll_internal(
         .unwrap_or_else(|| "Unknown.dll".to_string());
 
     let config = custom_config.unwrap_or_default();
+    ensure_com_sta();
+
+    if path.is_file() {
+        if let Ok(mut f) = File::open(path) {
+            let mut hdr = [0u8; 4096];
+            if let Ok(n) = f.read(&mut hdr) {
+                if n >= 64 && hdr[0] == b'M' && hdr[1] == b'Z' {
+                    let pe_off = u32::from_le_bytes([hdr[0x3c], hdr[0x3d], hdr[0x3e], hdr[0x3f]]) as usize;
+                    if pe_off + 6 <= n && &hdr[pe_off..pe_off + 4] == b"PE\0\0" {
+                        let machine = u16::from_le_bytes([hdr[pe_off + 4], hdr[pe_off + 5]]);
+                        if machine == 0x014c {
+                            return Err("Plugin 32-bit (x86) não é compatível com o Sonority DAW 64-bit.".to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // 1. Tentar carregar através de live host com vst-rs
     let host = Arc::new(Mutex::new(LocalAudioHost {

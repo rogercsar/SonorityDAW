@@ -10,27 +10,46 @@ use supabase_sync::{SupabaseSyncPayload, SyncResult};
 use vst_host::{AudioEngineConfig, VstInspectionOutput, VstProcessOutput, get_global_session_manager};
 use native_audio::{NativeDeviceInfo, NativeAudioSettings, NativeEngineStatus, get_native_audio_engine};
 
-// 1. Comando Tauri de Inspeção de DLL com Configuração Rígida de Áudio e Captura de Presets/Chunks
+// 1. Comando Tauri de Inspeção de DLL isolado em sub-processo (se uma DLL der crash, a DAW não fecha)
 #[tauri::command]
-fn inspect_vst_dll(
+async fn inspect_vst_dll(
     dll_path: String,
     preset_chunk_base64: Option<String>,
     sample_rate: Option<f32>,
     block_size: Option<usize>,
 ) -> Result<serde_json::Value, String> {
-    let config = AudioEngineConfig {
-        sample_rate: sample_rate.unwrap_or(vst_host::DEFAULT_SAMPLE_RATE),
-        block_size: block_size.unwrap_or(vst_host::FIXED_BLOCK_SIZE),
-    };
-
-    let preset_bytes = if let Some(ref b64) = preset_chunk_base64 {
-        vst_host::base64_decode(b64).ok()
-    } else {
-        None
-    };
-
-    let result = vst_host::inspect_vst_dll_internal(&dll_path, preset_bytes.as_deref(), Some(config))?;
-    serde_json::to_value(&result).map_err(|e| format!("Erro ao serializar resultado do VST: {}", e))
+    let _ = (preset_chunk_base64, sample_rate, block_size);
+    tokio::task::spawn_blocking(move || {
+        let exe = std::env::current_exe().map_err(|e| format!("Falha ao localizar executável: {}", e))?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(["--inspect-vst", &dll_path]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Falha ao iniciar worker de inspeção VST: {}", e))?;
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Some(json_line) = stdout.lines().rev().find(|l| l.trim_start().starts_with('{')) {
+                return serde_json::from_str::<serde_json::Value>(json_line)
+                    .map_err(|e| format!("Resposta inválida do worker VST: {}", e));
+            }
+            Err("Worker VST não retornou metadados.".to_string())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if stderr.is_empty() {
+                Err("Plugin incompatível ou instável durante a inspeção (isolado com segurança).".to_string())
+            } else {
+                Err(stderr)
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Erro na thread de inspeção VST: {}", e))?
 }
 
 // 2. Comandos Tauri de Gerenciamento de Sessão VST Ativa (Áudio 32-bit e Chunks)
@@ -661,6 +680,27 @@ if ($dawCount -le 1) {
 
 #[tokio::main]
 async fn main() {
+    // 0. Modo Worker Isolado (--inspect-vst <path>): inspeciona 1 plugin em processo separado para proteger a DAW
+    let cli_args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = cli_args.iter().position(|a| a == "--inspect-vst") {
+        if let Some(dll_path) = cli_args.get(pos + 1) {
+            vst_host::ensure_com_sta();
+            match vst_host::inspect_vst_dll_internal(dll_path, None, None) {
+                Ok(out) => {
+                    if let Ok(json) = serde_json::to_string(&out) {
+                        println!("{}", json);
+                    }
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        std::process::exit(1);
+    }
+
     // 1. Inicia o bridge HTTP local (127.0.0.1:4848)
     http_bridge::start_local_daemon_bridge();
 

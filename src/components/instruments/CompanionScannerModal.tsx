@@ -416,7 +416,35 @@ export const CompanionScannerModal: React.FC<CompanionScannerModalProps> = ({
             ui_schema: schema,
           };
         } else {
-          inspection = await companionService.inspectVstDll(item.file_path);
+          try {
+            inspection = await companionService.inspectVstDll(item.file_path);
+          } catch {
+            const cleanName = item.file_name.replace(/\.[^/.]+$/, '');
+            inspection = {
+              file_path: item.file_path,
+              file_name: item.file_name,
+              format: (item.format === 'vst3' ? 'vst3' : 'vst2') as any,
+              name: cleanName,
+              vendor: 'VST Local',
+              version: '1.0',
+              unique_id: item.id || item.file_path,
+              category: (item.category === 'instrument' ? 'instrument' : 'effect') as any,
+              inputs: item.category === 'instrument' ? 0 : 2,
+              outputs: 2,
+              parameter_count: 0,
+              parameters: [],
+              ui_schema: {
+                plugin_name: cleanName,
+                vendor: 'VST Local',
+                version: '1.0',
+                unique_id: item.id || item.file_path,
+                category: (item.category === 'instrument' ? 'instrument' : 'effect') as any,
+                format: (item.format === 'vst3' ? 'vst3' : 'vst2') as any,
+                sections: [],
+                controls: [],
+              },
+            };
+          }
         }
 
         await handleUseInDaw(inspection);
