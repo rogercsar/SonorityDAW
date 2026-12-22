@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
@@ -23,12 +23,21 @@ pub fn get_default_vst_directories() -> Vec<String> {
     {
         let common_dirs = [
             r"C:\Program Files\Vstplugins",
+            r"C:\Program Files\Common Files\VST2",
             r"C:\Program Files\Common Files\VST3",
             r"C:\Program Files\Steinberg\Vstplugins",
             r"C:\Program Files\Common Files\Steinberg\VST2",
+            r"C:\Program Files\Common Files\Steinberg\VST3",
+            r"C:\Program Files\Native Instruments\VSTPlugins 64 bit",
+            r"C:\Program Files\Native Instruments\VSTPlugins 32 bit",
+            r"C:\Program Files\Common Files\Native Instruments\VSTPlugins",
+            r"C:\Program Files\Cakewalk\Vstplugins",
             r"C:\Program Files (x86)\Vstplugins",
+            r"C:\Program Files (x86)\Common Files\VST2",
             r"C:\Program Files (x86)\Common Files\VST3",
             r"C:\Program Files (x86)\Steinberg\Vstplugins",
+            r"C:\Program Files (x86)\Common Files\Steinberg\VST2",
+            r"C:\Program Files (x86)\Common Files\Steinberg\VST3",
             r"C:\Vstplugins",
             r"C:\Program Files\Common Files\LV2",
             r"C:\SoundFonts",
@@ -41,9 +50,23 @@ pub fn get_default_vst_directories() -> Vec<String> {
         }
 
         if let Ok(appdata) = std::env::var("LOCALAPPDATA") {
-            let local_vst3 = format!(r"{}\Programs\Common\VST3", appdata);
-            if Path::new(&local_vst3).exists() {
-                paths.push(local_vst3);
+            for sub in [r"Programs\Common\VST3", r"Programs\Common\VST2"] {
+                let candidate = format!(r"{}\{}", appdata, sub);
+                if Path::new(&candidate).exists() {
+                    paths.push(candidate);
+                }
+            }
+        }
+        if let Ok(roaming) = std::env::var("APPDATA") {
+            let candidate = format!(r"{}\VST3", roaming);
+            if Path::new(&candidate).exists() {
+                paths.push(candidate);
+            }
+        }
+        if let Ok(prog_data) = std::env::var("PROGRAMDATA") {
+            let candidate = format!(r"{}\VST3", prog_data);
+            if Path::new(&candidate).exists() {
+                paths.push(candidate);
             }
         }
     }
@@ -83,9 +106,17 @@ pub fn get_default_vst_directories() -> Vec<String> {
 
 /// Escaneia pastas em busca de VSTs (.dll, .vst3), SoundFonts (.sf2, .sfz) e Amostras (.wav)
 pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginItem>, String> {
-    let mut search_paths = custom_paths;
-    if search_paths.is_empty() {
-        search_paths = get_default_vst_directories();
+    let mut search_paths: Vec<String> = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    for p in custom_paths.into_iter().chain(get_default_vst_directories().into_iter()) {
+        let trimmed = p.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.to_lowercase();
+        if seen_dirs.insert(key) {
+            search_paths.push(trimmed);
+        }
     }
 
     let mut results = Vec::new();
@@ -98,13 +129,20 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
         }
 
         for entry in WalkDir::new(root)
-            .max_depth(5)
+            .max_depth(8)
             .follow_links(true)
             .into_iter()
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
-            if path.is_file() {
+            let is_mac_vst_bundle = cfg!(target_os = "macos")
+                && path.is_dir()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("vst") || e.eq_ignore_ascii_case("vst3"))
+                    .unwrap_or(false);
+            if path.is_file() || is_mac_vst_bundle {
                 if let Some(ext_os) = path.extension() {
                     let ext = ext_os.to_string_lossy().to_lowercase();
                     let file_name = path
@@ -113,23 +151,36 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                         .unwrap_or_default();
 
                     let full_path_str = path.to_string_lossy().to_string();
-                    if seen_paths.contains(&full_path_str) {
+                    let dedup_key = full_path_str.to_lowercase();
+                    if seen_paths.contains(&dedup_key) {
                         continue;
                     }
 
-                    let is_instrument_by_name = |name_str: &str| -> bool {
+                    let is_instrument_by_name = |name_str: &str, full_str: &str| -> bool {
                         let lower = name_str.to_lowercase();
-                        [
-                            "synth", "instrument", "piano", "keys", "organ", "strings", "brass",
-                            "drum", "kit", "sampler", "rompler", "dexed", "surge", "vital",
-                            "serum", "kontakt", "omnisphere", "spire", "sylenth", "diva",
-                            "massive", "fm8", "absynth", "reaktor", "nexus", "trilian",
-                            "keyscape", "halion", "battery", "ezdrummer", "addictive",
+                        let lower_path = full_str.to_lowercase();
+                        let name_keywords = [
+                            "synth", "instrument", "vsti", "piano", "grand", "epiano", "keys",
+                            "organ", "strings", "brass", "drum", "kit", "sampler", "rompler",
+                            "dexed", "surge", "vital", "serum", "kontakt", "omnisphere", "spire",
+                            "sylenth", "diva", "massive", "fm8", "absynth", "reaktor", "nexus",
+                            "trilian", "keyscape", "halion", "battery", "ezdrummer", "addictive",
                             "superior", "modo", "rhodes", "wurli", "clav", "choir", "orch",
-                            "symph", "guitar", "bass",
-                        ]
-                        .iter()
-                        .any(|kw| lower.contains(kw))
+                            "symph", "guitar", "bass", "sax", "trumpet", "flute", "violin",
+                            "cello", "harp", "marimba", "kalimba", "pad", "lead", "sampletank",
+                            "xpand", "purity", "zenology", "korg", "triton", "lizard", "pianoteq",
+                            "keyzone", "dune", "pigments", "analog lab", "labs", "sforzando",
+                            "ample", "shreddage", "ssd", "slate", "toontrack", "ujam", "spitfire",
+                            "ob-xd", "obxd", "noisemaker", "elek7ro", "helm", "odin", "tyrell",
+                            "zebra", "bazille", "hive", "monark", "razor", "dsk", "4front",
+                            "moog", "juno", "jupiter", "prophet", "dx7", "polysix", "wavestation",
+                        ];
+                        let path_keywords = [
+                            "\\vsti\\", "/vsti/", "\\instruments\\", "/instruments/",
+                            "\\synths\\", "/synths/", "\\soundfonts\\", "/soundfonts/",
+                        ];
+                        name_keywords.iter().any(|kw| lower.contains(kw))
+                            || path_keywords.iter().any(|kw| lower_path.contains(kw))
                     };
 
                     let (format, category) = match ext.as_str() {
@@ -138,7 +189,15 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                             if lower_full.contains(".lv2\\") || lower_full.contains(".lv2/") {
                                 continue;
                             }
-                            let cat = if is_instrument_by_name(&file_name) {
+                            let cat = if is_instrument_by_name(&file_name, &full_path_str) {
+                                "instrument"
+                            } else {
+                                "effect"
+                            };
+                            ("vst2", cat)
+                        }
+                        "vst" => {
+                            let cat = if is_instrument_by_name(&file_name, &full_path_str) {
                                 "instrument"
                             } else {
                                 "effect"
@@ -161,7 +220,7 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                                 }
                             }
                             let cat = detected_cat.unwrap_or_else(|| {
-                                if is_instrument_by_name(&file_name) {
+                                if is_instrument_by_name(&file_name, &full_path_str) {
                                     "instrument"
                                 } else {
                                     "effect"
@@ -187,7 +246,7 @@ pub fn scan_directories(custom_paths: Vec<String>) -> Result<Vec<ScannedPluginIt
                         .and_then(|m| m.modified().ok())
                         .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
 
-                    seen_paths.insert(full_path_str.clone());
+                    seen_paths.insert(dedup_key);
 
                     results.push(ScannedPluginItem {
                         id: format!("plugin_{}", results.len() + 1),
